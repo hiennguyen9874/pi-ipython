@@ -1058,6 +1058,7 @@ test("invalid images arguments raise TypeError locally without spending budget",
 const ASK_SIGNATURE = "- `await pi.ask(prompt: str, *, system: str | None = None) -> str`";
 const ASK_IMAGES_SIGNATURE = "- `await pi.ask(prompt: str, *, system: str | None = None, images: list | None = None) -> str`";
 const ASK_IMAGES_USE = "Pass `images` to read or describe many images without adding them to the context";
+const ASK_SELF_CONTAINED = "the model sees only what you pass and returns its answer text\n  - Use it for semantic work code cannot do reliably, such as summarizing or extracting from text. Make each prompt self-contained: paste in the text to process, the criteria, and the output format.";
 const IMAGES_LINE = "takes a list of paths, bytes, or PIL.Image; PNG/JPEG/WebP/GIF. Relative paths use the Kernel's current directory.";
 
 test("pi.ask sends mixed paths, bytes, and Pillow images in list order before the prompt text", async () => {
@@ -1098,7 +1099,8 @@ test("images for a text-only ask model raise before sending or counting; images=
 	expect(requests.map((r) => r.blocks)).toEqual([["text"]]);
 	expect(result.details).toMatchObject({ modelCalls: { count: 1 } });
 	expect(description).toContain(ASK_SIGNATURE);
-	expect(description).not.toMatch(/images[=:]|`images`|PIL\.Image|PNG\/JPEG/);
+	expect(description).toContain(ASK_SELF_CONTAINED);
+	expect(description).not.toMatch(/images[=:]|`images`|PIL\.Image|PNG\/JPEG|without tools or history/);
 });
 
 test("pi.ask image errors raise ModelCallError before counting; invalid arguments raise TypeError", async () => {
@@ -1183,6 +1185,8 @@ test.each([
 	});
 	const { description } = await runCell(h, "1");
 	expect(description).toContain(askImages ? ASK_IMAGES_SIGNATURE : ASK_SIGNATURE);
+	expect(description).toContain(ASK_SELF_CONTAINED);
+	expect(description).not.toContain("without tools or history");
 	expect(description.includes(ASK_IMAGES_USE)).toBe(askImages);
 	expect(description).toContain(classifierImages ? "questions: dict, *, images=None)" : "questions: dict)");
 	const lines = description.split("\n");

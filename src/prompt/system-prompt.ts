@@ -153,8 +153,8 @@ export function piToolsSection(search: boolean, parallelWorkPrompt = true): stri
 }
 
 const PI_ASK_SIGNATURE_START = "- `await pi.ask(prompt: str, *, system: str | None = None";
-const PI_ASK_SIGNATURE_END = ") -> str`: send `prompt` to a model without tools or history and return its answer text";
-const PI_ASK_USE_LINE = "  - Use it for semantic work code cannot do reliably, such as summarizing or extracting from text. Check the answer against the task before using it.";
+const PI_ASK_SIGNATURE_END = ") -> str`: one Model call; the model sees only what you pass and returns its answer text";
+const PI_ASK_USE_LINE = "  - Use it for semantic work code cannot do reliably, such as summarizing or extracting from text. Make each prompt self-contained: paste in the text to process, the criteria, and the output format. Check the answer against the task before using it.";
 const PI_ASK_IMAGES_LINE = "  - Pass `images` to read or describe many images without adding them to the context; they are sent before `prompt`.";
 
 const PI_ASK_FALLBACK_LINE = "  - For yes/no, labels, or scores, request a structured answer and validate it before using it.";
