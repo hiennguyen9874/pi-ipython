@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-11-29
+
+### Changed
+
+- The `pi.ask` guidance in the `ipython` description now says the model sees only what the Cell passes and asks for self-contained prompts that include the text to process, the criteria, and the output format.
+
+### Fixed
+
+- The README config-defaults test reads the reworded defaults heading and parses only the config table.
+
 ## [0.5.0] - 2026-11-23
 
 ### Added
