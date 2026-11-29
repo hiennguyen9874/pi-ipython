@@ -15,11 +15,13 @@ test("README config defaults match a session without config files", async () => 
 	h = await createHarness();
 	const { config } = loadConfig(h.cwd, h.agentDir);
 	const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
-	const example = /^Defaults:\r?\n\s*```json\r?\n([\s\S]*?)\r?\n```/m.exec(readme);
+	const example = /^(?:These are the defaults|Defaults):\r?\n\s*```json\r?\n([\s\S]*?)\r?\n```/m.exec(readme);
 	expect(example, "README defaults JSON block").not.toBeNull();
 	expect(JSON.parse(example![1]!)).toEqual(config);
 
-	const documented = Object.fromEntries([...readme.matchAll(/^\| (`[^|]+`) \| ([^|]+) \|/gm)]
+	const table = /^\| Key \| Default \| Effect \|\r?\n(?:\|.*\r?\n?)+/m.exec(readme);
+	expect(table, "README config table").not.toBeNull();
+	const documented = Object.fromEntries([...table![0].matchAll(/^\| (`[^|]+`) \| ([^|]+) \|/gm)]
 		.flatMap(([, keys, defaults]) => keys!.split(" / ").map((key, i) => {
 			const value = defaults!.split(" / ")[i]!.match(/^`([^\x60]+)`/)?.[1];
 			return [key.slice(1, -1), value === undefined ? defaults : JSON.parse(value)];
