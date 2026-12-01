@@ -12,9 +12,25 @@ _Avoid_: Jupyter kernel, ipykernel, interpreter
 The Python package running inside the Kernel that speaks the host protocol (vendored from Unharnessed's `rlm`).
 _Avoid_: rlm, shim
 
+**Tool mode**:
+The model reaches the Kernel by calling the `ipython` tool; its prose goes straight to the user.
+_Avoid_: classic mode, ipython mode
+
+**REPL mode**:
+The model sees no tools: every response it writes is Python run in the Kernel, and it speaks to the user only from Python.
+_Avoid_: raw mode, code-response mode, toolless mode
+
 **Cell**:
-One unit of Python code the model submits to the Kernel in a single `ipython` tool call.
+One unit of Python code the model submits to the Kernel: one `ipython` tool call in Tool mode, one whole response in REPL mode.
 _Avoid_: Script, snippet, execution
+
+**Progress message**:
+Text a **Cell** in **REPL mode** shows the user while the run goes on.
+_Avoid_: say message, update, status
+
+**Final answer**:
+Text a **Cell** in **REPL mode** gives the user as it ends the run.
+_Avoid_: finish message, result, reply
 
 **Background command**:
 A `bash()` command still running after the Cell that started it has ended.
