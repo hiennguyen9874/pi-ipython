@@ -11,6 +11,9 @@ import { NOT_RUN_NOTICE_TYPE, type NotRunReason, rebuildReplContext, recordReplR
 /** How REPL mode reaches the Kernel: the opening paragraph of its `<ipython>` section. */
 const REPL_MODE_INTRO = `You have no tools. Each response you write is one Cell: the whole response runs as plain Python in a persistent CPython Kernel, with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Write only Python, with any prose as comments. To tell the user something while you work, call \`say(text)\` (no \`await\`): they see it at once, and it is printed into the Cell's output. When you are done, call \`finish(answer)\` (no \`await\`) once with your Final answer to the latest user message: the user sees it, it is printed into the Cell's output, the rest of the Cell does not run, and your work on that message ends. Do not catch the exception it raises. The Cell's output comes back as a user message wrapped in \`<python_output>\`. ${PYTHON_WORKFLOW}`;
 
+/** REPL mode ends a turn with `finish()`; a notice's turn gets its own Final answer. */
+const BACKGROUND_NOTICE_RULE = "- If nothing else can proceed until a long command finishes, call `finish()` rather than await it: keep its handle and say what is pending. A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands or delayed; end that turn with `finish()` too.";
+
 const NOT_RUN_NOTICES = {
 	empty: "[response-not-run]\n\nYour last response had no text, so no Cell ran. Write the Cell again as Python.",
 	length: "[response-not-run]\n\nYour last response was cut off by the output-token limit, so it did not run. Write it again as a shorter Cell, and split long work across Cells.",
@@ -63,11 +66,11 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 		options.selectedTools = pi.getActiveTools();
 		options.hiddenTools = [...new Set([...options.hiddenTools, ...options.selectedTools])];
 		const systemPrompt = options.customPrompt || options.sections.tools ? event.systemPrompt : removePiToolsSection(event.systemPrompt);
-		const intro = prompt.parallelWorkPrompt === false
+		// Without either rule, nothing tells the model how to get a running command's result.
+		const intro = prompt.parallelWorkPrompt === false && !prompt.backgroundNotices
 			? `${REPL_MODE_INTRO} If you need a running command's result, wait for it with \`await h\`.`
 			: REPL_MODE_INTRO;
-		// The tracer cannot yield the run while waiting for a Background-command notice.
-		const section = ipythonSection(intro, { ...prompt, backgroundNotices: false });
+		const section = ipythonSection(intro, { ...prompt, backgroundNoticeRule: BACKGROUND_NOTICE_RULE });
 		const piSection = replPiSection(core.toolOptions.describeModelCalls?.(), piToolGuidance);
 		return extendSystemPrompt(systemPrompt, options.skills ?? [], section, placement, piSection);
 	}));

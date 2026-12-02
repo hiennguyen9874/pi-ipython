@@ -118,6 +118,8 @@ export interface IpythonPromptOptions {
 	prelude?: PromptPrelude;
 	/** Adds the rule for commands that outlive their Cell. */
 	backgroundNotices?: boolean;
+	/** That rule's wording, for an entrypoint that ends a turn its own way. Defaults to Tool mode's. */
+	backgroundNoticeRule?: string;
 	/** Adds parallel-work and waiting guidance. */
 	parallelWorkPrompt?: boolean;
 	/** The Kernel packages (uv mode only; without it the prompt does not say how to install one). */
@@ -125,11 +127,11 @@ export interface IpythonPromptOptions {
 }
 
 /** The `<ipython>` section: `intro` (how the model reaches the Kernel), then the REPL's functions and rules, joined line by line. */
-export function ipythonSection(intro: string, { prelude, backgroundNotices = false, parallelWorkPrompt = true, packageLabels }: IpythonPromptOptions): string {
+export function ipythonSection(intro: string, { prelude, backgroundNotices = false, backgroundNoticeRule = BACKGROUND_NOTICE_RULE, parallelWorkPrompt = true, packageLabels }: IpythonPromptOptions): string {
 	const shell = [
 		`${intro}\n\n${SHELL_PROMPT}`,
 		...(parallelWorkPrompt ? PARALLEL_WORK_RULES : []),
-		...(backgroundNotices ? [BACKGROUND_NOTICE_RULE] : []),
+		...(backgroundNotices ? [backgroundNoticeRule] : []),
 	];
 	const environment = [
 		"## Python environments",

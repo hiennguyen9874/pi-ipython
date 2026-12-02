@@ -95,11 +95,11 @@ test("a forced prompt and mid-run tool selection cannot expose tools or disable 
 	expect(textOf(conversation(requests[2]!).at(-1)!)).toBe("<python_output>\n42\n</python_output>");
 });
 
-test("preserves a user-authored tools section and tells REPL mode to await results", async () => {
+test.each([false, true])("preserves a user-authored tools section and tells REPL mode how to get results with notices %s", async (notices) => {
 	const custom = "<tools>\nThis is user-authored terminology.\n</tools>";
 	h = await createHarness({ entrypoint: "repl", mode: "tui", setup: (dirs) => {
 		writeFileSync(join(dirs.agentDir, "SYSTEM.md"), custom);
-		writeConfigs(dirs, { backgroundNotices: true, parallelWorkPrompt: false });
+		writeConfigs(dirs, { backgroundNotices: notices, parallelWorkPrompt: false });
 	} });
 	const { requests, steps } = scripted();
 	h.setResponses(steps);
@@ -107,7 +107,8 @@ test("preserves a user-authored tools section and tells REPL mode to await resul
 
 	const prompt = promptOf(requests[0]!);
 	expect(prompt).toContain(custom);
-	expect(prompt).toContain("wait for it with `await h`");
+	expect(prompt.includes("wait for it with `await h`")).toBe(!notices);
+	expect(prompt.includes("call `finish()` rather than await it")).toBe(notices);
 	expect(prompt).not.toContain("end the turn rather than await it");
 	expect(getCurrentTools(requests[0]!.messages)).toEqual([]);
 });

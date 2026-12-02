@@ -4,6 +4,7 @@
 import { type ExtensionAPI, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Markdown } from "@earendil-works/pi-tui";
 import { disposeCellOutput } from "../kernel/client.ts";
+import { BACKGROUND_NOTICE_TYPE } from "../session/background-notices.ts";
 import type { SessionCoreOptions } from "../session/core.ts";
 import type { FinalAnswerHooks } from "../tool/ipython-tool.ts";
 
@@ -81,8 +82,9 @@ export function registerSpeech(pi: ExtensionAPI): {
 	let kernelAnswered = false;
 	let previousCellSignal: AbortSignal | undefined;
 
+	// A Background-command notice starts a turn without a user message: it gets its own Final answer too.
 	pi.on("message_end", ({ message }) => {
-		if (message.role !== "user") return;
+		if (message.role !== "user" && !(message.role === "custom" && message.customType === BACKGROUND_NOTICE_TYPE && message.display)) return;
 		answer = undefined;
 	});
 
