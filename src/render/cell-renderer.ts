@@ -76,6 +76,7 @@ export function renderCellResult(
 		}
 		if (d.status === "aborted") add(theme.fg("warning", "Cell aborted"));
 		if (d.imageNotice) add(theme.fg("warning", d.imageNotice));
+		if (d.escapeNote) add(theme.fg("warning", d.escapeNote));
 		if (d.outputWarning) add(theme.fg("warning", d.outputWarning));
 		else if (d.fullOutputPath) add(theme.fg("warning", `[Output truncated. Full output: ${d.fullOutputPath}]`));
 	}

@@ -80,6 +80,8 @@ export interface CellResult {
 	images: CellImage[];
 	/** Why images were dropped, if any were. */
 	imageNotice?: string;
+	/** The runtime's note on suspicious backslash escapes in the Cell's non-raw strings. */
+	escapeNote?: string;
 	/** The tail of Background output (stdout/stderr with no owning Cell) since the last Cell. */
 	backgroundOutput: string;
 	/** The full text of each stream, absent from results no Kernel produced. Dispose it after use. */
@@ -141,6 +143,7 @@ interface ActiveCell {
 	result?: string;
 	error?: CellError;
 	names?: string[];
+	escapeNote?: string;
 	/** Its tool call already returned (aborted); the Cell stays active until its `done`. */
 	settled: boolean;
 	/** Resolves when the Cell is no longer active. */
@@ -412,6 +415,7 @@ export class KernelClient {
 			};
 		} else if (type === "done") {
 			if (Array.isArray(event.names)) cell.names = event.names.filter((n) => typeof n === "string");
+			if (typeof event.escape_note === "string") cell.escapeNote = event.escape_note;
 			this.clearActive();
 			this.settle(cell, event.status === "ok" && !cell.error ? "ok" : "error");
 		}
@@ -465,6 +469,7 @@ export class KernelClient {
 			result: cell.result,
 			error: cell.error,
 			names: cell.names,
+			...(cell.escapeNote ? { escapeNote: cell.escapeNote } : {}),
 			status: cell.signal?.aborted ? "aborted" : status,
 			durationMs: Date.now() - cell.started,
 		};

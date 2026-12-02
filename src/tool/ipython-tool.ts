@@ -535,8 +535,8 @@ export function createIpythonTool({
 				disposeCellOutput(r.output);
 			}
 			const { output: _output, ...result } = r;
-			// Image notices stay visible whatever the output limits cut.
-			const text = r.imageNotice ? `${composed.text}\n\n${r.imageNotice}` : composed.text;
+			// Image and escape notices stay visible whatever the output limits cut.
+			const text = [composed.text, r.imageNotice, r.escapeNote].filter((part) => part !== undefined).join("\n\n");
 			const images: ImageContent[] = r.images.map((i) => ({ type: "image", ...i }));
 			const content: (TextContent | ImageContent)[] = [{ type: "text", text }, ...images];
 			return withModelCalls({

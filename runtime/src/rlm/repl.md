@@ -77,7 +77,10 @@ runtime keeps serving. Closing stdin is equivalent to `shutdown`.
   request, always after all of that request's other events. A snapshot `done`
   adds `saved`, `skipped`, `pruned`, `bytes`, and `background` (a task, loop
   callback or thread a cell started may still change the namespace, so the
-  host must not reuse this snapshot later); a restore `done` adds `restored`,
+  host must not reuse this snapshot later); an execute `done` adds
+  `escape_note` (str) when the Cell's non-raw string literals hold suspicious
+  backslash escapes (invalid ones such as `\s`, or `\b` and octal escapes),
+  even when the Cell failed after compiling; a restore `done` adds `restored`,
   `failed`; a `list_names` `done` adds `names`; a failed snapshot/restore adds
   `reason`. Bash activity `done` carries `activities` (list), `tail` (tail),
   or `killed` (kill); `status:"error"` with `reason` on unknown IDs.

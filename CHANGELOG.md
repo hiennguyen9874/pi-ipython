@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Escape note: when a Cell's non-raw string literals hold an invalid backslash escape (`'\s'`, `'\d'`, …) or a likely unintended one (`'\b'`, `'\0'`–`'\7'`), the Cell runs as usual and its result ends with a short note naming each literal and suggesting `r'...'` or `rf'...'`. Comments, raw strings, and Cells that fail to parse get no note. (#107)
+
 ## [0.5.1] - 2026-11-29
 
 ### Changed

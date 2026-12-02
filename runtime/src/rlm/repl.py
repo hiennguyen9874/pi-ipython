@@ -30,6 +30,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from .bash import _kill_live_handles
+from .escapes import escape_note
 
 PROTOCOL_VERSION = 3
 
@@ -595,6 +596,13 @@ def _compile_cell(code: str, filename: str) -> tuple[list[types.CodeType], bool]
     return codes, trailing is not None
 
 
+def _escape_note(code: str) -> str | None:
+    try:
+        return escape_note(code)
+    except Exception:  # noqa: BLE001 - a detector bug must not fail the Cell
+        return None
+
+
 async def _run_codes(codes: list[types.CodeType], ns: dict[str, Any]) -> Any:
     value: Any = None
     for code_obj in codes:
@@ -645,6 +653,7 @@ async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
     execution_token = _current_cell_execution.set(execution)
     try:
         codes, has_trailing = _compile_cell(req["code"], filename)
+        note = _escape_note(req["code"])
         assert _loop is not None
         task = _loop.create_task(_run_codes(codes, ns))
         execution.owner = task
@@ -672,7 +681,7 @@ async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
             _send({"event": "result", "id": cell_id, "text": result_text})
         if error is not None:
             _send(error)
-        _send({"event": "done", "id": cell_id, "status": status})
+        _send({"event": "done", "id": cell_id, "status": status, **({"escape_note": note} if note else {})})
     finally:
         execution.owner = None
         execution.finished.set()
