@@ -163,6 +163,34 @@ test("exclusive tool selection is reflected in the prompt even when another exte
 	expect(section(prompt, "rules")).not.toContain("Use bash");
 });
 
+test("the prompt captures Tool mode selection before a queued tool change", async () => {
+	h = await createHarness({
+		setup: (dirs) => writeConfigs(dirs, { python: { source: "project" } }),
+		extensionsBefore: [(pi) => {
+			let startingRun = false;
+			pi.on("before_agent_start", () => { startingRun = true; });
+			pi.registerTool({
+				name: "fixture",
+				label: "fixture",
+				description: "Fixture for a tool change during run startup.",
+				parameters: Type.Object({}),
+				prepareLoadout: () => {
+					if (!startingRun) return;
+					startingRun = false;
+					queueMicrotask(() => queueMicrotask(() => pi.setActiveTools(["bash"])));
+				},
+				execute: async () => ({ content: [], details: {} }),
+			});
+		}],
+		extensions: [(pi) => {
+			pi.on("session_start", () => { pi.setActiveTools(["read"]); });
+		}],
+	});
+	const prompt = await systemPrompt(h);
+	expect(section(prompt, "tools")).toContain("- ipython:");
+	expect(section(prompt, "tools")).not.toContain("- bash:");
+});
+
 const GUIDELINES = "<guidelines>\nBe kind.\n</guidelines>";
 
 test.each(["before", "after"] as const)("an extension editing systemPrompt %s pi-ipython keeps its edit next to the ipython section", async (order) => {

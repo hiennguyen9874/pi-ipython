@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
 	type BeforeAgentStartEvent,
+	type BeforeAgentStartEventResult,
 	type ExtensionAPI,
 	type ExtensionContext,
 	getAgentDir,
@@ -23,19 +24,21 @@ import { IPYTHON_TOOL_NAME, type IpythonToolOptions, kernelBootstrapCode, STATE_
 
 /** What an entrypoint (Tool mode, REPL mode) builds on: one Kernel per session and its lifecycle. */
 export interface SessionCore {
-	/** Kernel access, State-loss consumption, host-request answering, and Model calls, for the `ipython` tool. */
+	/** Kernel access, State-loss consumption, Bridged calls, and Model calls, for the `ipython` tool. */
 	toolOptions: IpythonToolOptions;
-	/** Keeps `ipython` and the direct Pi tools active; returns the Pi tools Bridged calls can reach. */
-	syncActiveTools: () => ReturnType<typeof bridgedTools>;
-	/** Call from `before_agent_start`: the Background-command notice that starts the run, and the `<ipython>` prompt inputs. */
-	startRun: (event: BeforeAgentStartEvent, ctx: ExtensionContext) => Promise<RunStart>;
+	/** Render the entrypoint's prompt and deliver any Background-command notice accompanying the run. */
+	startRun: (
+		event: BeforeAgentStartEvent,
+		ctx: ExtensionContext,
+		renderPrompt: (inputs: RunPromptInputs) => string,
+	) => Promise<BeforeAgentStartEventResult>;
 }
 
-export interface RunStart {
-	/** A Background-command notice to deliver with the run, if any. */
-	message?: ReturnType<BackgroundNotices["onRunStart"]>;
+interface RunPromptInputs {
 	prompt: IpythonPromptOptions;
 	placement: SectionPlacement;
+	/** The `pi` API and Listed Pi tools from the callable loadout at run start, if any. */
+	piToolGuidance: string | undefined;
 }
 
 /**
@@ -130,8 +133,10 @@ export function createSessionCore(pi: ExtensionAPI): SessionCore {
 		});
 	};
 
+	let piToolGuidance: string | undefined;
 	// Keep live discovery and Bridged calls aligned; ipython's prepareLoadout hides direct declarations.
-	const forceExclusive = () => {
+	const activateCellTools = () => {
+		piToolGuidance = undefined;
 		const callable = bridgedTools(pi.getAllTools(), IPYTHON_TOOL_NAME);
 		const direct = callable.filter((tool) => tool.exposure === "direct");
 		pi.setActiveTools([IPYTHON_TOOL_NAME, ...direct.map((tool) => tool.name)]);
@@ -154,16 +159,18 @@ export function createSessionCore(pi: ExtensionAPI): SessionCore {
 			return cause;
 		},
 		answerHostRequest: (data, ctx, signal) => {
-			const bridged = forceExclusive();
+			const bridged = activateCellTools();
 			const callable = new Set(ctx.tools.map((tool) => tool.name));
 			return answerHostRequest(data, bridged.filter((tool) => callable.has(tool.name)), ctx, signal, config.piTools.search);
 		},
 		// The pi API while a Pi tool is callable, then the Listed Pi tools.
 		describePiTools: (loadout) => {
 			const bridged = new Set(bridgedTools(pi.getAllTools(), IPYTHON_TOOL_NAME).map((tool) => tool.name));
-			if (!loadout.callable.some((tool) => bridged.has(tool.name))) return undefined;
+			piToolGuidance = undefined;
+			if (!loadout.callable.some((tool) => bridged.has(tool.name))) return;
 			const listed = config.piTools.list ? listPiTools(loadout, bridged) : undefined;
-			return [piToolsSection(config.piTools.search, config.parallelWorkPrompt), ...(listed ? [listed] : [])].join("\n\n");
+			piToolGuidance = [piToolsSection(config.piTools.search, config.parallelWorkPrompt), ...(listed ? [listed] : [])].join("\n\n");
+			return piToolGuidance;
 		},
 		startModelCalls: (ctx, signal, onChange) => new CellModelCalls(() => config.modelCalls, ctx, signal, onChange),
 		describeModelCalls: () => {
@@ -227,7 +234,7 @@ export function createSessionCore(pi: ExtensionAPI): SessionCore {
 		if (["resume", "fork"].includes(event.reason) || mayContainEarlierState(ctx.sessionManager.getBranch())) {
 			pi.sendMessage({ customType: STATE_LOST_TYPE, content: STATE_LOST_NOTICE, display: false }, { deliverAs: "nextTurn" });
 		}
-		forceExclusive();
+		activateCellTools();
 	});
 	pi.on("agent_settled", (event) => notices.onSettled(event.aborted));
 	// Python state follows the Kernel, not the conversation: on a branch switch the user decides whether it still fits.
@@ -317,12 +324,15 @@ export function createSessionCore(pi: ExtensionAPI): SessionCore {
 		rmSync(stateDir, { recursive: true, force: true });
 	});
 
-	const startRun = async (event: BeforeAgentStartEvent, ctx: ExtensionContext): Promise<RunStart> => {
-		forceExclusive();
+	const startRun: SessionCore["startRun"] = async (event, ctx, renderPrompt) => {
+		// Activating tools runs prepareLoadout synchronously. Snapshot its guidance for this run.
+		activateCellTools();
+		const runPiToolGuidance = piToolGuidance;
 		const message = notices.onRunStart(event, () => ctx.abort());
 		const packageLabels = await warmPackageLabels;
-		return {
-			...(message ? { message } : {}),
+		// Render here so Tool mode snapshots the active tools without another async gap.
+		const systemPrompt = renderPrompt({
+			piToolGuidance: runPiToolGuidance,
 			prompt: {
 				// The prelude still runs with prompt off; only the model is not told about it.
 				prelude: config.prelude.prompt ? { ...config.prelude, includeDefaultPackageImports: hasDefaultPackages(config) } : undefined,
@@ -331,10 +341,11 @@ export function createSessionCore(pi: ExtensionAPI): SessionCore {
 				packageLabels,
 			},
 			placement: { after: config.systemPrompt.ipythonAfter, before: config.systemPrompt.ipythonBefore },
-		};
+		});
+		return { systemPrompt, ...(message ? { message } : {}) };
 	};
 
-	return { toolOptions, syncActiveTools: forceExclusive, startRun };
+	return { toolOptions, startRun };
 }
 
 /** A fresh path for a session's state directory; whoever writes into it creates it. */

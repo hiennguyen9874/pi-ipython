@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Tool mode now uses a shared session core for Kernel lifecycle, notices, and compaction, so a second entrypoint can reuse them and get the `pi` API and Listed Pi tools at run start. (#88)
+
+### Fixed
+
+- Preserve Tool mode's prompt tool list when another extension queues a tool selection change during run startup. (#88)
+
 ## [0.5.1] - 2026-11-29
 
 ### Changed
