@@ -5,6 +5,7 @@
 ### Added
 
 - REPL mode tracer (`src/repl/index.ts`, not loaded by the package): the model sees no tools, and each response runs as a Cell through a hidden `ipython` call. Later requests show the response as written and its output in a `<python_output>` user message, with output unable to forge that wrapper. Loading it together with Tool mode fails at startup. (#89)
+- REPL mode: Cells reach other Pi tools, `builtin:mcp` tools, and Model calls. The tool description is never sent, so the `pi` API, the Listed Pi tools, and the `pi.ask`/`pi.classify` guidance go in the `<ipython>` section, worked out at the start of each run: a tool registered mid-run is listed from the next run. (#90)
 
 ### Changed
 

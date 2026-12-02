@@ -203,6 +203,15 @@ export function modelCallsSection({ maxPerCell, ask, classify, askImages = false
 	].join("\n");
 }
 
+/**
+ * REPL mode's `pi` part of the `<ipython>` section, or undefined without either guidance. The tool description is
+ * never sent in REPL mode, so the guidance Tool mode keeps there moves here, fixed for the run (ADR 0009).
+ */
+export function replPiSection(modelCalls: string | undefined, piTools: string | undefined): string | undefined {
+	const parts = [modelCalls, piTools].filter((part) => part !== undefined);
+	return parts.length === 0 ? undefined : ["## The `pi` module", ...parts].join("\n\n");
+}
+
 /** The `<skills>` section's content, or undefined when no skill is visible to the model. */
 function skillsSection(skills: readonly Skill[]): string | undefined {
 	const listed = formatSkillsForPrompt([...skills], "indirect").trim();

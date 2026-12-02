@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { extendSystemPrompt, ipythonSection, PYTHON_WORKFLOW, removePiToolsSection } from "../prompt/system-prompt.ts";
+import { extendSystemPrompt, ipythonSection, PYTHON_WORKFLOW, removePiToolsSection, replPiSection } from "../prompt/system-prompt.ts";
 import { createSessionCore } from "../session/core.ts";
 import { claimEntrypoint } from "../session/entrypoint.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME } from "../tool/ipython-tool.ts";
@@ -18,7 +18,8 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 	pi.registerTool(createIpythonTool({ ...core.toolOptions, hideOwnDeclaration: true }));
 
 	// Extend pi's prompt (ADR 0005) without its `<tools>` section: no tool is declared.
-	pi.on("before_agent_start", (event, ctx) => core.startRun(event, ctx, ({ prompt, placement }) => {
+	// The tool description is never sent: the run's `pi` guidance goes in the prompt, so a tool registered mid-run appears next run.
+	pi.on("before_agent_start", (event, ctx) => core.startRun(event, ctx, ({ prompt, placement, piToolGuidance }) => {
 		const options = event.systemPromptOptions;
 		options.selectedTools = pi.getActiveTools();
 		options.hiddenTools = [...new Set([...options.hiddenTools, ...options.selectedTools])];
@@ -27,7 +28,11 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 			? `${REPL_MODE_INTRO} If you need a running command's result, wait for it with \`await h\`.`
 			: REPL_MODE_INTRO;
 		// The tracer cannot yield the run while waiting for a Background-command notice.
-		return extendSystemPrompt(systemPrompt, options.skills ?? [], ipythonSection(intro, { ...prompt, backgroundNotices: false }), placement);
+		const section = [
+			ipythonSection(intro, { ...prompt, backgroundNotices: false }),
+			replPiSection(core.toolOptions.describeModelCalls?.(), piToolGuidance),
+		].filter((part) => part !== undefined).join("\n\n");
+		return extendSystemPrompt(systemPrompt, options.skills ?? [], section, placement);
 	}));
 
 	// Pi snapshots executable tools after turn_start. An earlier boundary may have deactivated ipython.

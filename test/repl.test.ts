@@ -1,13 +1,16 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Context, fauxAssistantMessage, getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
-import { AssistantMessageComponent, type ExtensionFactory, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { fileURLToPath } from "node:url";
+import { type ClassifierAnswer, type Context, fauxAssistantMessage, getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
+import { AssistantMessageComponent, createMcpExtension, type ExtensionFactory, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { afterEach, beforeAll, expect, test } from "vitest";
 import piIpython from "../src/index.ts";
 import piIpythonRepl from "../src/repl/index.ts";
-import { createHarness, endOfScript, type Harness, resultText, writeConfigs } from "./harness.ts";
+import { createHarness, endOfScript, FAUX_CLASSIFIER, type Harness, resultText, writeConfigs } from "./harness.ts";
+
+const mcpServer = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -254,4 +257,154 @@ test.each([
 test("REPL mode loads alone without errors", async () => {
 	h = await createHarness({ entrypoint: "repl" });
 	expect(h.resourceLoader.getExtensions().errors).toEqual([]);
+});
+
+
+/** The REPL `<ipython>` section's `pi` part, or undefined without it. */
+const piModuleOf = (context: Context) => {
+	const section = /<ipython>\n([\s\S]*?)\n<\/ipython>/.exec(promptOf(context))![1]!;
+	const at = section.indexOf("## The `pi` module");
+	return at < 0 ? undefined : section.slice(at);
+};
+
+test("a Cell's pi.tool() call reaches a Pi tool through pi's hooks, and the prompt carries the pi API and Listed Pi tools", async () => {
+	const seen: string[] = [];
+	const guard: ExtensionFactory = (pi) => {
+		pi.on("tool_call", (event) => {
+			seen.push(event.toolName);
+			if (event.toolName === "echo" && (event.input as { text: string }).text === "blocked") return { block: true, reason: "blocked by policy" };
+		});
+	};
+	h = await createHarness({ entrypoint: "repl", extensions: [echo, guard] });
+	const { requests, steps } = scripted([
+		"print(await pi.tool('echo', {'text': 'hi'}))",
+		"try:",
+		"    await pi.tool('echo', {'text': 'blocked'})",
+		"except pi.ToolError as e:",
+		"    print('ToolError:', e)",
+	].join("\n"));
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	expect(textOf(conversation(requests[1]!).at(-1)!)).toBe("<python_output>\necho: hi\nToolError: blocked by policy\n</python_output>");
+	expect(seen).toEqual(["ipython", "echo", "echo"]);
+	const piModule = piModuleOf(requests[0]!)!;
+	expect(piModule).toContain("- `pi`: the session's other tools");
+	expect(piModule).toContain("`await pi.tool(name, args: dict | None = None)`");
+	expect(piModule).toContain("Pi tools you can call from Python");
+	expect(piModule).toContain("- `echo`: Echo text back.");
+	expect(piModule).not.toContain("pi.ask");
+	expect(promptOf(requests[1]!)).toBe(promptOf(requests[0]!));
+});
+
+test("piTools.list false keeps the pi API and leaves out the list; with nothing callable and Model calls off there is no pi part", async () => {
+	h = await createHarness({ entrypoint: "repl", extensions: [echo], setup: (dirs) => writeConfigs(dirs, { piTools: { list: false } }) });
+	let { requests, steps } = scripted();
+	h.setResponses(steps);
+	await h.session.prompt("go");
+	const piModule = piModuleOf(requests[0]!)!;
+	expect(piModule).toContain("- `pi`: the session's other tools");
+	expect(piModule).not.toContain("Pi tools you can call from Python");
+	await h.dispose();
+
+	h = await createHarness({ entrypoint: "repl" });
+	({ requests, steps } = scripted());
+	h.setResponses(steps);
+	await h.session.prompt("go");
+	expect(piModuleOf(requests[0]!)).toBeUndefined();
+	expect(promptOf(requests[0]!)).not.toContain("pi.");
+});
+
+test("builtin:mcp tools are discoverable and callable from a Cell", async () => {
+	h = await createHarness({
+		entrypoint: "repl",
+		setup: ({ agentDir }) => writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({
+			autoEnableCodemode: false,
+			mcpServers: { docs: { command: process.execPath, args: [mcpServer] } },
+		})),
+		extensions: [{ name: "mcp", builtin: true, factory: createMcpExtension() }],
+	});
+	const { requests, steps } = scripted([
+		"print([t['name'] for t in await pi.tools()])",
+		"print([t['name'] for t in await pi.search('echo')][0])",
+		"print((await pi.tool('mcp__docs__echo', {'text': 'hi'}))['content'][0]['text'])",
+	].join("\n"));
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	expect(getCurrentTools(requests[1]!.messages)).toEqual([]);
+	const output = textOf(conversation(requests[1]!).at(-1)!).split("\n");
+	expect(output[1]).toBe("['mcp__docs__echo', 'mcp__docs__hidden', 'mcp__docs__guarded']");
+	expect(output[2]).toBe("mcp__docs__echo");
+	expect(output[3]).toContain("hi");
+});
+
+test("Model calls work, and their guidance is in the REPL ipython section even when no Pi tool is callable", async () => {
+	h = await createHarness({ entrypoint: "repl", fauxClassifier: {}, setup: (dirs) => writeConfigs(dirs, { modelCalls: { enabled: true, classifier: FAUX_CLASSIFIER } }) });
+	h.classifier.setReply(() => ({ answers: { positive: { type: "bool", probability: 0.9 } } as Record<string, ClassifierAnswer> }));
+	const cell = [
+		"print(await pi.ask('ping'))",
+		"a = await pi.classify({'review': 'great'}, {'positive': {'type': 'bool', 'instructions': 'Positive?', 'criteria': {'true': 'yes', 'false': 'no'}}})",
+		"print(a['positive']['probability'])",
+	].join("\n");
+	const turns: Context[] = [];
+	const asks: string[] = [];
+	// Model calls also declare no tools: tell them from the session's turns by the system prompt.
+	h.setResponses(Array.from({ length: 10 }, () => (context: Context) => {
+		const system = context.messages.find((m) => m.role === "system");
+		if (!system || !getSystemMessageText(system).includes("<ipython>")) {
+			asks.push(textOf(context.messages.find((m) => m.role === "user") as Message));
+			return fauxAssistantMessage("pong");
+		}
+		turns.push(structuredClone(context));
+		return turns.length === 1 ? fauxAssistantMessage(cell) : endOfScript();
+	}));
+	await h.session.prompt("go");
+
+	expect(asks).toEqual(["ping"]);
+	expect(h.classifier.requests).toHaveLength(1);
+	expect(textOf(conversation(turns[1]!).at(-1)!)).toBe("<python_output>\npong\n0.9\n</python_output>");
+	const piModule = piModuleOf(turns[0]!)!;
+	expect(piModule).toContain("- Model calls (`pi.ask` and `pi.classify`)");
+	expect(piModule).toContain("`await pi.ask(prompt: str");
+	expect(piModule).toContain("`await pi.classify(state: dict, questions: dict");
+	expect(piModule).not.toContain("- `pi`: the session's other tools");
+});
+
+test("the pi API and Listed Pi tools are worked out per run: a tool registered mid-run is callable at once and listed next run", async () => {
+	const registerLate: ExtensionFactory = (pi) => {
+		pi.registerTool({
+			name: "register_late",
+			label: "register late",
+			description: "Register another tool.",
+			parameters: Type.Object({}),
+			execute: async () => {
+				pi.registerTool({
+					name: "late_direct",
+					label: "late direct",
+					description: "Registered during a Cell.",
+					parameters: Type.Object({}),
+					execute: async () => ({ content: [{ type: "text", text: "late direct ran" }], details: {} }),
+				});
+				return { content: [{ type: "text", text: "registered" }], details: {} };
+			},
+		});
+	};
+	h = await createHarness({ entrypoint: "repl", extensions: [registerLate] });
+	const first = scripted("await pi.tool('register_late')\nprint(await pi.tool('late_direct'))", "print('next turn')");
+	h.setResponses(first.steps);
+	await h.session.prompt("register");
+
+	expect(textOf(conversation(first.requests[1]!).at(-1)!)).toBe("<python_output>\nlate direct ran\n</python_output>");
+	for (const request of first.requests) {
+		expect(piModuleOf(request)).toContain("- `register_late`: Register another tool.");
+		expect(piModuleOf(request)).not.toContain("late_direct");
+	}
+	expect(promptOf(first.requests[2]!)).toBe(promptOf(first.requests[0]!));
+
+	const second = scripted();
+	h.setResponses(second.steps);
+	await h.session.prompt("again");
+	expect(piModuleOf(second.requests[0]!)).toContain("- `late_direct`: Registered during a Cell.");
+	expect(getCurrentTools(second.requests[0]!.messages)).toEqual([]);
 });
