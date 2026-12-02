@@ -3,11 +3,15 @@
 
 import { randomUUID } from "node:crypto";
 import type { AssistantMessage, ImageContent, TextContent, ToolCall, UserMessage } from "@earendil-works/pi-ai";
-import type { ContextEvent } from "@earendil-works/pi-coding-agent";
+import type { ContextEvent, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { IPYTHON_TOOL_NAME } from "../tool/ipython-tool.ts";
 
 type AgentMessage = ContextEvent["messages"][number];
 type ReplAssistantMessage = AssistantMessage & { replUnrunContent?: AssistantMessage["content"] };
+export type NotRunReason = "empty" | "length" | "cap";
+
+/** The context notice that keeps an unrunnable response paired with the recovery instructions. */
+export const NOT_RUN_NOTICE_TYPE = "ipython_response_not_run";
 
 /** The `replMarker` argument of an `ipython` call made from a response. */
 const REPL_CELL_MARKER = "response";
@@ -44,31 +48,16 @@ function cellCode(text: string): string {
 	return body.map((line) => line.replace(prefix, "")).join("\n");
 }
 
-/**
- * What a finished model response is in REPL mode: a Cell, or a response that cannot run because it is empty
- * (thinking only) or was cut off by the output-token limit. Other messages are not responses to run.
- */
-export function replResponseKind(message: AgentMessage): "cell" | "empty" | "length" | undefined {
+/** Record a finished response as a hidden Cell or keep its original text without making it printable by pi. */
+export function recordReplResponse(message: AgentMessage, capped: boolean): { message: ReplAssistantMessage; notRun?: NotRunReason } | undefined {
 	if (message.role !== "assistant" || (message.stopReason !== "stop" && message.stopReason !== "length")) return undefined;
-	if (message.stopReason === "length") return "length";
-	if (!responseText(message).trim()) return "empty";
-	return message.content.some((block) => block.type === "toolCall") ? undefined : "cell";
-}
-
-function responseText(message: AssistantMessage): string {
-	return message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
-}
-
-/**
- * Record a response of `replResponseKind` "cell" as a Cell, or (with `run` false) any response that will not run,
- * keeping its text without making it printable by pi.
- */
-export function recordReplResponse(message: AgentMessage, run: boolean): ReplAssistantMessage | undefined {
-	if (message.role !== "assistant") return undefined;
-	const text = responseText(message);
-	if (!run) {
-		const content = message.content.filter((block) => block.type !== "text");
-		return content.length === message.content.length ? undefined : { ...message, content, replUnrunContent: message.content };
+	const text = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+	const notRun = message.stopReason === "length" ? "length" : !text.trim() ? "empty" : undefined;
+	if (!notRun && message.content.some((block) => block.type === "toolCall")) return undefined;
+	if (notRun || capped) {
+		const replUnrunContent = message.content.filter((block) => block.type !== "toolCall");
+		const content = replUnrunContent.filter((block) => block.type !== "text");
+		return { message: { ...message, content, replUnrunContent }, notRun: notRun ?? "cap" };
 	}
 	const [first] = message.content;
 	const simple = message.content.length === 1 && first?.type === "text" && first.textSignature === undefined;
@@ -79,7 +68,7 @@ export function recordReplResponse(message: AgentMessage, run: boolean): ReplAss
 		replMarker: REPL_CELL_MARKER,
 	} satisfies ReplCellArguments;
 	const call: ToolCall = { type: "toolCall", id: `call_${randomUUID().replaceAll("-", "")}`, name: IPYTHON_TOOL_NAME, arguments: args };
-	return { ...message, content: [...message.content.filter((block) => block.type !== "text"), call] };
+	return { message: { ...message, content: [...message.content.filter((block) => block.type !== "text"), call] } };
 }
 
 function markedCall(message: AssistantMessage): (ToolCall & { arguments: ReplCellArguments }) | undefined {
@@ -109,17 +98,32 @@ export function pythonOutputContent(content: readonly (TextContent | ImageConten
 	return [{ type: "text", text: open }, ...images, { type: "text", text: close }];
 }
 
+function restoreUnrunResponse(message: AgentMessage): AssistantMessage | undefined {
+	if (message.role !== "assistant") return undefined;
+	const { replUnrunContent, ...original } = message as ReplAssistantMessage;
+	return Array.isArray(replUnrunContent) ? { ...original, content: replUnrunContent } : undefined;
+}
+
 /** Restore original response text and rewrite Cell results for model requests. */
-export function rebuildReplContext(messages: readonly AgentMessage[]): AgentMessage[] | undefined {
+export function rebuildReplContext(messages: readonly AgentMessage[], session: ExtensionContext["sessionManager"]): AgentMessage[] | undefined {
 	const results = new Set(messages.flatMap((message) => message.role === "toolResult" ? [message.toolCallId] : []));
 	const calls = new Set<string>();
 	let changed = false;
 	const rebuilt = messages.flatMap((message): AgentMessage[] => {
-		if (message.role === "assistant") {
-			if ("replUnrunContent" in message && Array.isArray(message.replUnrunContent)) {
-				const { replUnrunContent, ...original } = message;
+		if (message.role === "custom" && message.customType === NOT_RUN_NOTICE_TYPE) {
+			const entryId = (message.details as { responseEntryId?: unknown } | undefined)?.responseEntryId;
+			const entry = typeof entryId === "string" ? session.getEntry(entryId) : undefined;
+			const response = entry?.type === "message" ? restoreUnrunResponse(entry.message) : undefined;
+			if (response) {
 				changed = true;
-				return [{ ...original, content: replUnrunContent }];
+				return [response, message];
+			}
+		}
+		if (message.role === "assistant") {
+			const response = restoreUnrunResponse(message);
+			if (response) {
+				changed = true;
+				return [response];
 			}
 			const call = markedCall(message);
 			if (!call) return [message];

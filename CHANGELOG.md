@@ -24,6 +24,7 @@
 - Keep `say()` echoes in Cell output when `sys.stdout` is redirected, and deliver Progress messages in order with both Python-level stdout and raw stdout writes. (#91)
 - Bind `finish()` to the running Cell, keep its display and echo identical, and preserve the Final answer slot on Kernel replacement. If the Kernel dies while preparing the slot, report that the pending Cell did not run. (#92)
 - Keep empty, whitespace-only, and length-stopped model responses off `pi -p` stdout, even with automatic compaction disabled. (#93)
+- Stop all further model requests when a REPL limit is hit, including queued turns and automatic compaction retries. Keep the Cell budget across provider retries, reset the consecutive count only when a Cell reaches the Kernel, and preserve unrunnable response text with its retry notice through compaction. (#94)
 
 ## [0.5.1] - 2026-11-29
 

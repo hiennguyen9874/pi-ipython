@@ -41,6 +41,7 @@ async function runPi(replies: (Reply | string)[], { prompts = ["go"], mode = "pr
 	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({
 		extensions: [join(repo, "src/index.ts")],
 		compaction: { enabled: autoCompact },
+		retry: { baseDelayMs: 1 },
 	}));
 	writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({
 		autoEnableCodemode: false,
@@ -115,7 +116,7 @@ describe.concurrent("REPL mode from the pi CLI", { timeout: 120_000 }, () => {
 	});
 
 	test("pi -p with several prompts prints only the last one's Final answer", async () => {
-		const run = await runPi(["finish('answer a')", "finish('answer b')"], { prompts: ["a", "b"] });
+		const run = await runPi(["finish('answer a')", "finish('answer b')"], { prompts: ["a", "b"], config: { repl: { maxCellsPerRun: 1 } } });
 
 		expect(run.exitCode).toBe(0);
 		expect(run.requests).toHaveLength(2);
@@ -149,7 +150,7 @@ describe.concurrent("REPL mode from the pi CLI", { timeout: 120_000 }, () => {
 		]);
 	});
 
-	test.for<[string, "print" | "json"]>([["print", "print"], ["JSON", "json"]])("%s mode: the third response in a row that cannot run ends the run and exits 1 with empty stdout", async ([, mode]) => {
+	test.for<[string, "print" | "json"]>([["print", "print"], ["JSON", "json"]])("%s mode: the third response in a row that cannot run ends the run and exits 1", async ([, mode]) => {
 		const run = await runPi([{ thinking: "hmm" }, { text: "x = (", stopReason: "length" }, { text: "print('unfin", stopReason: "length" }, "finish('too late')"], { mode });
 
 		expect(run.exitCode).toBe(1);
@@ -166,7 +167,7 @@ describe.concurrent("REPL mode from the pi CLI", { timeout: 120_000 }, () => {
 		expect(run.stdout.toString()).toBe("2\n");
 	});
 
-	test.for<[string, "print" | "json"]>([["print", "print"], ["JSON", "json"]])("%s mode: the Cell after repl.maxCellsPerRun does not run, and the run exits 1 with empty stdout", async ([, mode]) => {
+	test.for<[string, "print" | "json"]>([["print", "print"], ["JSON", "json"]])("%s mode: the Cell after repl.maxCellsPerRun does not run, and the run exits 1", async ([, mode]) => {
 		const run = await runPi(["x = 1", "x += 1", "finish(str(x))", "finish('never')"], { mode, config: { repl: { maxCellsPerRun: 2 } } });
 
 		expect(run.exitCode).toBe(1);
@@ -174,6 +175,15 @@ describe.concurrent("REPL mode from the pi CLI", { timeout: 120_000 }, () => {
 		expect(run.stderr).toContain("limit of 2 Cells");
 		if (mode === "print") expect(run.stdout.toString()).toBe("");
 		else expect(finalAnswers(run)).toEqual([]);
+	});
+
+	test("a provider retry does not grant a fresh Cell budget", async () => {
+		const run = await runPi(["x = 1", { stopReason: "error", errorMessage: "429 rate limit" }, "finish('too late')"], { config: { repl: { maxCellsPerRun: 1 } } });
+
+		expect(run.requests).toHaveLength(3);
+		expect(run.stderr).toContain("limit of 1 Cells");
+		expect(run.exitCode).toBe(1);
+		expect(run.stdout.toString()).toBe("");
 	});
 
 	test("--mode json emits the Final answer entry, and nothing else on stdout", async () => {

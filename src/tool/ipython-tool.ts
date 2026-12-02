@@ -135,6 +135,8 @@ export interface IpythonToolOptions {
 	hideOwnDeclaration?: boolean;
 	/** REPL mode's Final answer: a Cell that gave it ends the model's work on the user message (`terminate`). */
 	finalAnswer?: FinalAnswerHooks;
+	/** Called when a Cell is dispatched to the Kernel (not for denied or skipped Cells). */
+	onCellDispatch?: () => void;
 }
 
 export interface FinalAnswerHooks {
@@ -458,6 +460,7 @@ export function createIpythonTool({
 	describeModelCalls,
 	hideOwnDeclaration = false,
 	finalAnswer,
+	onCellDispatch,
 }: IpythonToolOptions): ToolDefinition<typeof ipythonSchema, IpythonToolDetails> {
 	const description =
 		"Run Python code in a persistent Python Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end, with the full text saved to a Spill file. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result.";
@@ -541,6 +544,7 @@ export function createIpythonTool({
 						onHostNotify,
 						onDispatch: (startedAt) => {
 							dispatched = true;
+							onCellDispatch?.();
 							live?.start(startedAt);
 						},
 						onOutput: live?.notify,

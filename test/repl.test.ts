@@ -1,14 +1,15 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ClassifierAnswer, type Context, fauxAssistantMessage, fauxThinking, getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
+import { type ClassifierAnswer, type Context, fauxAssistantMessage, fauxThinking, fauxToolCall, getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
 import { AssistantMessageComponent, createMcpExtension, type CustomEntry, type ExtensionFactory, initTheme, keyHint, keyText, type Theme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import piIpython, { PYTHON_STATE_TYPE } from "../src/index.ts";
-import piIpythonRepl, { NOT_RUN_NOTICE_TYPE } from "../src/repl/index.ts";
+import piIpythonRepl from "../src/repl/index.ts";
 import { FINAL_ANSWER_ENTRY_TYPE, PROGRESS_ENTRY_TYPE } from "../src/repl/speech.ts";
+import { NOT_RUN_NOTICE_TYPE } from "../src/repl/transcript.ts";
 import { createHarness, endOfScript, FAUX_CLASSIFIER, type Harness, resultText, writeConfigs } from "./harness.ts";
 
 const mcpServer = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
@@ -775,7 +776,11 @@ const cutOff = (text: string) => fauxAssistantMessage(text, { stopReason: "lengt
 test("empty and length-stopped responses do not run; the next request carries the original text and a notice for each", async () => {
 	h = await createHarness({ entrypoint: "repl", setup: (dirs) => writeConfigs(dirs, { repl: { maxUnrunnableInARow: 4 } }) });
 	const truncated = "open('cut.txt', 'w').close()\nprint('unfin";
-	const { requests, steps } = scriptedReplies(thinkingOnly(), fauxAssistantMessage(" \n"), cutOff(truncated), fauxAssistantMessage("finish('done')"));
+	const lengthStopped = fauxAssistantMessage([
+		{ type: "text", text: truncated },
+		fauxToolCall("ipython", { code: "open('cut.txt', 'w').close()" }),
+	], { stopReason: "length" });
+	const { requests, steps } = scriptedReplies(thinkingOnly(), fauxAssistantMessage(" \n"), lengthStopped, fauxAssistantMessage("finish('done')"));
 	h.setResponses(steps);
 	await h.session.prompt("go");
 
@@ -797,7 +802,8 @@ test("empty and length-stopped responses do not run; the next request carries th
 	// Earlier requests are a prefix of later ones.
 	expect(conversation(requests[3]!).slice(0, conversation(requests[2]!).length)).toEqual(conversation(requests[2]!));
 	// The stored responses keep no plain assistant text, so pi never prints them.
-	const stored = h.session.messages.filter((m) => m.role === "assistant").slice(0, 3);
+	const stored = h.fileEntries().flatMap((entry) => entry.type === "message" && entry.message.role === "assistant" ? [entry.message] : []).slice(0, 3);
+	expect(stored).toHaveLength(3);
 	for (const message of stored) expect(message.content.some((block) => block.type === "text")).toBe(false);
 	const notices = h.fileEntries().filter((e) => e.type === "custom_message" && e.customType === NOT_RUN_NOTICE_TYPE);
 	expect(notices).toHaveLength(3);
@@ -834,8 +840,72 @@ test("a Cell that runs resets the count of responses that cannot run, and a conf
 	expect(resultText((await h.runResponses("print(x)"))[0]!)).toBe("2");
 });
 
-test("the Cell cap never fires in TUI or RPC mode", async () => {
-	h = await createHarness({ entrypoint: "repl", setup: (dirs) => writeConfigs(dirs, { repl: { maxCellsPerRun: 1 } }) });
+test.each(["tui", "rpc"] as const)("the Cell cap never fires in %s mode", async (mode) => {
+	h = await createHarness({ entrypoint: "repl", mode, setup: (dirs) => writeConfigs(dirs, { repl: { maxCellsPerRun: 1 } }) });
 	const results = await h.runResponses("x = 1", "x += 1", "print(x)");
 	expect(results.map(resultText)).toEqual(["(no output)", "(no output)", "2"]);
+});
+
+test.each(["steer", "followUp"] as const)("the unrunnable limit stops queued %s from requesting another response", async (queue) => {
+	h = await createHarness({ entrypoint: "repl", ui: { notify: () => {} }, setup: (dirs) => writeConfigs(dirs, { repl: { maxUnrunnableInARow: 1 } }) });
+	await h.runResponses("x = 1", "finish('seed')");
+	const { requests, steps } = scriptedReplies(thinkingOnly(), fauxAssistantMessage("finish('too late')"));
+	h.setResponses([async (context) => {
+		h!.session.settingsManager.applyOverrides({ compaction: { enabled: true, reserveTokens: h!.session.model!.contextWindow - 1, keepRecentTokens: 1 } });
+		await h!.session[queue]("queued while the model is responding");
+		return steps[0]!(context);
+	}, ...steps.slice(1)]);
+	await h.session.prompt("go");
+
+	// Includes any provider requests made by automatic compaction.
+	expect(requests).toHaveLength(1);
+});
+
+test("declining a Cell does not reset the count of responses that cannot run", async () => {
+	const confirm = vi.fn(async () => false);
+	h = await createHarness({ entrypoint: "repl", ui: { confirm, notify: () => {} }, setup: (dirs) => writeConfigs(dirs, { confirmEachCell: true, repl: { maxUnrunnableInARow: 2 } }) });
+	const { requests, steps } = scriptedReplies(thinkingOnly(), fauxAssistantMessage("x = 1"), thinkingOnly(), fauxAssistantMessage("finish('too late')"));
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	expect(confirm).toHaveBeenCalledTimes(1);
+	expect(requests).toHaveLength(3);
+});
+
+test.each(["overflow", "threshold"] as const)("unrunnable retry contract with %s compaction", async (reason) => {
+	const terminal = reason === "overflow";
+	h = await createHarness({ entrypoint: "repl", ui: { notify: () => {} }, setup: (dirs) => writeConfigs(dirs, { repl: { maxUnrunnableInARow: terminal ? 1 : 3 } }) });
+	await h.runResponses("x = 1", "finish('seed')");
+	const truncated = "print('uniquely truncated";
+	const compactions: string[] = [];
+	h.session.subscribe((event) => {
+		if (event.type === "compaction_start") compactions.push(event.reason);
+	});
+	const requests: Context[] = [];
+	const reply = (context: Context) => {
+		if (!context.messages.some((m) => m.role === "system" && typeof m.content === "string" && m.content.includes("persistent CPython"))) {
+			return fauxAssistantMessage("Neutral summary.");
+		}
+		requests.push(structuredClone(context));
+		h!.session.settingsManager.applyOverrides({ compaction: { enabled: false } });
+		return fauxAssistantMessage("finish('done')");
+	};
+	h.setResponses([() => {
+		// Cross the threshold only after the conversation request starts.
+		h!.session.settingsManager.applyOverrides({ compaction: { enabled: true, reserveTokens: terminal ? 1 : h!.session.model!.contextWindow - 1, keepRecentTokens: 1 } });
+		return cutOff(truncated);
+	}, reply, reply, reply, reply]);
+	await h.session.prompt("go");
+
+	if (terminal) {
+		expect(compactions).toEqual([]);
+		expect(requests).toHaveLength(0);
+	} else {
+		expect(compactions).toContain("threshold");
+		expect(requests).toHaveLength(1);
+		const turns = conversation(requests[0]!).map((message) => ({ role: message.role, text: textOf(message) }));
+		expect(turns).toEqual(expect.arrayContaining([{ role: "assistant", text: truncated }]));
+		const response = turns.findIndex((message) => message.text === truncated);
+		expect(turns[response + 1]).toEqual({ role: "user", text: expect.stringContaining("cut off by the output-token limit") });
+	}
 });

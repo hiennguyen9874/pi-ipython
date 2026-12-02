@@ -6,13 +6,11 @@ import { createSessionCore } from "../session/core.ts";
 import { claimEntrypoint } from "../session/entrypoint.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME } from "../tool/ipython-tool.ts";
 import { registerSpeech } from "./speech.ts";
-import { rebuildReplContext, recordReplResponse, replResponseKind } from "./transcript.ts";
+import { NOT_RUN_NOTICE_TYPE, type NotRunReason, rebuildReplContext, recordReplResponse } from "./transcript.ts";
 
 /** How REPL mode reaches the Kernel: the opening paragraph of its `<ipython>` section. */
 const REPL_MODE_INTRO = `You have no tools. Each response you write is one Cell: the whole response runs as plain Python in a persistent CPython Kernel, with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Write only Python, with any prose as comments. To tell the user something while you work, call \`say(text)\` (no \`await\`): they see it at once, and it is printed into the Cell's output. When you are done, call \`finish(answer)\` (no \`await\`) once with your Final answer to the latest user message: the user sees it, it is printed into the Cell's output, the rest of the Cell does not run, and your work on that message ends. Do not catch the exception it raises. The Cell's output comes back as a user message wrapped in \`<python_output>\`. ${PYTHON_WORKFLOW}`;
 
-/** The custom message telling the model a response did not run; it enters the context. */
-export const NOT_RUN_NOTICE_TYPE = "ipython_response_not_run";
 const NOT_RUN_NOTICES = {
 	empty: "[response-not-run]\n\nYour last response had no text, so no Cell ran. Write the Cell again as Python.",
 	length: "[response-not-run]\n\nYour last response was cut off by the output-token limit, so it did not run. Write it again as a shorter Cell, and split long work across Cells.",
@@ -26,7 +24,28 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 	claimEntrypoint(pi, "REPL mode");
 	const speech = registerSpeech(pi);
 	const core = createSessionCore(pi, speech.coreOptions);
-	pi.registerTool(createIpythonTool({ ...core.toolOptions, hideOwnDeclaration: true, finalAnswer: speech.finalAnswer }));
+	let unrunnableInARow = 0;
+	let cellsThisRun = 0;
+	let notRun: NotRunReason | undefined;
+	/** A limit ended a run: the scripted invocation then exits 1. */
+	let limitHit = false;
+	let stoppingAtLimit = false;
+	pi.registerTool(createIpythonTool({
+		...core.toolOptions,
+		hideOwnDeclaration: true,
+		finalAnswer: speech.finalAnswer,
+		onCellDispatch: () => {
+			cellsThisRun++;
+			unrunnableInARow = 0;
+		},
+	}));
+
+	// pi also emits agent_start when retrying inside the same run.
+	pi.on("before_agent_start", () => {
+		unrunnableInARow = 0;
+		cellsThisRun = 0;
+		notRun = undefined;
+	});
 
 	// Extend pi's prompt (ADR 0005) without its `<tools>` section: no tool is declared.
 	// The tool description is never sent: the run's `pi` guidance goes in the prompt, so a tool registered mid-run appears next run.
@@ -58,36 +77,17 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 		}),
 	}));
 
-	// Limits keep a model that cannot write a runnable Cell, or never calls finish(), from looping forever.
-	/** Responses in a row that could not run. A Cell that runs resets it. */
-	let unrunnableInARow = 0;
-	/** Cells run in this run, capped in print and JSON modes only. */
-	let cellsThisRun = 0;
-	/** Why the response of the current turn does not run, until its turn ends. */
-	let notRun: "empty" | "length" | "cap" | undefined;
-	/** A limit ended a run: scripted runs then exit 1 with empty stdout. */
-	let limitHit = false;
-	pi.on("agent_start", () => {
-		unrunnableInARow = 0;
-		cellsThisRun = 0;
-		notRun = undefined;
-	});
-
 	// pi applies the replacement before the agent loop reads tool calls, so the Cell runs as an ordinary call.
 	pi.on("message_end", (event, ctx) => {
-		const kind = replResponseKind(event.message);
-		if (!kind) return undefined;
+		if (event.message.role !== "assistant") return undefined;
 		const capped = (ctx.mode === "print" || ctx.mode === "json") && cellsThisRun >= core.config().repl.maxCellsPerRun;
-		notRun = kind !== "cell" ? kind : capped ? "cap" : undefined;
-		if (!notRun) {
-			cellsThisRun++;
-			unrunnableInARow = 0;
-		}
-		const message = recordReplResponse(event.message, !notRun);
-		return message ? { message } : undefined;
+		const response = recordReplResponse(event.message, capped);
+		if (!response) return undefined;
+		notRun = response.notRun;
+		return { message: response.message };
 	});
 	// A response that did not run gets a notice in the context, which lets pi continue the run, until a limit ends it.
-	pi.on("turn_end", (_event, ctx) => {
+	pi.on("turn_end", (event, ctx) => {
 		const reason = notRun;
 		notRun = undefined;
 		if (!reason) return undefined;
@@ -97,20 +97,32 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 		else if (++unrunnableInARow >= maxUnrunnableInARow) {
 			error = `${unrunnableInARow} responses in a row could not run (empty or cut off by the output-token limit; repl.maxUnrunnableInARow)`;
 		} else {
+			// Project the response through the notice so compaction cannot keep one without the other.
 			return {
-				entries: [{ type: "custom_message" as const, customType: NOT_RUN_NOTICE_TYPE, content: NOT_RUN_NOTICES[reason], display: false }],
+				entries: [
+					...event.entries,
+					{ type: "context_edit" as const, targetId: event.messageEntryId, replacement: null },
+					{ type: "custom_message" as const, customType: NOT_RUN_NOTICE_TYPE, content: NOT_RUN_NOTICES[reason], display: false, details: { responseEntryId: event.messageEntryId } },
+				],
 				continue: true,
 			};
 		}
 		limitHit = true;
+		stoppingAtLimit = true;
 		const message = `pi-ipython REPL mode stopped the run: ${error}.`;
+		ctx.abort();
 		if (ctx.hasUI) ctx.ui.notify(message, "error");
 		else console.error(message);
-		return undefined;
+		return { continue: false };
 	});
+	// pi can start threshold compaction while preparing a queued turn, even after aborting its request.
+	pi.on("session_before_compact", (event) => {
+		if (stoppingAtLimit && event.reason === "threshold") return { cancel: true };
+	});
+	pi.on("agent_settled", () => { stoppingAtLimit = false; });
 	// Registered after the session core's handler, which anchors notices to the messages as recorded.
-	pi.on("context", (event) => {
-		const messages = rebuildReplContext(event.messages);
+	pi.on("context", (event, ctx) => {
+		const messages = rebuildReplContext(event.messages, ctx.sessionManager);
 		return messages ? { messages } : undefined;
 	});
 

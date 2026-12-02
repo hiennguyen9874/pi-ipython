@@ -241,7 +241,7 @@ In scripted runs:
 - `--mode json` clients read the answer from the `entry_appended` event of the `ipython_final_answer` custom entry, in `entry.data.text`. Each prompt gets at most one, and the last one answers the run.
 - If the last prompt gets no Final answer, pi exits with code 1 in both modes. Print mode leaves stdout empty; JSON mode still streams events, which may include earlier Final answers.
 
-A response that is empty (thinking only) or cut off by the output-token limit doesn't run. The model gets a notice and writes it again. After `repl.maxUnrunnableInARow` such responses in a row, the run stops with an error. Print and JSON runs also stop with an error after `repl.maxCellsPerRun` Cells. When a limit stops a run, `pi -p` and `--mode json` exit with code 1, and print mode leaves stdout empty.
+A response that is empty (thinking only) or cut off by the output-token limit doesn't run. The model gets a notice and writes it again. After `repl.maxUnrunnableInARow` such responses in a row, the run stops with an error. Print and JSON runs allow up to `repl.maxCellsPerRun` Cells. If the model tries another Cell, the run stops with an error before that Cell runs. When a limit stops a run, `pi -p` and `--mode json` exit with code 1, and print mode leaves stdout empty.
 
 ## Model calls
 

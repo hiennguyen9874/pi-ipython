@@ -1,6 +1,6 @@
 // A scripted faux provider for CLI smoke tests: the real `pi` binary plays these replies, in order, as the model.
-// PI_IPYTHON_SCRIPT names a JSON file of replies (`{ text, thinking?, stopReason? }`); a request past the end gets an
-// error reply.
+// PI_IPYTHON_SCRIPT names a JSON file of replies (`{ text?, thinking?, stopReason?, errorMessage? }`).
+// A request past the end gets an error reply.
 // PI_IPYTHON_REQUESTS names a JSONL file that receives each request's messages.
 
 import { appendFileSync, readFileSync } from "node:fs";
@@ -11,6 +11,7 @@ export interface Reply {
 	text?: string;
 	thinking?: string;
 	stopReason?: AssistantMessage["stopReason"];
+	errorMessage?: string;
 }
 
 export default function scriptedProvider(pi: ExtensionAPI): void {
@@ -22,7 +23,7 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
 			? fauxAssistantMessage([
 				...(reply.thinking ? [fauxThinking(reply.thinking)] : []),
 				...(reply.text === undefined ? [] : [fauxText(reply.text)]),
-			], { stopReason: reply.stopReason ?? "stop" })
+			], { stopReason: reply.stopReason ?? "stop", errorMessage: reply.errorMessage })
 			: fauxAssistantMessage([], { stopReason: "error", errorMessage: "end of faux script" });
 	}));
 	pi.registerProvider("scripted", {
