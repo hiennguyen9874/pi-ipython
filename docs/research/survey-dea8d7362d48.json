@@ -1,0 +1,874 @@
+{
+  "meta": {
+    "files": 1582,
+    "sessionsWithToolResults": 1342,
+    "skippedLines": 1,
+    "from": "2026-05-08",
+    "to": "2026-12-02",
+    "since": null
+  },
+  "rows": [
+    {
+      "family": "ipython",
+      "model": "claude-opus-5-5",
+      "calls": 4027,
+      "err": 49,
+      "writes": 789,
+      "refix": 114,
+      "escWarn": 3,
+      "cats": {
+        "aborted": 7,
+        "args_schema": 5,
+        "runtime": 32,
+        "syntax": 2,
+        "syntax:string": 2,
+        "assert": 3
+      }
+    },
+    {
+      "family": "ipython",
+      "model": "gpt-6.2-sol",
+      "calls": 1324,
+      "err": 29,
+      "writes": 123,
+      "refix": 6,
+      "escWarn": 64,
+      "cats": {
+        "runtime": 14,
+        "assert": 6,
+        "aborted": 3,
+        "syntax": 6,
+        "syntax:other": 3,
+        "syntax:fstring": 3
+      }
+    },
+    {
+      "family": "ipython",
+      "model": "claude-sonnet-5-5",
+      "calls": 71,
+      "err": 0,
+      "writes": 14,
+      "refix": 2,
+      "escWarn": 2,
+      "cats": {}
+    },
+    {
+      "family": "ipython",
+      "model": "gpt-6.1-terra",
+      "calls": 53,
+      "err": 1,
+      "writes": 7,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {
+        "syntax": 1,
+        "syntax:other": 1
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "claude-opus-5-5",
+      "calls": 1243,
+      "err": 20,
+      "writes": 77,
+      "refix": 7,
+      "escWarn": 0,
+      "cats": {
+        "aborted": 12,
+        "runtime": 2,
+        "miss": 4,
+        "syntax": 2,
+        "syntax:other": 2
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "gpt-6.2-sol",
+      "calls": 680,
+      "err": 12,
+      "writes": 12,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "miss": 4,
+        "runtime": 5,
+        "syntax": 3,
+        "syntax:other": 3
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "gpt-6.1-sol",
+      "calls": 316,
+      "err": 8,
+      "writes": 5,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "syntax": 5,
+        "syntax:string": 5,
+        "aborted": 1,
+        "runtime": 2
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "gpt-6.1-terra",
+      "calls": 113,
+      "err": 2,
+      "writes": 4,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "runtime": 1,
+        "aborted": 1
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "claude-sonnet-5-5",
+      "calls": 16,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.5",
+      "calls": 981,
+      "err": 37,
+      "writes": 981,
+      "refix": 126,
+      "escWarn": 0,
+      "cats": {
+        "other": 18,
+        "args_schema": 2,
+        "miss": 17
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.6-sol",
+      "calls": 964,
+      "err": 32,
+      "writes": 964,
+      "refix": 258,
+      "escWarn": 0,
+      "cats": {
+        "other": 1,
+        "miss": 26,
+        "args_schema": 5
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.6-terra",
+      "calls": 365,
+      "err": 16,
+      "writes": 365,
+      "refix": 84,
+      "escWarn": 0,
+      "cats": {
+        "miss": 12,
+        "args_schema": 4
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.3-codex",
+      "calls": 349,
+      "err": 18,
+      "writes": 349,
+      "refix": 63,
+      "escWarn": 0,
+      "cats": {
+        "miss": 16,
+        "args_schema": 2
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-6-sol",
+      "calls": 347,
+      "err": 12,
+      "writes": 347,
+      "refix": 74,
+      "escWarn": 0,
+      "cats": {
+        "miss": 11,
+        "other": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "mimo-v2.5-pro",
+      "calls": 262,
+      "err": 11,
+      "writes": 262,
+      "refix": 59,
+      "escWarn": 0,
+      "cats": {
+        "miss": 11
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.6-luna",
+      "calls": 257,
+      "err": 10,
+      "writes": 257,
+      "refix": 133,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 3,
+        "miss": 7
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-6.1-sol",
+      "calls": 251,
+      "err": 8,
+      "writes": 251,
+      "refix": 36,
+      "escWarn": 0,
+      "cats": {
+        "miss": 8
+      }
+    },
+    {
+      "family": "edit",
+      "model": "deepseek-v4-pro",
+      "calls": 217,
+      "err": 23,
+      "writes": 217,
+      "refix": 52,
+      "escWarn": 0,
+      "cats": {
+        "miss": 7,
+        "other": 12,
+        "args_schema": 4
+      }
+    },
+    {
+      "family": "edit",
+      "model": "claude-opus-5-5",
+      "calls": 116,
+      "err": 0,
+      "writes": 116,
+      "refix": 10,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "glm-5.2",
+      "calls": 92,
+      "err": 18,
+      "writes": 92,
+      "refix": 27,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 5,
+        "other": 9,
+        "miss": 4
+      }
+    },
+    {
+      "family": "edit",
+      "model": "muse-spark-1.3-contributor",
+      "calls": 58,
+      "err": 2,
+      "writes": 58,
+      "refix": 19,
+      "escWarn": 0,
+      "cats": {
+        "miss": 2
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.4",
+      "calls": 54,
+      "err": 3,
+      "writes": 54,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 1,
+        "other": 2
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-6-luna",
+      "calls": 13,
+      "err": 2,
+      "writes": 13,
+      "refix": 4,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 1,
+        "miss": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "qwen3.7-max",
+      "calls": 11,
+      "err": 1,
+      "writes": 11,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {
+        "other": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "deepseek-v4-flash-vision-exp",
+      "calls": 10,
+      "err": 0,
+      "writes": 10,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "deepseek-v4-flash",
+      "calls": 9,
+      "err": 3,
+      "writes": 9,
+      "refix": 2,
+      "escWarn": 0,
+      "cats": {
+        "other": 3
+      }
+    },
+    {
+      "family": "edit",
+      "model": "kimi-k2.6",
+      "calls": 7,
+      "err": 0,
+      "writes": 7,
+      "refix": 3,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "minimax-m3",
+      "calls": 6,
+      "err": 2,
+      "writes": 6,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {
+        "other": 2
+      }
+    },
+    {
+      "family": "edit",
+      "model": "qwen3.7-plus",
+      "calls": 2,
+      "err": 0,
+      "writes": 2,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.5",
+      "calls": 290,
+      "err": 0,
+      "writes": 290,
+      "refix": 14,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.3-codex",
+      "calls": 177,
+      "err": 0,
+      "writes": 177,
+      "refix": 7,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.6-sol",
+      "calls": 159,
+      "err": 0,
+      "writes": 159,
+      "refix": 13,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "claude-opus-5-5",
+      "calls": 137,
+      "err": 0,
+      "writes": 137,
+      "refix": 13,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-6.1-sol",
+      "calls": 65,
+      "err": 0,
+      "writes": 65,
+      "refix": 7,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "mimo-v2.5-pro",
+      "calls": 63,
+      "err": 0,
+      "writes": 63,
+      "refix": 4,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.6-terra",
+      "calls": 60,
+      "err": 0,
+      "writes": 60,
+      "refix": 9,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-6-sol",
+      "calls": 52,
+      "err": 0,
+      "writes": 52,
+      "refix": 4,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.4",
+      "calls": 40,
+      "err": 0,
+      "writes": 40,
+      "refix": 3,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "deepseek-v4-pro",
+      "calls": 37,
+      "err": 0,
+      "writes": 37,
+      "refix": 9,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "glm-5.2",
+      "calls": 35,
+      "err": 0,
+      "writes": 35,
+      "refix": 4,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.6-luna",
+      "calls": 23,
+      "err": 0,
+      "writes": 23,
+      "refix": 4,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "deepseek-v4-flash-vision-exp",
+      "calls": 12,
+      "err": 0,
+      "writes": 12,
+      "refix": 4,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "deepseek-v4-flash",
+      "calls": 10,
+      "err": 0,
+      "writes": 10,
+      "refix": 2,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "qwen3.7-max",
+      "calls": 6,
+      "err": 0,
+      "writes": 6,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.4-mini",
+      "calls": 6,
+      "err": 0,
+      "writes": 6,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-6-luna",
+      "calls": 4,
+      "err": 0,
+      "writes": 4,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "muse-spark-1.3-contributor",
+      "calls": 3,
+      "err": 0,
+      "writes": 3,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "claude-sonnet-5-5",
+      "calls": 3,
+      "err": 0,
+      "writes": 3,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.2",
+      "calls": 2,
+      "err": 0,
+      "writes": 2,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-6.2-sol",
+      "calls": 2,
+      "err": 0,
+      "writes": 2,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "kimi-k2.6",
+      "calls": 1,
+      "err": 0,
+      "writes": 1,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.5",
+      "calls": 8394,
+      "err": 444,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.6-sol",
+      "calls": 7089,
+      "err": 288,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "claude-opus-5-5",
+      "calls": 6400,
+      "err": 107,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.6-luna",
+      "calls": 3071,
+      "err": 89,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.4",
+      "calls": 2952,
+      "err": 123,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "deepseek-v4-flash-vision-exp",
+      "calls": 2881,
+      "err": 52,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.6-terra",
+      "calls": 2836,
+      "err": 140,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.3-codex",
+      "calls": 2754,
+      "err": 241,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-6-sol",
+      "calls": 2260,
+      "err": 54,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-6.2-sol",
+      "calls": 2006,
+      "err": 41,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "mimo-v2.5-pro",
+      "calls": 1611,
+      "err": 123,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "deepseek-v4-pro",
+      "calls": 1508,
+      "err": 81,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-6.1-sol",
+      "calls": 1359,
+      "err": 75,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "glm-5.2",
+      "calls": 551,
+      "err": 31,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "muse-spark-1.3-contributor",
+      "calls": 398,
+      "err": 6,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-6.1-terra",
+      "calls": 192,
+      "err": 3,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-6-luna",
+      "calls": 157,
+      "err": 6,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "claude-haiku-5-5",
+      "calls": 142,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "claude-sonnet-5-5",
+      "calls": 112,
+      "err": 1,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "qwen3.7-max",
+      "calls": 103,
+      "err": 3,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.2",
+      "calls": 98,
+      "err": 4,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "deepseek-v4-flash",
+      "calls": 77,
+      "err": 8,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.4-mini",
+      "calls": 75,
+      "err": 4,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "kimi-k2.6",
+      "calls": 53,
+      "err": 2,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "kimi-k2.7-code",
+      "calls": 46,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "qwen3.7-plus",
+      "calls": 31,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "minimax-m3",
+      "calls": 30,
+      "err": 2,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    }
+  ]
+}

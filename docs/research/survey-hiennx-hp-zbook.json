@@ -1,0 +1,1858 @@
+{
+  "meta": {
+    "files": 4654,
+    "sessionsWithToolResults": 3849,
+    "skippedLines": 0,
+    "from": "2026-04-10",
+    "to": "2026-12-02",
+    "since": null
+  },
+  "rows": [
+    {
+      "family": "ipython",
+      "model": "claude-opus-5-5",
+      "calls": 662,
+      "err": 10,
+      "writes": 140,
+      "refix": 20,
+      "escWarn": 0,
+      "cats": {
+        "assert": 3,
+        "runtime": 4,
+        "syntax": 2,
+        "syntax:fence": 1,
+        "syntax:other": 1,
+        "args_schema": 1
+      }
+    },
+    {
+      "family": "ipython",
+      "model": "gpt-6.2-sol",
+      "calls": 533,
+      "err": 9,
+      "writes": 49,
+      "refix": 4,
+      "escWarn": 26,
+      "cats": {
+        "assert": 1,
+        "syntax": 2,
+        "syntax:other": 2,
+        "runtime": 6
+      }
+    },
+    {
+      "family": "ipython",
+      "model": "gpt-6.1-terra",
+      "calls": 413,
+      "err": 6,
+      "writes": 85,
+      "refix": 19,
+      "escWarn": 32,
+      "cats": {
+        "syntax": 2,
+        "syntax:other": 2,
+        "runtime": 4
+      }
+    },
+    {
+      "family": "ipython",
+      "model": "gpt-6.1-sol",
+      "calls": 47,
+      "err": 3,
+      "writes": 13,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "runtime": 2,
+        "syntax": 1,
+        "syntax:indent": 1
+      }
+    },
+    {
+      "family": "ipython",
+      "model": "claude-sonnet-5-5",
+      "calls": 25,
+      "err": 6,
+      "writes": 2,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "syntax": 6,
+        "syntax:fence": 5,
+        "syntax:other": 1
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "claude-opus-5-5",
+      "calls": 3061,
+      "err": 41,
+      "writes": 248,
+      "refix": 14,
+      "escWarn": 0,
+      "cats": {
+        "miss": 8,
+        "args_schema": 10,
+        "syntax": 11,
+        "syntax:other": 10,
+        "aborted": 2,
+        "runtime": 10,
+        "syntax:string": 1
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "gpt-6.1-sol",
+      "calls": 1129,
+      "err": 53,
+      "writes": 63,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "aborted": 2,
+        "miss": 7,
+        "runtime": 35,
+        "args_schema": 1,
+        "syntax": 8,
+        "syntax:string": 4,
+        "syntax:other": 4
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "deepseek-v4.1-flash",
+      "calls": 660,
+      "err": 12,
+      "writes": 50,
+      "refix": 7,
+      "escWarn": 0,
+      "cats": {
+        "syntax": 7,
+        "syntax:other": 4,
+        "syntax:string": 3,
+        "runtime": 4,
+        "miss": 1
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "gpt-6.2-sol",
+      "calls": 549,
+      "err": 2,
+      "writes": 4,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "syntax": 1,
+        "syntax:other": 1,
+        "runtime": 1
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "claude-sonnet-5-5",
+      "calls": 317,
+      "err": 5,
+      "writes": 35,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 1,
+        "syntax": 2,
+        "syntax:other": 2,
+        "runtime": 2
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "muse-spark-1.3-contributor",
+      "calls": 162,
+      "err": 7,
+      "writes": 10,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "runtime": 1,
+        "syntax": 3,
+        "syntax:other": 3,
+        "miss": 3
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "gpt-6.1-terra",
+      "calls": 154,
+      "err": 3,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "syntax": 3,
+        "syntax:other": 3
+      }
+    },
+    {
+      "family": "codemode",
+      "model": "claude-haiku-5-5",
+      "calls": 4,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "codemode",
+      "model": "gemma-4-31b-qat",
+      "calls": 3,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.6-terra",
+      "calls": 2182,
+      "err": 138,
+      "writes": 2182,
+      "refix": 345,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 8,
+        "miss": 124,
+        "other": 6
+      }
+    },
+    {
+      "family": "edit",
+      "model": "muse-spark-1.3-contributor",
+      "calls": 2171,
+      "err": 41,
+      "writes": 2171,
+      "refix": 588,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 5,
+        "miss": 36
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.6-sol",
+      "calls": 1660,
+      "err": 72,
+      "writes": 1660,
+      "refix": 261,
+      "escWarn": 0,
+      "cats": {
+        "miss": 68,
+        "other": 3,
+        "args_schema": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.6-luna",
+      "calls": 1049,
+      "err": 76,
+      "writes": 1049,
+      "refix": 596,
+      "escWarn": 0,
+      "cats": {
+        "miss": 68,
+        "args_schema": 8
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.5",
+      "calls": 986,
+      "err": 63,
+      "writes": 986,
+      "refix": 138,
+      "escWarn": 0,
+      "cats": {
+        "miss": 48,
+        "other": 14,
+        "args_schema": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "deepseek-v4.1-flash",
+      "calls": 815,
+      "err": 48,
+      "writes": 815,
+      "refix": 131,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 12,
+        "miss": 36
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-6.1-sol",
+      "calls": 375,
+      "err": 9,
+      "writes": 375,
+      "refix": 27,
+      "escWarn": 0,
+      "cats": {
+        "miss": 8,
+        "args_schema": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "deepseek-flash",
+      "calls": 355,
+      "err": 13,
+      "writes": 355,
+      "refix": 69,
+      "escWarn": 0,
+      "cats": {
+        "miss": 12,
+        "args_schema": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.3-codex",
+      "calls": 291,
+      "err": 32,
+      "writes": 291,
+      "refix": 47,
+      "escWarn": 0,
+      "cats": {
+        "miss": 32
+      }
+    },
+    {
+      "family": "edit",
+      "model": "muse-spark-1.2-contributor",
+      "calls": 242,
+      "err": 1,
+      "writes": 242,
+      "refix": 32,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.4-mini",
+      "calls": 232,
+      "err": 33,
+      "writes": 232,
+      "refix": 14,
+      "escWarn": 0,
+      "cats": {
+        "miss": 33
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-6.1-terra",
+      "calls": 207,
+      "err": 11,
+      "writes": 207,
+      "refix": 10,
+      "escWarn": 0,
+      "cats": {
+        "miss": 7,
+        "args_schema": 4
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.4",
+      "calls": 205,
+      "err": 20,
+      "writes": 205,
+      "refix": 9,
+      "escWarn": 0,
+      "cats": {
+        "miss": 19,
+        "other": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "claude-opus-5-5",
+      "calls": 196,
+      "err": 4,
+      "writes": 196,
+      "refix": 28,
+      "escWarn": 0,
+      "cats": {
+        "miss": 2,
+        "other": 2
+      }
+    },
+    {
+      "family": "edit",
+      "model": "kimi-k2.6",
+      "calls": 147,
+      "err": 15,
+      "writes": 147,
+      "refix": 38,
+      "escWarn": 0,
+      "cats": {
+        "miss": 15
+      }
+    },
+    {
+      "family": "edit",
+      "model": "claude-sonnet-5-5",
+      "calls": 138,
+      "err": 66,
+      "writes": 138,
+      "refix": 2,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 15,
+        "other": 1,
+        "args_json": 49,
+        "miss": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "qwen3.7-max",
+      "calls": 137,
+      "err": 24,
+      "writes": 137,
+      "refix": 29,
+      "escWarn": 0,
+      "cats": {
+        "miss": 24
+      }
+    },
+    {
+      "family": "edit",
+      "model": "z-ai/glm-5.3-flash",
+      "calls": 117,
+      "err": 5,
+      "writes": 117,
+      "refix": 30,
+      "escWarn": 0,
+      "cats": {
+        "miss": 5
+      }
+    },
+    {
+      "family": "edit",
+      "model": "minimax-m2.7",
+      "calls": 106,
+      "err": 17,
+      "writes": 106,
+      "refix": 19,
+      "escWarn": 0,
+      "cats": {
+        "miss": 10,
+        "args_schema": 2,
+        "other": 5
+      }
+    },
+    {
+      "family": "edit",
+      "model": "claude-haiku-5-5",
+      "calls": 104,
+      "err": 1,
+      "writes": 104,
+      "refix": 4,
+      "escWarn": 0,
+      "cats": {
+        "miss": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "deepseek-v4-pro",
+      "calls": 83,
+      "err": 12,
+      "writes": 83,
+      "refix": 22,
+      "escWarn": 0,
+      "cats": {
+        "other": 10,
+        "args_schema": 1,
+        "miss": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "glm-5.3-flash",
+      "calls": 74,
+      "err": 4,
+      "writes": 74,
+      "refix": 23,
+      "escWarn": 0,
+      "cats": {
+        "miss": 4
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-6.2-sol",
+      "calls": 59,
+      "err": 1,
+      "writes": 59,
+      "refix": 8,
+      "escWarn": 0,
+      "cats": {
+        "miss": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "glm-5.2",
+      "calls": 55,
+      "err": 17,
+      "writes": 55,
+      "refix": 2,
+      "escWarn": 0,
+      "cats": {
+        "miss": 16,
+        "args_schema": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "glm-5.3",
+      "calls": 53,
+      "err": 4,
+      "writes": 53,
+      "refix": 7,
+      "escWarn": 0,
+      "cats": {
+        "miss": 3,
+        "args_schema": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-6-sol",
+      "calls": 47,
+      "err": 3,
+      "writes": 47,
+      "refix": 8,
+      "escWarn": 0,
+      "cats": {
+        "miss": 3
+      }
+    },
+    {
+      "family": "edit",
+      "model": "glm-5.1",
+      "calls": 30,
+      "err": 0,
+      "writes": 30,
+      "refix": 7,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "gpt-6-luna",
+      "calls": 27,
+      "err": 2,
+      "writes": 27,
+      "refix": 4,
+      "escWarn": 0,
+      "cats": {
+        "miss": 2
+      }
+    },
+    {
+      "family": "edit",
+      "model": "zai-org/GLM-5.3",
+      "calls": 25,
+      "err": 2,
+      "writes": 25,
+      "refix": 8,
+      "escWarn": 0,
+      "cats": {
+        "miss": 2
+      }
+    },
+    {
+      "family": "edit",
+      "model": "muse-spark-1.2-contributor-free",
+      "calls": 24,
+      "err": 0,
+      "writes": 24,
+      "refix": 6,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "deepseek-v4-flash",
+      "calls": 18,
+      "err": 1,
+      "writes": 18,
+      "refix": 3,
+      "escWarn": 0,
+      "cats": {
+        "miss": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.4(medium)",
+      "calls": 17,
+      "err": 0,
+      "writes": 17,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "@preset/pi-glm-5-3-flash",
+      "calls": 13,
+      "err": 1,
+      "writes": 13,
+      "refix": 2,
+      "escWarn": 0,
+      "cats": {
+        "miss": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "deepseek-v4-flash-vision-exp",
+      "calls": 11,
+      "err": 0,
+      "writes": 11,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "mimo-v2.5-pro",
+      "calls": 9,
+      "err": 2,
+      "writes": 9,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {
+        "miss": 2
+      }
+    },
+    {
+      "family": "edit",
+      "model": "gpt-6-astra",
+      "calls": 6,
+      "err": 0,
+      "writes": 6,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "glm-5",
+      "calls": 5,
+      "err": 1,
+      "writes": 5,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "other": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "qwen3.8-27b",
+      "calls": 4,
+      "err": 1,
+      "writes": 4,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {
+        "miss": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "Qwen3.6-27B-Thinking-Code",
+      "calls": 4,
+      "err": 1,
+      "writes": 4,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "miss": 1
+      }
+    },
+    {
+      "family": "edit",
+      "model": "grok-4.6",
+      "calls": 3,
+      "err": 0,
+      "writes": 3,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "gpt-5.3-codex(auto)",
+      "calls": 2,
+      "err": 0,
+      "writes": 2,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "meta/muse-spark-1.3-contributor",
+      "calls": 1,
+      "err": 0,
+      "writes": 1,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "muse-spark-1.3-contributor-free",
+      "calls": 1,
+      "err": 0,
+      "writes": 1,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "edit",
+      "model": "minimax-m3",
+      "calls": 1,
+      "err": 0,
+      "writes": 1,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.6-terra",
+      "calls": 612,
+      "err": 0,
+      "writes": 612,
+      "refix": 38,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.6-sol",
+      "calls": 526,
+      "err": 0,
+      "writes": 526,
+      "refix": 23,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "muse-spark-1.3-contributor",
+      "calls": 492,
+      "err": 0,
+      "writes": 492,
+      "refix": 19,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.5",
+      "calls": 424,
+      "err": 0,
+      "writes": 424,
+      "refix": 10,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "claude-opus-5-5",
+      "calls": 183,
+      "err": 23,
+      "writes": 183,
+      "refix": 14,
+      "escWarn": 0,
+      "cats": {
+        "other": 23
+      }
+    },
+    {
+      "family": "write",
+      "model": "deepseek-v4.1-flash",
+      "calls": 182,
+      "err": 0,
+      "writes": 182,
+      "refix": 25,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.4",
+      "calls": 171,
+      "err": 0,
+      "writes": 171,
+      "refix": 6,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "claude-sonnet-5-5",
+      "calls": 126,
+      "err": 0,
+      "writes": 126,
+      "refix": 12,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.4-mini",
+      "calls": 117,
+      "err": 2,
+      "writes": 117,
+      "refix": 3,
+      "escWarn": 0,
+      "cats": {
+        "other": 2
+      }
+    },
+    {
+      "family": "write",
+      "model": "muse-spark-1.2-contributor",
+      "calls": 116,
+      "err": 0,
+      "writes": 116,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.6-luna",
+      "calls": 115,
+      "err": 1,
+      "writes": 115,
+      "refix": 13,
+      "escWarn": 0,
+      "cats": {
+        "other": 1
+      }
+    },
+    {
+      "family": "write",
+      "model": "gpt-6.1-terra",
+      "calls": 115,
+      "err": 0,
+      "writes": 115,
+      "refix": 3,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "deepseek-flash",
+      "calls": 109,
+      "err": 0,
+      "writes": 109,
+      "refix": 26,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-6.1-sol",
+      "calls": 93,
+      "err": 0,
+      "writes": 93,
+      "refix": 3,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "qwen3.7-max",
+      "calls": 74,
+      "err": 0,
+      "writes": 74,
+      "refix": 5,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "kimi-k2.6",
+      "calls": 70,
+      "err": 0,
+      "writes": 70,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "glm-5.3",
+      "calls": 57,
+      "err": 1,
+      "writes": 57,
+      "refix": 17,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 1
+      }
+    },
+    {
+      "family": "write",
+      "model": "deepseek-v4-pro",
+      "calls": 53,
+      "err": 0,
+      "writes": 53,
+      "refix": 13,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.3-codex",
+      "calls": 49,
+      "err": 0,
+      "writes": 49,
+      "refix": 5,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "glm-5.2",
+      "calls": 46,
+      "err": 0,
+      "writes": 46,
+      "refix": 4,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "claude-haiku-5-5",
+      "calls": 37,
+      "err": 0,
+      "writes": 37,
+      "refix": 7,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "minimax-m2.7",
+      "calls": 34,
+      "err": 0,
+      "writes": 34,
+      "refix": 5,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "z-ai/glm-5.3-flash",
+      "calls": 29,
+      "err": 1,
+      "writes": 29,
+      "refix": 5,
+      "escWarn": 0,
+      "cats": {
+        "args_schema": 1
+      }
+    },
+    {
+      "family": "write",
+      "model": "glm-5.3-flash",
+      "calls": 28,
+      "err": 0,
+      "writes": 28,
+      "refix": 12,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "glm-5.1",
+      "calls": 23,
+      "err": 0,
+      "writes": 23,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-6-sol",
+      "calls": 14,
+      "err": 0,
+      "writes": 14,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-6-astra",
+      "calls": 12,
+      "err": 0,
+      "writes": 12,
+      "refix": 2,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "zai-org/GLM-5.3",
+      "calls": 9,
+      "err": 0,
+      "writes": 9,
+      "refix": 3,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-6.2-sol",
+      "calls": 9,
+      "err": 0,
+      "writes": 9,
+      "refix": 2,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.4(medium)",
+      "calls": 8,
+      "err": 0,
+      "writes": 8,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "meta/muse-spark-1.3-contributor",
+      "calls": 7,
+      "err": 0,
+      "writes": 7,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "muse-spark-1.2-contributor-free",
+      "calls": 7,
+      "err": 0,
+      "writes": 7,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "glm-5",
+      "calls": 6,
+      "err": 0,
+      "writes": 6,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.3-codex(high)",
+      "calls": 6,
+      "err": 0,
+      "writes": 6,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-6-luna",
+      "calls": 5,
+      "err": 0,
+      "writes": 5,
+      "refix": 2,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "deepseek-v4-flash",
+      "calls": 5,
+      "err": 0,
+      "writes": 5,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "qwen3.8-27b",
+      "calls": 4,
+      "err": 0,
+      "writes": 4,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "minimax-m3",
+      "calls": 4,
+      "err": 0,
+      "writes": 4,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "deepseek-v4-flash-vision-exp",
+      "calls": 3,
+      "err": 0,
+      "writes": 3,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "Qwen3.6-27B-Thinking-Code",
+      "calls": 3,
+      "err": 0,
+      "writes": 3,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.2",
+      "calls": 2,
+      "err": 0,
+      "writes": 2,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.3-codex(medium)",
+      "calls": 2,
+      "err": 0,
+      "writes": 2,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "@preset/pi-glm-5-3-flash",
+      "calls": 1,
+      "err": 0,
+      "writes": 1,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "grok-4.6",
+      "calls": 1,
+      "err": 0,
+      "writes": 1,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "mimo-v2.5-pro",
+      "calls": 1,
+      "err": 0,
+      "writes": 1,
+      "refix": 1,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "tencent/hy3:free",
+      "calls": 1,
+      "err": 0,
+      "writes": 1,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "write",
+      "model": "gpt-5.3-codex(low)",
+      "calls": 1,
+      "err": 0,
+      "writes": 1,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.6-terra",
+      "calls": 17364,
+      "err": 631,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.6-sol",
+      "calls": 16948,
+      "err": 591,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "muse-spark-1.3-contributor",
+      "calls": 13615,
+      "err": 138,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.5",
+      "calls": 10437,
+      "err": 421,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.6-luna",
+      "calls": 8362,
+      "err": 394,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "claude-opus-5-5",
+      "calls": 5869,
+      "err": 122,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "deepseek-v4.1-flash",
+      "calls": 5185,
+      "err": 126,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-6.1-sol",
+      "calls": 4666,
+      "err": 222,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.4",
+      "calls": 4156,
+      "err": 107,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "deepseek-flash",
+      "calls": 3648,
+      "err": 83,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-6.1-terra",
+      "calls": 2567,
+      "err": 41,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.4-mini",
+      "calls": 2363,
+      "err": 77,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "muse-spark-1.2-contributor",
+      "calls": 1995,
+      "err": 38,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.3-codex",
+      "calls": 1852,
+      "err": 170,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-6.2-sol",
+      "calls": 1806,
+      "err": 35,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "claude-sonnet-5-5",
+      "calls": 1802,
+      "err": 91,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {
+        "args_json": 51
+      }
+    },
+    {
+      "family": "*all",
+      "model": "kimi-k2.6",
+      "calls": 1605,
+      "err": 54,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "deepseek-v4-pro",
+      "calls": 1301,
+      "err": 74,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "qwen3.7-max",
+      "calls": 993,
+      "err": 96,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "z-ai/glm-5.3-flash",
+      "calls": 896,
+      "err": 30,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "glm-5.2",
+      "calls": 868,
+      "err": 44,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "claude-haiku-5-5",
+      "calls": 713,
+      "err": 5,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-6-luna",
+      "calls": 601,
+      "err": 17,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "minimax-m2.7",
+      "calls": 552,
+      "err": 34,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "glm-5.3-flash",
+      "calls": 551,
+      "err": 20,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-6-astra",
+      "calls": 484,
+      "err": 12,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "glm-5.1",
+      "calls": 405,
+      "err": 18,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "glm-5.3",
+      "calls": 396,
+      "err": 19,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-6-sol",
+      "calls": 352,
+      "err": 14,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "meta/muse-spark-1.3-contributor",
+      "calls": 329,
+      "err": 3,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "deepseek-v4-flash-vision-exp",
+      "calls": 254,
+      "err": 3,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "zai-org/GLM-5.3",
+      "calls": 225,
+      "err": 3,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "deepseek-v4-flash",
+      "calls": 216,
+      "err": 2,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.4(medium)",
+      "calls": 196,
+      "err": 9,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "mimo-v2.5-pro",
+      "calls": 192,
+      "err": 11,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "muse-spark-1.2-contributor-free",
+      "calls": 169,
+      "err": 4,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "@preset/pi-glm-5-3-flash",
+      "calls": 115,
+      "err": 2,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "Qwen3.6-27B-Thinking-Code",
+      "calls": 105,
+      "err": 8,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "grok-4.6",
+      "calls": 98,
+      "err": 6,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "muse-spark-1.3-contributor-free",
+      "calls": 64,
+      "err": 2,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "kimi-k3",
+      "calls": 53,
+      "err": 3,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.3-codex(auto)",
+      "calls": 50,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "qwen3.8-27b",
+      "calls": 33,
+      "err": 6,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.3-codex(high)",
+      "calls": 31,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "mimo-v2.6-pro",
+      "calls": 28,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "anthropic/claude-sonnet-5.5",
+      "calls": 27,
+      "err": 1,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "glm-5",
+      "calls": 25,
+      "err": 1,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.3-codex(medium)",
+      "calls": 25,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.2",
+      "calls": 23,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.4(high)",
+      "calls": 23,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "minimax-m3",
+      "calls": 16,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "google/gemini-3.8-flash",
+      "calls": 13,
+      "err": 1,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.4-mini(high)",
+      "calls": 13,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "anthropic/claude-opus-5.5",
+      "calls": 9,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "kimi-k2.7-code",
+      "calls": 9,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "ox-alpha-free",
+      "calls": 5,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "x-preview-f-free",
+      "calls": 5,
+      "err": 1,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gpt-5.3-codex(low)",
+      "calls": 5,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "hy4-preview",
+      "calls": 4,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "deepseek-v4-flash-free",
+      "calls": 4,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "tencent/hy3:free",
+      "calls": 4,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "tencent/hy4-preview",
+      "calls": 3,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    },
+    {
+      "family": "*all",
+      "model": "gemma-4-31b-qat",
+      "calls": 3,
+      "err": 0,
+      "writes": 0,
+      "refix": 0,
+      "escWarn": 0,
+      "cats": {}
+    }
+  ]
+}

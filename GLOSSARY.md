@@ -16,6 +16,10 @@ _Avoid_: rlm, shim
 One unit of Python code the model submits to the Kernel in a single `ipython` tool call.
 _Avoid_: Script, snippet, execution
 
+**Cell input**:
+Text the model passes alongside a Cell's code, written without string escaping, that the Cell reads as data and that exists only while that Cell runs. A patch is one form of Cell input.
+_Avoid_: attachment, payload, side-channel, Python state (it is not)
+
 **Background command**:
 A `bash()` command still running after the Cell that started it has ended.
 _Avoid_: detached bash, background job, async bash
