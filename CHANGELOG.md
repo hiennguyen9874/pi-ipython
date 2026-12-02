@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- REPL mode tracer (`src/repl/index.ts`, not loaded by the package): the model sees no tools, and each response runs as a Cell through a hidden `ipython` call. Later requests show the response as written and its output in a `<python_output>` user message, with output unable to forge that wrapper. Loading it together with Tool mode fails at startup. (#89)
+
 ### Changed
 
 - Tool mode now uses a shared session core for Kernel lifecycle, notices, and compaction, so a second entrypoint can reuse them and get the `pi` API and Listed Pi tools at run start. (#88)

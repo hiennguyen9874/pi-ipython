@@ -28,10 +28,13 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { configPaths } from "../src/config.ts";
 import piIpython from "../src/index.ts";
+import piIpythonRepl from "../src/repl/index.ts";
 import { DEFAULT_PYTHON_VERSION, kernelVenvDir } from "../src/kernel/bootstrap.ts";
 import { DEFAULT_PACKAGE_REQUIREMENTS } from "../src/kernel/packages.ts";
 
 export interface HarnessOptions {
+	/** Which pi-ipython entrypoint to load. Defaults to Tool mode. */
+	entrypoint?: "tool" | "repl";
 	/** Runs before the session starts, e.g. to write config files. */
 	setup?: (dirs: { cwd: string; agentDir: string }) => void | Promise<void>;
 	/** Bind a UI with these methods (the rest are no-ops); without it the session is headless. */
@@ -57,6 +60,12 @@ export interface HarnessOptions {
 	/** Register the faux classifier `FAUX_CLASSIFIER` with this `input` (default text only). */
 	fauxClassifier?: { input?: ("text" | "image")[]; apiKey?: string };
 }
+
+/**
+ * Ends a REPL mode run: every plain response is a Cell, so the run goes on until a response that is not one.
+ * An error response is never retried or turned into a Cell.
+ */
+export const endOfScript = () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "end of faux script" });
 
 /** The faux classifier's `provider/id`, for `modelCalls.classifier`. */
 export const FAUX_CLASSIFIER = "faux-classifier/judge";
@@ -84,6 +93,8 @@ export interface Harness {
 	setResponses(responses: FauxResponseStep[]): void;
 	/** Have the model run each code string as one ipython Cell in a single turn; returns the tool results. */
 	runCells(...codes: string[]): Promise<ToolResultMessage[]>;
+	/** REPL mode: have the model write each text as a plain response in a single run; returns the tool results. */
+	runResponses(...texts: string[]): Promise<ToolResultMessage[]>;
 	dispose(): Promise<void>;
 }
 
@@ -219,7 +230,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		extensionFactories: [
 			...(options.fauxClassifier ? [classifier.extension(options.fauxClassifier)] : []),
 			...(options.extensionsBefore ?? []),
-			{ name: "pi-ipython", factory: piIpython },
+			options.entrypoint === "repl" ? { name: "pi-ipython-repl", factory: piIpythonRepl } : { name: "pi-ipython", factory: piIpython },
 			...(options.extensions ?? []),
 		].map((extension, i) => typeof extension === "function"
 			? { name: `test-extension-${i}`, factory: extension }
@@ -262,6 +273,14 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 				fauxAssistantMessage("done"),
 			]);
 			await session.prompt("run the cells");
+			return session.messages
+				.slice(before)
+				.filter((m): m is ToolResultMessage => m.role === "toolResult");
+		},
+		async runResponses(...texts) {
+			const before = session.messages.length;
+			faux.setResponses([...texts.map((text) => fauxAssistantMessage(text)), endOfScript()]);
+			await session.prompt("run the responses");
 			return session.messages
 				.slice(before)
 				.filter((m): m is ToolResultMessage => m.role === "toolResult");

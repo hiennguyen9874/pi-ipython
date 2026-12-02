@@ -16,7 +16,8 @@ src/
   kernel/               # bootstrap (uv venv), kernel-client (protocol), lifecycle
   tool/ipython-tool.ts  # registerTool, result shaping, truncation, images
   prompt/               # sections inserted into pi's system prompt
-  session/              # session core (core.ts): Kernel, lifecycle hooks, notices, compaction, tree, state loss
+  repl/                 # REPL mode entry (ADR 0009): responses as hidden ipython calls, context rebuilding, prompt
+  session/              # session core (core.ts): Kernel, lifecycle hooks, notices, compaction, tree, state loss; entrypoint exclusivity
   render/               # simple TUI renderer
 runtime/rlm/            # vendored Kernel runtime + pyproject.toml
 test/                   # vitest integration tests (real Kernel)

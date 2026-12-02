@@ -127,6 +127,8 @@ export interface IpythonToolOptions {
 	startModelCalls?: (ctx: ExtensionToolContext, signal: AbortSignal | undefined, onChange: () => void) => CellModelCalls;
 	/** Guidance for available Model calls, or undefined when none are available. */
 	describeModelCalls?: () => string | undefined;
+	/** Leave `ipython`'s own declaration out of requests too (REPL mode): it stays active and callable. */
+	hideOwnDeclaration?: boolean;
 }
 
 /** The State-loss notice as a Cell's error result; a Cell that did not run says so. */
@@ -441,6 +443,7 @@ export function createIpythonTool({
 	describePiTools,
 	startModelCalls,
 	describeModelCalls,
+	hideOwnDeclaration = false,
 }: IpythonToolOptions): ToolDefinition<typeof ipythonSchema, IpythonToolDetails> {
 	const description =
 		"Run Python code in a persistent Python Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end, with the full text saved to a Spill file. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result.";
@@ -460,7 +463,7 @@ export function createIpythonTool({
 			const guidance = [describeModelCalls?.(), describePiTools?.(loadout)].filter((text) => text !== undefined);
 			return {
 				...(guidance.length === 0 ? {} : { descriptions: { [IPYTHON_TOOL_NAME]: [description, ...guidance].join("\n\n") } }),
-				hiddenDeclarations: loadout.declared.map((tool) => tool.name).filter((name) => name !== IPYTHON_TOOL_NAME),
+				hiddenDeclarations: loadout.declared.map((tool) => tool.name).filter((name) => hideOwnDeclaration || name !== IPYTHON_TOOL_NAME),
 			};
 		},
 		renderCall: renderCellCall,

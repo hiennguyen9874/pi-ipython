@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { extendSystemPrompt } from "./prompt/system-prompt.ts";
+import { extendSystemPrompt, ipythonSection, TOOL_MODE_INTRO } from "./prompt/system-prompt.ts";
+import { claimEntrypoint } from "./session/entrypoint.ts";
 import { createSessionCore } from "./session/core.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME, STATE_LOST_NOTICE } from "./tool/ipython-tool.ts";
 
@@ -11,6 +12,7 @@ export { BRANCH_NOTICE, BRANCH_NOTICE_TYPE, PYTHON_STATE_TYPE, STATE_LOST_TYPE }
  * that starts on the first Cell.
  */
 export default function piIpython(pi: ExtensionAPI): void {
+	claimEntrypoint(pi, "Tool mode");
 	const core = createSessionCore(pi);
 	pi.registerTool(createIpythonTool(core.toolOptions));
 
@@ -23,6 +25,6 @@ export default function piIpython(pi: ExtensionAPI): void {
 			options.selectedTools = pi.getActiveTools();
 			options.hiddenTools = [...new Set([...options.hiddenTools, ...options.selectedTools.filter((name) => name !== IPYTHON_TOOL_NAME)])];
 		}
-		return extendSystemPrompt(event.systemPrompt, options.skills ?? [], prompt, placement);
+		return extendSystemPrompt(event.systemPrompt, options.skills ?? [], ipythonSection(TOOL_MODE_INTRO, prompt), placement);
 	}));
 }

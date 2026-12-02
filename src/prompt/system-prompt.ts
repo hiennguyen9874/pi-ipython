@@ -14,9 +14,10 @@ import { DEFAULT_PACKAGE_PRELUDE, PRE_IMPORTED_PACKAGE_LABELS } from "../kernel/
 import { DEFAULT_PRELUDE, preludeNames } from "../kernel/prelude.ts";
 import { SECTION_TAG_NAME } from "./section-tag.ts";
 
-const CORE_PROMPT = `You have one tool, \`ipython\`. Each call runs a Cell in a persistent CPython Kernel. Write plain Python with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Read and edit files in Python; run programs, including \`rg\` for search, with \`bash()\`.
+/** How Tool mode reaches the Kernel; REPL mode has its own opening paragraph. */
+export const TOOL_MODE_INTRO = "You have one tool, `ipython`. Each call runs a Cell in a persistent CPython Kernel. Write plain Python with top-level `await` (IPython `%magic` and `!cmd` are unavailable). Read and edit files in Python; run programs, including `rg` for search, with `bash()`.";
 
-## Shell commands
+const SHELL_PROMPT = `## Shell commands
 
 - \`bash(command: str, timeout: float | None = 600) -> BashHandle\` starts a command in a new process and returns at once; after \`timeout\` seconds it is killed (\`None\`: no limit).
   - \`r = await bash(cmd)\` waits and gives a \`BashResult\` of plain values: \`.exit_code\`, \`.output\`, \`.duration\`.
@@ -121,10 +122,10 @@ export interface IpythonPromptOptions {
 	packageLabels?: readonly string[];
 }
 
-/** The `<ipython>` section: the REPL's functions and rules, joined line by line. */
-export function ipythonSection({ prelude, backgroundNotices = false, parallelWorkPrompt = true, packageLabels }: IpythonPromptOptions): string {
+/** The `<ipython>` section: `intro` (how the model reaches the Kernel), then the REPL's functions and rules, joined line by line. */
+export function ipythonSection(intro: string, { prelude, backgroundNotices = false, parallelWorkPrompt = true, packageLabels }: IpythonPromptOptions): string {
 	const shell = [
-		CORE_PROMPT,
+		`${intro}\n\n${SHELL_PROMPT}`,
 		...(parallelWorkPrompt ? PARALLEL_WORK_RULES : []),
 		...(backgroundNotices ? [BACKGROUND_NOTICE_RULE] : []),
 	];
@@ -254,14 +255,24 @@ function insertSection(prompt: string, name: string, content: string, { after = 
 	return prompt.trim() ? `${prompt.trimEnd()}\n\n${section}` : section;
 }
 
-/** Add the skills list before `<cwd>`, then place `<ipython>` using the complete set of sections. */
+/** Add the skills list before `<cwd>`, then place the `<ipython>` section's `content` using the complete set of sections. */
 export function extendSystemPrompt(
 	systemPrompt: string,
 	skills: readonly Skill[],
-	options: IpythonPromptOptions,
+	content: string,
 	placement: SectionPlacement,
 ): string {
 	const skillsContent = skillsSection(skills);
 	const prompt = skillsContent ? insertSection(systemPrompt, "skills", skillsContent, { before: ["cwd"] }) : systemPrompt;
-	return insertSection(prompt, "ipython", ipythonSection(options), placement);
+	return insertSection(prompt, "ipython", content, placement);
+}
+
+/** The prompt without its first complete `<name>` section and the blank line that separated it from the next. */
+export function removeSection(prompt: string, name: string): string {
+	const range = sectionRanges(prompt).get(name);
+	if (!range) return prompt;
+	const after = /^(?:\r?\n)*/.exec(prompt.slice(range.end))![0].length;
+	// At the end of the prompt, drop the separator before the section instead.
+	const before = range.end + after === prompt.length ? /(?:\r?\n)*$/.exec(prompt.slice(0, range.start))![0].length : 0;
+	return prompt.slice(0, range.start - before) + prompt.slice(range.end + after);
 }
