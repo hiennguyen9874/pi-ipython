@@ -1,6 +1,6 @@
 // REPL mode's transcript keeps runnable responses as marked `ipython` calls. Requests restore the original
 // responses and present Cell output in `<python_output>` user messages (ADR 0009). Unmarked `ipython` calls
-// from Tool mode sessions are shown the same way, as fenced code.
+// from Tool mode sessions are shown as fenced code under a separate marker.
 
 import { randomUUID } from "node:crypto";
 import type { AssistantMessage, ImageContent, TextContent, ToolCall, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
@@ -72,10 +72,9 @@ export function recordReplResponse(message: AgentMessage, capped: boolean): { me
 	return { message: { ...message, content: [...message.content.filter((block) => block.type !== "text"), call] } };
 }
 
-function markedCall(message: AssistantMessage): (ToolCall & { arguments: ReplCellArguments }) | undefined {
-	const call = message.content.find((block) => block.type === "toolCall" && block.name === IPYTHON_TOOL_NAME);
-	if (call?.type !== "toolCall" || call.arguments.replMarker !== REPL_CELL_MARKER) return undefined;
-	return typeof call.arguments.originalText === "string" ? (call as ToolCall & { arguments: ReplCellArguments }) : undefined;
+export function isReplCellCall(block: AssistantMessage["content"][number]): block is ToolCall & { arguments: ReplCellArguments } {
+	return block.type === "toolCall" && block.name === IPYTHON_TOOL_NAME && block.arguments.replMarker === REPL_CELL_MARKER
+		&& typeof block.arguments.originalText === "string" && typeof block.arguments.code === "string";
 }
 
 /**
@@ -105,11 +104,29 @@ function fencedCode(code: string): string {
 	return `${fence}python\n${code}\n${fence}`;
 }
 
+/** Match results within the current assistant turn: providers can reuse call IDs. */
+function turnResults(messages: readonly AgentMessage[], start: number): Map<string, ToolResultMessage[]> {
+	const results = new Map<string, ToolResultMessage[]>();
+	for (let i = start; i < messages.length; i++) {
+		const message = messages[i]!;
+		if (message.role === "assistant" || message.role === "user") break;
+		if (message.role !== "toolResult") continue;
+		const batch = results.get(message.toolCallId);
+		if (batch) batch.push(message);
+		else results.set(message.toolCallId, [message]);
+	}
+	return results;
+}
+
+function pythonOutput(result: ToolResultMessage): UserMessage {
+	return { role: "user", content: pythonOutputContent(result.content), timestamp: result.timestamp };
+}
+
 /**
  * A Tool mode response as text: each `ipython` call becomes its code, fenced, followed by its output. The response
  * is split after each Cell, so prose, thinking, and output keep their order.
  */
-function toolModeCells(message: AssistantMessage, results: ReadonlyMap<string, ToolResultMessage>): AgentMessage[] {
+function toolModeCells(message: AssistantMessage, results: ReadonlyMap<string, ToolResultMessage[]>): AgentMessage[] {
 	const rebuilt: AgentMessage[] = [];
 	let content: AssistantMessage["content"] = [];
 	for (const block of message.content) {
@@ -117,13 +134,12 @@ function toolModeCells(message: AssistantMessage, results: ReadonlyMap<string, T
 			content.push(block);
 			continue;
 		}
-		const result = results.get(block.id);
+		const result = results.get(block.id)?.shift();
 		// An incomplete Cell has no output to replay.
 		if (!result) continue;
 		const code = typeof block.arguments.code === "string" ? block.arguments.code : "";
-		content.push({ type: "text", text: fencedCode(code) });
-		const output: UserMessage = { role: "user", content: pythonOutputContent(result.content), timestamp: result.timestamp };
-		rebuilt.push({ ...message, content }, output);
+		content.push({ type: "text", text: `[tool-mode-cell]\n${fencedCode(code)}` });
+		rebuilt.push({ ...message, content }, pythonOutput(result));
 		content = [];
 	}
 	if (content.length > 0 || rebuilt.length === 0) rebuilt.push({ ...message, content });
@@ -147,12 +163,9 @@ function restoreUnrunResponse(message: AgentMessage): AssistantMessage | undefin
 
 /** Restore original response text and rewrite Cell results for model requests. */
 export function rebuildReplContext(messages: readonly AgentMessage[], session: ExtensionContext["sessionManager"]): AgentMessage[] | undefined {
-	const results = new Map(messages.flatMap((message) => message.role === "toolResult" ? [[message.toolCallId, message] as const] : []));
-	const calls = new Set<string>();
-	/** Results of Tool mode Cells, already placed after their code. */
-	const replayed = new Set<string>();
+	let replResult: ToolResultMessage | undefined;
 	let changed = false;
-	const rebuilt = messages.flatMap((message): AgentMessage[] => {
+	const rebuilt = messages.flatMap((message, index): AgentMessage[] => {
 		if (message.role === "custom" && message.customType === NOT_RUN_NOTICE_TYPE) {
 			const entryId = (message.details as { responseEntryId?: unknown } | undefined)?.responseEntryId;
 			const entry = typeof entryId === "string" ? session.getEntry(entryId) : undefined;
@@ -168,25 +181,22 @@ export function rebuildReplContext(messages: readonly AgentMessage[], session: E
 				changed = true;
 				return [response];
 			}
-			const call = markedCall(message);
-			if (!call) {
-				if (!message.content.some((block) => block.type === "toolCall" && block.name === IPYTHON_TOOL_NAME)) return [message];
-				changed = true;
-				for (const block of message.content) if (block.type === "toolCall") replayed.add(block.id);
-				return toolModeCells(message, results);
-			}
+			if (!message.content.some((block) => block.type === "toolCall" && block.name === IPYTHON_TOOL_NAME)) return [message];
 			changed = true;
+			const results = turnResults(messages, index + 1);
+			const call = message.content.find(isReplCellCall);
+			if (!call) return toolModeCells(message, results);
 			// An incomplete Cell has no output to replay. Keep the hidden call out of requests too.
-			if (!results.has(call.id)) return [];
-			calls.add(call.id);
+			replResult = results.get(call.id)?.[0];
+			if (!replResult) return [];
 			const { originalContent, originalText } = call.arguments;
 			const content = Array.isArray(originalContent) ? originalContent : message.content.map((block) => block === call ? { type: "text" as const, text: originalText } : block);
 			return [{ ...message, content }];
 		}
-		if (message.role === "toolResult" && replayed.has(message.toolCallId)) return [];
-		if (message.role === "toolResult" && calls.has(message.toolCallId)) {
-			const output: UserMessage = { role: "user", content: pythonOutputContent(message.content), timestamp: message.timestamp };
-			return [output];
+		if (message.role === "toolResult" && message.toolName === IPYTHON_TOOL_NAME) {
+			changed = true;
+			// Tool mode results were already placed after their code; orphaned results have no code to replay.
+			return message === replResult ? [pythonOutput(message)] : [];
 		}
 		return [message];
 	});

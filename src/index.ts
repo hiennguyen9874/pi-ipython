@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { extendSystemPrompt, ipythonSection, TOOL_MODE_INTRO } from "./prompt/system-prompt.ts";
+import { isReplCellCall } from "./repl/transcript.ts";
 import { claimEntrypoint } from "./session/entrypoint.ts";
 import { createSessionCore } from "./session/core.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME, STATE_LOST_NOTICE } from "./tool/ipython-tool.ts";
@@ -33,12 +34,10 @@ export default function piIpython(pi: ExtensionAPI): void {
 		let changed = false;
 		const messages = event.messages.map((message) => {
 			if (message.role !== "assistant") return message;
-			const recorded = (block: (typeof message.content)[number]) =>
-				block.type === "toolCall" && block.name === IPYTHON_TOOL_NAME && "replMarker" in block.arguments;
-			if (!message.content.some(recorded)) return message;
+			if (!message.content.some(isReplCellCall)) return message;
 			changed = true;
 			const content = message.content.map((block) =>
-				block.type === "toolCall" && recorded(block) ? { ...block, arguments: { code: block.arguments.code } } : block);
+				isReplCellCall(block) ? { ...block, arguments: { code: block.arguments.code } } : block);
 			return { ...message, content };
 		});
 		return changed ? { messages } : undefined;

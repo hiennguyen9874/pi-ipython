@@ -30,6 +30,7 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 	/** An error ended a run: the scripted invocation then exits 1. */
 	let stoppedWithError = false;
 	let stoppingWithError = false;
+	let rejectedContext = false;
 	const stopRun = (ctx: ExtensionContext, error: string) => {
 		stoppedWithError = true;
 		stoppingWithError = true;
@@ -127,13 +128,17 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 	pi.on("context", (event, ctx) => {
 		// Requests declare no tools, so a provider would reject other tools' calls: stop before sending one.
 		const unsupported = unsupportedToolNames(event.messages);
-		if (unsupported.length > 0) {
+		rejectedContext = unsupported.length > 0;
+		if (rejectedContext) {
 			stopRun(ctx, `this session calls tools other than ipython (${unsupported.join(", ")}), which REPL mode cannot send to the model. Resume it in Tool mode, or start a new session`);
 			return undefined;
 		}
 		const messages = rebuildReplContext(event.messages, ctx.sessionManager);
 		return messages ? { messages } : undefined;
 	});
+
+	// pi may retain the aborted request for idle cache warming with a fresh signal.
+	pi.on("cache_warming_decision", () => rejectedContext ? { action: "stop" } : undefined);
 
 	// Scripted runs answer with the last user message's Final answer, as pi prints only the last assistant message.
 	// JSON clients read it from the entry's `entry_appended` event. Print mode routes `process.stdout` to stderr

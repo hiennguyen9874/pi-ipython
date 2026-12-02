@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall, getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterAll, describe, expect, test } from "vitest";
 import type { Reply } from "./fixtures/scripted-provider.ts";
 
@@ -30,7 +31,9 @@ afterAll(() => {
 });
 
 /** Runs `pi` in print mode (or `--mode json`) with only REPL mode, `builtin:mcp`, and the scripted provider loaded. */
-async function runPi(replies: (Reply | string)[], { prompts = ["go"], mode = "print", autoCompact, config }: { prompts?: string[]; mode?: "print" | "json"; autoCompact?: boolean; config?: unknown } = {}): Promise<PiRun> {
+async function runPi(replies: (Reply | string)[], {
+	prompts = ["go"], mode = "print", autoCompact, config, history,
+}: { prompts?: string[]; mode?: "print" | "json"; autoCompact?: boolean; config?: unknown; history?: Message[] } = {}): Promise<PiRun> {
 	const root = mkdtempSync(join(tmpdir(), "pi-ipython-cli-"));
 	roots.push(root);
 	const agentDir = join(root, "agent");
@@ -53,9 +56,15 @@ async function runPi(replies: (Reply | string)[], { prompts = ["go"], mode = "pr
 	writeFileSync(script, JSON.stringify(replies.map((reply) => typeof reply === "string" ? { text: reply } : reply)));
 	writeFileSync(requestsPath, "");
 
+	let sessionArgs = ["--no-session"];
+	if (history) {
+		const session = SessionManager.create(cwd, join(root, "sessions"));
+		for (const message of history) session.appendMessage(message);
+		sessionArgs = ["--session", session.getSessionFile()!];
+	}
 	const args = [
 		...(mode === "json" ? ["--mode", "json"] : ["-p"]),
-		"-ne", "-ns", "--no-session", "--offline",
+		"-ne", "-ns", ...sessionArgs, "--offline",
 		"-e", "builtin:mcp", "-e", replEntrypoint, "-e", scriptedProvider,
 		"--model", "scripted/model", "--thinking", "off",
 		...prompts,
@@ -105,6 +114,21 @@ describe.concurrent("REPL mode from the pi CLI", { timeout: 120_000 }, () => {
 		expect(getCurrentTools(request!)).toEqual([]);
 		const prompt = getSystemMessageText(request!.find((message) => (message.role as string) === "system") as never);
 		expect(prompt).toContain("You have no tools.");
+	});
+
+	test.for(["print", "json"] as const)("%s mode rejects a resumed session with non-ipython calls", async (mode) => {
+		const tool = fauxToolCall("mcp__docs__echo", { text: "hello" });
+		const timestamp = Date.now();
+		const run = await runPi(["finish('must not run')"], { mode, history: [
+			{ role: "user", content: "Say hello", timestamp },
+			fauxAssistantMessage(tool, { stopReason: "toolUse" }),
+			{ role: "toolResult", toolName: tool.name, toolCallId: tool.id, content: [{ type: "text", text: "docs: hello" }], isError: false, timestamp },
+			fauxAssistantMessage("Done"),
+		] });
+		expect(run.exitCode).toBe(1);
+		expect(run.stderr).toMatch(/this session calls tools other than ipython \(mcp__docs__echo\).*Resume it in Tool mode/);
+		if (mode === "print") expect(run.stdout.toString()).toBe("");
+		else expect(finalAnswers(run)).toEqual([]);
 	});
 
 	test("pi -p writes a Final answer larger than the pipe buffer in full", async () => {
