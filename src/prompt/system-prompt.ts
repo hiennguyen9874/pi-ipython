@@ -230,7 +230,7 @@ function sectionRanges(prompt: string): Map<string, { start: number; end: number
 }
 
 /** Where to insert a section: right after the first of `after` present, else before the first of `before`. */
-interface SectionPlacement {
+export interface SectionPlacement {
 	after?: readonly string[];
 	before: readonly string[];
 }

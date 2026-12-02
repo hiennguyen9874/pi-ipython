@@ -11,12 +11,12 @@ What to vendor, what to port, and from which commit: `docs/agents/references.md`
 ```
 package.json            # pi package manifest (extension entry)
 src/
-  index.ts              # extension entry: wires everything to pi events
+  index.ts              # Tool mode entry: the ipython tool and its system prompt, over the session core
   config.ts             # global + project JSON config merge
   kernel/               # bootstrap (uv venv), kernel-client (protocol), lifecycle
   tool/ipython-tool.ts  # registerTool, result shaping, truncation, images
   prompt/               # sections inserted into pi's system prompt
-  session/              # lifecycle hooks: start, shutdown, tree, compact notice
+  session/              # session core (core.ts): Kernel, lifecycle hooks, notices, compaction, tree, state loss
   render/               # simple TUI renderer
 runtime/rlm/            # vendored Kernel runtime + pyproject.toml
 test/                   # vitest integration tests (real Kernel)
