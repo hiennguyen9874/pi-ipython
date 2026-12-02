@@ -241,6 +241,8 @@ In scripted runs:
 - `--mode json` clients read the answer from the `entry_appended` event of the `ipython_final_answer` custom entry, in `entry.data.text`. Each prompt gets at most one, and the last one answers the run.
 - If the last prompt gets no Final answer, pi exits with code 1 in both modes. Print mode leaves stdout empty; JSON mode still streams events, which may include earlier Final answers.
 
+A response that is empty (thinking only) or cut off by the output-token limit doesn't run. The model gets a notice and writes it again. After `repl.maxUnrunnableInARow` such responses in a row, the run stops with an error. Print and JSON runs also stop with an error after `repl.maxCellsPerRun` Cells. When a limit stops a run, `pi -p` and `--mode json` exit with code 1, and print mode leaves stdout empty.
+
 ## Model calls
 
 A **Model call** is a request from a Cell to a model outside the conversation. Model calls are off by default. To turn them on, set `modelCalls.enabled: true`. Model calls spend your credentials and money, and pi adds their usage to the session totals.
@@ -300,7 +302,8 @@ These are the defaults:
 		"ipythonAfter": [],
 		"ipythonBefore": ["docs", "addendum", "project_context", "skills", "cwd"]
 	},
-	"modelCalls": { "enabled": false, "maxPerCell": 100, "maxOutputTokens": 4096, "thinking": "off" }
+	"modelCalls": { "enabled": false, "maxPerCell": 100, "maxOutputTokens": 4096, "thinking": "off" },
+	"repl": { "maxUnrunnableInARow": 3, "maxCellsPerRun": 50 }
 }
 ```
 
@@ -329,6 +332,8 @@ These are the defaults:
 | `modelCalls.maxPerCell` | `100` | Model calls allowed per Cell. The next call fails before pi-ipython sends it. Trusted projects only. |
 | `modelCalls.maxOutputTokens` | `4096` | Output-token cap for `pi.ask`. The model's own limit also applies. Trusted projects only. |
 | `modelCalls.thinking` | `"off"` | Thinking level for `pi.ask`: `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"max"`. Models without reasoning ignore it. Trusted projects only. |
+| `repl.maxUnrunnableInARow` | `3` | [REPL mode](#repl-mode-experimental): responses in a row that cannot run (empty, or cut off by the output-token limit) before the run stops with an error. A Cell that runs resets the count. |
+| `repl.maxCellsPerRun` | `50` | REPL mode, print and JSON modes only: Cells allowed per run. The next response doesn't run, and the run stops with an error. |
 
 ### Background-command notices
 

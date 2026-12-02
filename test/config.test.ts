@@ -166,6 +166,19 @@ test("an invalid value is reported with the file and key, and the session starts
 	expect(resultText(r!)).toBe(`('${managedVenv}', '3.13')`);
 });
 
+test("invalid REPL mode limits are reported with the file and key", async () => {
+	const notices: string[] = [];
+	h = await createHarness({
+		ui: { notify: (message) => notices.push(message) },
+		setup: ({ agentDir }) => writeGlobalConfig(agentDir, { repl: { maxUnrunnableInARow: 0, maxCellsPerRun: "50" } }),
+	});
+	expect(notices).toEqual([
+		expect.stringContaining('"repl.maxUnrunnableInARow" must be a positive integer, got 0'),
+		expect.stringContaining('"repl.maxCellsPerRun" must be a positive integer, got "50"'),
+	]);
+	expect(loadConfig(h.cwd, h.agentDir).config.repl).toEqual({ maxUnrunnableInARow: 3, maxCellsPerRun: 50 });
+});
+
 test("inherited property names are reported as unknown keys without preventing Cells", async () => {
 	const notices: string[] = [];
 	let globalFile = "";

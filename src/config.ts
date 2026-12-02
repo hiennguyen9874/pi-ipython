@@ -43,6 +43,8 @@ export interface PiIpythonConfig {
 		maxOutputTokens: number;
 		thinking: ModelThinkingLevel;
 	};
+	/** REPL mode limits: responses in a row that cannot run (every mode), and Cells per run (print and JSON modes). */
+	repl: { maxUnrunnableInARow: number; maxCellsPerRun: number };
 }
 
 /** pi's sections that follow its `<rules>`, in render order: the default `systemPrompt.ipythonBefore`. */
@@ -126,8 +128,10 @@ const FIELDS: Record<string, { valid: (v: unknown) => boolean; expected: string 
 		valid: (v) => THINKING_LEVELS.includes(v as ModelThinkingLevel),
 		expected: `one of ${THINKING_LEVELS.map((level) => JSON.stringify(level)).join(", ")}`,
 	},
+	"repl.maxUnrunnableInARow": { valid: isPositiveInt, expected: "a positive integer" },
+	"repl.maxCellsPerRun": { valid: isPositiveInt, expected: "a positive integer" },
 };
-const SECTIONS = new Set(["python", "output", "commandLog", "piTools", "prelude", "systemPrompt", "modelCalls"]);
+const SECTIONS = new Set(["python", "output", "commandLog", "piTools", "prelude", "systemPrompt", "modelCalls", "repl"]);
 const IMPORT_EXPECTED = 'one "import …" or "from … import …" statement (absolute, without "*")';
 const PACKAGE_EXPECTED = 'a uv requirement string, not empty and not starting with "-"';
 
@@ -188,6 +192,7 @@ export function loadConfig(cwd: string, agentDir = getAgentDir(), projectTrusted
 				maxOutputTokens: get("modelCalls.maxOutputTokens", 4096),
 				thinking: get<ModelThinkingLevel>("modelCalls.thinking", "off"),
 			},
+			repl: { maxUnrunnableInARow: get("repl.maxUnrunnableInARow", 3), maxCellsPerRun: get("repl.maxCellsPerRun", 50) },
 		},
 		errors,
 		warnings,

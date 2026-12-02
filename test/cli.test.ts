@@ -30,7 +30,7 @@ afterAll(() => {
 });
 
 /** Runs `pi` in print mode (or `--mode json`) with only REPL mode, `builtin:mcp`, and the scripted provider loaded. */
-async function runPi(replies: (Reply | string)[], { prompts = ["go"], mode = "print", autoCompact }: { prompts?: string[]; mode?: "print" | "json"; autoCompact?: boolean } = {}): Promise<PiRun> {
+async function runPi(replies: (Reply | string)[], { prompts = ["go"], mode = "print", autoCompact, config }: { prompts?: string[]; mode?: "print" | "json"; autoCompact?: boolean; config?: unknown } = {}): Promise<PiRun> {
 	const root = mkdtempSync(join(tmpdir(), "pi-ipython-cli-"));
 	roots.push(root);
 	const agentDir = join(root, "agent");
@@ -46,6 +46,7 @@ async function runPi(replies: (Reply | string)[], { prompts = ["go"], mode = "pr
 		autoEnableCodemode: false,
 		mcpServers: { docs: { command: process.execPath, args: [mcpServer], exposure: "direct" } },
 	}));
+	if (config !== undefined) writeFileSync(join(agentDir, "pi-ipython.json"), JSON.stringify(config));
 	const script = join(root, "script.json");
 	const requestsPath = join(root, "requests.jsonl");
 	writeFileSync(script, JSON.stringify(replies.map((reply) => typeof reply === "string" ? { text: reply } : reply)));
@@ -134,21 +135,45 @@ describe.concurrent("REPL mode from the pi CLI", { timeout: 120_000 }, () => {
 		expect(run.stdout.toString()).toBe("");
 	});
 
-	test("pi -p keeps unrunnable text in the next prompt's context without executing it", async () => {
+	test.for([true, false])("pi -p continues after a length-stopped response with its text and a notice, without running it (auto-compaction %s)", async (autoCompact) => {
 		const truncated = "print('unfinished";
-		const run = await runPi([{ text: truncated, stopReason: "length" }, "finish('answer b')"], {
-			prompts: ["a", "b"],
-			autoCompact: false,
-		});
+		const run = await runPi([{ text: truncated, stopReason: "length" }, "finish('answer')"], { autoCompact });
 
 		expect(run.exitCode).toBe(0);
-		expect(run.stdout.toString()).toBe("answer b\n");
+		expect(run.stdout.toString()).toBe("answer\n");
 		expect(run.requests).toHaveLength(2);
-		expect(run.requests[1]).toContainEqual(expect.objectContaining({
-			role: "assistant",
-			content: [{ type: "text", text: truncated }],
-		}));
-		expect(run.requests[1]!.some((message) => message.role === "toolResult")).toBe(false);
+		const conversation = run.requests[1]!.filter((message) => (message.role as string) !== "system");
+		expect(conversation.slice(1)).toEqual([
+			expect.objectContaining({ role: "assistant", content: [{ type: "text", text: truncated }] }),
+			expect.objectContaining({ role: "user", content: [{ type: "text", text: expect.stringContaining("cut off by the output-token limit") }] }),
+		]);
+	});
+
+	test.for<[string, "print" | "json"]>([["print", "print"], ["JSON", "json"]])("%s mode: the third response in a row that cannot run ends the run and exits 1 with empty stdout", async ([, mode]) => {
+		const run = await runPi([{ thinking: "hmm" }, { text: "x = (", stopReason: "length" }, { text: "print('unfin", stopReason: "length" }, "finish('too late')"], { mode });
+
+		expect(run.exitCode).toBe(1);
+		expect(run.requests).toHaveLength(3);
+		expect(run.stderr).toContain("3 responses in a row could not run");
+		if (mode === "print") expect(run.stdout.toString()).toBe("");
+		else expect(finalAnswers(run)).toEqual([]);
+	});
+
+	test("pi -p runs up to repl.maxCellsPerRun Cells, so finish() in the last one succeeds", async () => {
+		const run = await runPi(["x = 1", "x += 1", "finish(str(x))"], { config: { repl: { maxCellsPerRun: 3 } } });
+
+		expect(run.exitCode).toBe(0);
+		expect(run.stdout.toString()).toBe("2\n");
+	});
+
+	test.for<[string, "print" | "json"]>([["print", "print"], ["JSON", "json"]])("%s mode: the Cell after repl.maxCellsPerRun does not run, and the run exits 1 with empty stdout", async ([, mode]) => {
+		const run = await runPi(["x = 1", "x += 1", "finish(str(x))", "finish('never')"], { mode, config: { repl: { maxCellsPerRun: 2 } } });
+
+		expect(run.exitCode).toBe(1);
+		expect(run.requests).toHaveLength(3);
+		expect(run.stderr).toContain("limit of 2 Cells");
+		if (mode === "print") expect(run.stdout.toString()).toBe("");
+		else expect(finalAnswers(run)).toEqual([]);
 	});
 
 	test("--mode json emits the Final answer entry, and nothing else on stdout", async () => {

@@ -44,15 +44,32 @@ function cellCode(text: string): string {
 	return body.map((line) => line.replace(prefix, "")).join("\n");
 }
 
-/** Record a response as a Cell, or preserve unrunnable text without making it printable by pi. */
-export function recordReplResponse(message: AgentMessage): ReplAssistantMessage | undefined {
+/**
+ * What a finished model response is in REPL mode: a Cell, or a response that cannot run because it is empty
+ * (thinking only) or was cut off by the output-token limit. Other messages are not responses to run.
+ */
+export function replResponseKind(message: AgentMessage): "cell" | "empty" | "length" | undefined {
 	if (message.role !== "assistant" || (message.stopReason !== "stop" && message.stopReason !== "length")) return undefined;
-	const text = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
-	if (message.stopReason === "length" || !text.trim()) {
+	if (message.stopReason === "length") return "length";
+	if (!responseText(message).trim()) return "empty";
+	return message.content.some((block) => block.type === "toolCall") ? undefined : "cell";
+}
+
+function responseText(message: AssistantMessage): string {
+	return message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+}
+
+/**
+ * Record a response of `replResponseKind` "cell" as a Cell, or (with `run` false) any response that will not run,
+ * keeping its text without making it printable by pi.
+ */
+export function recordReplResponse(message: AgentMessage, run: boolean): ReplAssistantMessage | undefined {
+	if (message.role !== "assistant") return undefined;
+	const text = responseText(message);
+	if (!run) {
 		const content = message.content.filter((block) => block.type !== "text");
 		return content.length === message.content.length ? undefined : { ...message, content, replUnrunContent: message.content };
 	}
-	if (message.content.some((block) => block.type === "toolCall")) return undefined;
 	const [first] = message.content;
 	const simple = message.content.length === 1 && first?.type === "text" && first.textSignature === undefined;
 	const args = {

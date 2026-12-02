@@ -1,13 +1,13 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ClassifierAnswer, type Context, fauxAssistantMessage, getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
+import { type ClassifierAnswer, type Context, fauxAssistantMessage, fauxThinking, getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
 import { AssistantMessageComponent, createMcpExtension, type CustomEntry, type ExtensionFactory, initTheme, keyHint, keyText, type Theme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import piIpython, { PYTHON_STATE_TYPE } from "../src/index.ts";
-import piIpythonRepl from "../src/repl/index.ts";
+import piIpythonRepl, { NOT_RUN_NOTICE_TYPE } from "../src/repl/index.ts";
 import { FINAL_ANSWER_ENTRY_TYPE, PROGRESS_ENTRY_TYPE } from "../src/repl/speech.ts";
 import { createHarness, endOfScript, FAUX_CLASSIFIER, type Harness, resultText, writeConfigs } from "./harness.ts";
 
@@ -758,4 +758,84 @@ test.skipIf(process.platform === "win32")("a Cell finishing after abort cannot c
 	expect(second.requests).toHaveLength(1);
 	const answers = h.fileEntries().flatMap((e) => e.type === "custom" && e.customType === FINAL_ANSWER_ENTRY_TYPE ? [e.data] : []);
 	expect(answers).toEqual([{ text: "second" }]);
+});
+
+/** Plays the model with these replies, recording every request it receives. */
+function scriptedReplies(...replies: ReturnType<typeof fauxAssistantMessage>[]) {
+	const requests: Context[] = [];
+	const steps = [...replies, endOfScript()].map((reply) => (context: Context) => {
+		requests.push(structuredClone(context));
+		return reply;
+	});
+	return { requests, steps };
+}
+const thinkingOnly = () => fauxAssistantMessage([fauxThinking("Nothing to write yet.")]);
+const cutOff = (text: string) => fauxAssistantMessage(text, { stopReason: "length" });
+
+test("empty and length-stopped responses do not run; the next request carries the original text and a notice for each", async () => {
+	h = await createHarness({ entrypoint: "repl", setup: (dirs) => writeConfigs(dirs, { repl: { maxUnrunnableInARow: 4 } }) });
+	const truncated = "open('cut.txt', 'w').close()\nprint('unfin";
+	const { requests, steps } = scriptedReplies(thinkingOnly(), fauxAssistantMessage(" \n"), cutOff(truncated), fauxAssistantMessage("finish('done')"));
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	expect(requests).toHaveLength(4);
+	expect(existsSync(join(h.cwd, "cut.txt"))).toBe(false);
+	expect(h.session.messages.filter((m) => m.role === "toolResult").map((m) => resultText(m as never))).toEqual(["done"]);
+	const turns = conversation(requests[3]!).map((m) => ({ role: m.role, text: textOf(m) }));
+	const notice = (reason: string) => ({ role: "user", text: expect.stringMatching(new RegExp(`^\\[response-not-run\\][\\s\\S]*${reason}`)) });
+	expect(turns).toEqual([
+		{ role: "user", text: "go" },
+		{ role: "assistant", text: "" },
+		notice("had no text"),
+		{ role: "assistant", text: " \n" },
+		notice("had no text"),
+		{ role: "assistant", text: truncated },
+		notice("cut off by the output-token limit"),
+	]);
+	expect(conversation(requests[3]!)[1]!.content).toEqual([{ type: "thinking", thinking: "Nothing to write yet." }]);
+	// Earlier requests are a prefix of later ones.
+	expect(conversation(requests[3]!).slice(0, conversation(requests[2]!).length)).toEqual(conversation(requests[2]!));
+	// The stored responses keep no plain assistant text, so pi never prints them.
+	const stored = h.session.messages.filter((m) => m.role === "assistant").slice(0, 3);
+	for (const message of stored) expect(message.content.some((block) => block.type === "text")).toBe(false);
+	const notices = h.fileEntries().filter((e) => e.type === "custom_message" && e.customType === NOT_RUN_NOTICE_TYPE);
+	expect(notices).toHaveLength(3);
+});
+
+test("the third response in a row that cannot run ends the run in the TUI with an error and no further request", async () => {
+	const notices: { message: string; type?: string }[] = [];
+	h = await createHarness({ entrypoint: "repl", ui: { notify: (message, type) => notices.push({ message, type }) } });
+	const { requests, steps } = scriptedReplies(thinkingOnly(), cutOff("x = ("), thinkingOnly(), fauxAssistantMessage("open('ran.txt', 'w').close()"));
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	expect(requests).toHaveLength(3);
+	expect(existsSync(join(h.cwd, "ran.txt"))).toBe(false);
+	expect(notices.filter((n) => n.type === "error").map((n) => n.message)).toEqual([expect.stringContaining("3 responses in a row could not run")]);
+	expect(h.fileEntries().filter((e) => e.type === "custom_message" && e.customType === NOT_RUN_NOTICE_TYPE)).toHaveLength(2);
+
+	// The next prompt starts a fresh count.
+	const next = scriptedReplies(thinkingOnly(), fauxAssistantMessage("finish('ok')"));
+	h.setResponses(next.steps);
+	await h.session.prompt("again");
+	expect(next.requests).toHaveLength(2);
+});
+
+test("a Cell that runs resets the count of responses that cannot run, and a configured limit applies", async () => {
+	h = await createHarness({ entrypoint: "repl", setup: (dirs) => writeConfigs(dirs, { repl: { maxUnrunnableInARow: 2 } }) });
+	const { requests, steps } = scriptedReplies(thinkingOnly(), fauxAssistantMessage("x = 1"), thinkingOnly(), fauxAssistantMessage("x += 1"), thinkingOnly(), thinkingOnly(), fauxAssistantMessage("x = 0"));
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	expect(requests).toHaveLength(6);
+	const results = h.session.messages.filter((m) => m.role === "toolResult");
+	expect(results).toHaveLength(2);
+	expect(resultText((await h.runResponses("print(x)"))[0]!)).toBe("2");
+});
+
+test("the Cell cap never fires in TUI or RPC mode", async () => {
+	h = await createHarness({ entrypoint: "repl", setup: (dirs) => writeConfigs(dirs, { repl: { maxCellsPerRun: 1 } }) });
+	const results = await h.runResponses("x = 1", "x += 1", "print(x)");
+	expect(results.map(resultText)).toEqual(["(no output)", "(no output)", "2"]);
 });

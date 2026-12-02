@@ -26,6 +26,8 @@ import { IPYTHON_TOOL_NAME, type IpythonToolOptions, kernelBootstrapCode, STATE_
 export interface SessionCore {
 	/** Kernel access, State-loss consumption, Bridged calls, and Model calls, for the `ipython` tool. */
 	toolOptions: IpythonToolOptions;
+	/** The config loaded at session start. */
+	config: () => PiIpythonConfig;
 	/** Render the entrypoint's prompt and deliver any Background-command notice accompanying the run. */
 	startRun: (
 		event: BeforeAgentStartEvent,
@@ -342,7 +344,7 @@ export function createSessionCore(pi: ExtensionAPI, { kernelNames, notifyHandler
 		return { systemPrompt, ...(message ? { message } : {}) };
 	};
 
-	return { toolOptions, startRun };
+	return { toolOptions, startRun, config: () => config };
 }
 
 /** A fresh path for a session's state directory; whoever writes into it creates it. */
