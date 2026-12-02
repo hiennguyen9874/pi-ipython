@@ -1,6 +1,6 @@
 # REPL mode runs each response as a hidden `ipython` tool call
 
-_Pending a spike on pi 1.5.2: hidden tool → one Bridged call → `finish()` → the Final answer, and only it, on stdout from a real `pi -p`. If the spike fails, delete or rewrite this ADR._
+**Confirmed on pi 1.5.2** in the [#87 CLI spike](https://github.com/hiennguyen9874/pi-ipython/issues/87#issuecomment-7332921929). The provider received no tool declarations and no `<tools>` section. The hidden `ipython` call ran a Cell that made a Bridged call and a `builtin:mcp` call without loading Tool mode. In a real `pi -p` subprocess, `finish()` stopped the run and wrote only the Final answer (plus a newline) to fd 1. A run without a Final answer exited 1 with empty stdout. The spike did not implement production REPL mode.
 
 In REPL mode the model sees no tools and each response it writes is a Cell. At `message_end` the extension replaces the response's text with an `ipython` tool call that carries a REPL marker, the code, and the original text. pi then runs that call like any other tool call. `prepareLoadout` hides the tool's own declaration, and the extension removes pi's `<tools>` section. We chose this because pi 1.5.2 gives `executeTool` only to a tool's `execute()`, and Bridged calls (`pi.tool()`, MCP) need it. Running Cells as tool calls also keeps live output, abort, confirmEachCell, nested-call records, and the Cell renderer without rebuilding them.
 
