@@ -15,12 +15,15 @@ const SAY_NOTIFY_TYPE = "say";
 const SAY_CODE = `
 from rlm.repl import host_notify as _pi_ipython_host_notify
 
+# Use the Kernel's tagged writer even when the Cell redirects sys.stdout.
+_pi_ipython_progress_stdout = _pi_ipython_sys.stdout
+
 def say(text):
     """Show text to the user now as a Progress message, and print it into the Cell's output. Returns None."""
     if not isinstance(text, str):
         raise TypeError(f"say() takes a str, got {type(text).__name__}")
     _pi_ipython_host_notify({"type": ${JSON.stringify(SAY_NOTIFY_TYPE)}, "text": text})
-    print(text)
+    print(text, file=_pi_ipython_progress_stdout)
 `.trim();
 
 /**

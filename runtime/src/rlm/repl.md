@@ -72,9 +72,14 @@ runtime keeps serving. Closing stdin is equivalent to `shutdown`.
   instead of sending an oversized request.
 - `{"event":"host_notify","id":str|null,"data":{...}}` — one typed one-way
   message from runtime code to the host; no reply follows. `id` is the calling
-  cell, tagged like a Python-level stdout write, so the frame keeps its order
-  with that channel. `data` is subject to the same encoding cap as a `display`
-  payload: `host_notify()` raises `ValueError` instead of sending it.
+  cell, tagged like a Python-level stdout write. Before sending, the runtime
+  fences the stdout pipe so earlier raw stdout reaches the host too (still
+  with `id: null`). Writes after the call follow the notification. An incomplete
+  UTF-8 sequence waits for more bytes. This does not order the two stdout
+  channels relative to each other between notifications or flush output buffered
+  by subprocesses. `data` has the same encoding cap
+  as a `display` payload: `host_notify()` raises `ValueError` instead of
+  sending an oversized payload.
 - `{"event":"error","id":str|null,"ename":str,"evalue":str,"traceback":[str,...]}`
   — `evalue` and each `traceback` entry are capped like `result` text (same
   cap, same trailing marker).
@@ -164,7 +169,7 @@ never through the request queue, since the awaiting cell is itself the
 in-flight execute. Replies for unknown ids, or for a request whose awaiting
 cell was cancelled, are dropped. `rlm.repl.host_notify(data)` is the
 synchronous one-way counterpart: it ships a `host_notify` event and returns
-`None` without waiting. `rlm.repl.is_active()` reports whether the
+`None` without waiting for a host reply. `rlm.repl.is_active()` reports whether the
 process is serving the protocol (importing the module does not count).
 
 ## Snapshot / restore

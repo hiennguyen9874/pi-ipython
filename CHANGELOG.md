@@ -18,6 +18,7 @@
 - Keep REPL mode requests tool-free and Cells callable when another extension forces the prompt or changes active tools between turns. Preserve user-authored prompt sections and tell the model to await command results it needs. (#89)
 - Run Python inside indented Markdown fences correctly. Preserve signed assistant text blocks and their order when replaying Cells, and omit incomplete Cells from provider requests. (#89)
 - Include REPL mode's `pi` guidance in an existing `<ipython>` section without replacing custom instructions. (#90)
+- Keep `say()` echoes in Cell output when `sys.stdout` is redirected, and deliver Progress messages in order with both Python-level stdout and raw stdout writes. (#91)
 
 ## [0.5.1] - 2026-11-29
 

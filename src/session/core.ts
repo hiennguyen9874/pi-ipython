@@ -112,34 +112,21 @@ export function createSessionCore(pi: ExtensionAPI, { kernelNames, notifyHandler
 			UNHARNESSED_BASH_LOG_DIR: path.join(stateDir, "bash"),
 			UNHARNESSED_BASH_LOG_MAX_BYTES: String(config.commandLog.maxBytes),
 		};
+		const options = { cwd, bootstrapCode, onBootstrapStderr, journalPath, onLost, hostHandlers, notifyHandlers, getOutputLimits };
 		if (source === "project") {
 			// The project venv lacks the runtime: import it from the package's vendored sources.
 			const pythonPath = [RUNTIME_SRC_DIR, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
 			return new KernelClient({
-				cwd,
+				...options,
 				resolvePython: () => resolveProjectPython(cwd),
-				bootstrapCode,
-				onBootstrapStderr,
 				env: { PYTHONPATH: pythonPath, ...commandLogEnv },
-				journalPath,
-				onLost,
-				hostHandlers,
-				notifyHandlers,
-				getOutputLimits,
 			});
 		}
 		const packages = effectivePackages(config);
 		return new KernelClient({
-			cwd,
+			...options,
 			resolvePython: async () => (await ensureKernelPython({ pythonVersion: version, packages })).python,
-			bootstrapCode,
-			onBootstrapStderr,
 			env: { ...kernelPathEnv(), ...commandLogEnv },
-			journalPath,
-			onLost,
-			hostHandlers,
-			notifyHandlers,
-			getOutputLimits,
 		});
 	};
 

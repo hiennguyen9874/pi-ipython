@@ -175,12 +175,14 @@ async def host_request(data: dict[str, Any]) -> dict[str, Any]:
 def host_notify(data: dict[str, Any]) -> None:
     """Send one typed one-way message to the host; no reply follows.
 
-    Synchronous and thread-safe. The frame is tagged with the calling cell, like
-    a Python-level stdout write, so it keeps its order with that channel.
+    Synchronous and thread-safe. The frame is tagged with the calling cell and
+    sent after both tagged stdout and earlier writes to the captured stdout fd.
     """
     if not isinstance(data, dict):
         raise TypeError(f"host_notify() requires a dict, got {type(data).__name__}")
     _check_payload("host_notify", data)
+    if is_active():
+        _pump_out.drain(finalize=False)
     _send({"event": "host_notify", "id": _current_cell.get(), "data": data})
 
 
@@ -216,18 +218,22 @@ class _Pump:
         self._stream = stream
         self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self._lock = threading.Lock()
-        self._watch: tuple[bytes, threading.Event] | None = None
+        # Use a UTF-8 noncharacter so a split marker's first few bytes would
+        # already be buffered by the decoder, unlike a lone invalid byte.
+        self._token_prefix = "\U0010ffff<drain:".encode() + uuid.uuid4().hex.encode() + b":"
+        self._token_size = len(self._token_prefix) + 32 + len(b">\xff")
+        self._watches: dict[bytes, tuple[threading.Event, bool]] = {}
         self._buf = b""
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
-    def drain(self) -> None:
-        """Block until every byte written to the fd so far has been shipped."""
-        token = b"\xff<drain:" + uuid.uuid4().hex.encode() + b">\xff"
+    def drain(self, *, finalize: bool = True) -> None:
+        """Ship earlier fd output; only the end-of-Cell fence flushes partial UTF-8."""
+        token = self._token_prefix + uuid.uuid4().hex.encode() + b">\xff"
         seen = threading.Event()
-        with self._lock:
-            self._watch = (token, seen)
         try:
+            with self._lock:
+                self._watches[token] = (seen, finalize)
             os.write(self._token_fd, token)
             # Backstop only: a dead pump (read end closed under it) can never set seen.
             while not seen.wait(0.1):
@@ -237,7 +243,7 @@ class _Pump:
             return
         finally:
             with self._lock:
-                self._watch = None
+                self._watches.pop(token, None)
 
     def _run(self) -> None:
         while True:
@@ -252,29 +258,25 @@ class _Pump:
     def _feed(self, chunk: bytes) -> None:
         data = self._buf + chunk
         self._buf = b""
-        with self._lock:
-            watch = self._watch
-        if watch is None:
-            self._emit(data)
-            return
-        token, seen = watch
-        while True:
-            i = data.find(token)
-            if i == -1:
-                break
+        while (i := data.find(self._token_prefix)) != -1:
             self._emit(data[:i])
-            self._finish_decode()
-            seen.set()
-            data = data[i + len(token) :]
-        # Hold back a tail that could be the start of a token split across reads.
-        hold = 0
-        for k in range(min(len(data), len(token) - 1), 0, -1):
-            if data.endswith(token[:k]):
-                hold = k
-                break
-        if hold:
-            self._buf = data[len(data) - hold :]
-            data = data[: len(data) - hold]
+            data = data[i:]
+            if len(data) < self._token_size:
+                self._buf = data
+                return
+            token, data = data[: self._token_size], data[self._token_size :]
+            with self._lock:
+                watch = self._watches.pop(token, None)
+            # Strip markers even when their caller was interrupted while waiting.
+            if watch is not None:
+                seen, finalize = watch
+                if finalize:
+                    self._finish_decode()
+                seen.set()
+        # The prefix's leading byte occurs only once, so only its last appearance can match.
+        i = data.rfind(self._token_prefix[:1])
+        if i != -1 and self._token_prefix.startswith(data[i:]):
+            self._buf, data = data[i:], data[:i]
         self._emit(data)
 
     def _emit(self, data: bytes) -> None:

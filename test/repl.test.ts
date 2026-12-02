@@ -451,25 +451,25 @@ test("the pi API and Listed Pi tools are worked out per run: a tool registered m
 	expect(getCurrentTools(second.requests[0]!.messages)).toEqual([]);
 });
 
-test("say() shows a Progress message entry while the Cell runs, in stdout order, and echoes its actual text", async () => {
+test("say() shows a Progress message entry while the Cell runs and echoes its actual text despite stdout redirection", async () => {
 	h = await createHarness({ entrypoint: "repl" });
 	const order: string[] = [];
 	h.session.subscribe((event) => {
 		if (event.type === "entry_appended" && event.entry.type === "custom") {
 			const running = !h!.session.messages.some((m) => m.role === "toolResult");
 			order.push(`entry:${event.entry.customType}:${JSON.stringify(event.entry.data)}:${running ? "running" : "after"}`);
-		} else if (event.type === "tool_execution_update") {
-			const stdout = (event.partialResult.details as { stdout?: string } | undefined)?.stdout;
-			if (stdout && order.at(-1) !== `stdout:${stdout}`) order.push(`stdout:${stdout}`);
 		} else if (event.type === "tool_execution_end") order.push("end");
 	});
 	const cell = [
-		"import time",
+		"from contextlib import redirect_stdout",
+		"from io import StringIO",
 		"print('before')",
-		"time.sleep(0.3)",
 		"n = 6 * 7",
-		"returned = say(f'**warming up** {n}')",
-		"time.sleep(0.3)",
+		"captured = StringIO()",
+		"with redirect_stdout(captured):",
+		"    print('redirected')",
+		"    returned = say(f'**warming up** {n}')",
+		"assert captured.getvalue() == 'redirected\\n'",
 		"print('after', returned)",
 	].join("\n");
 	const { requests, steps } = scripted(cell);
@@ -478,8 +478,6 @@ test("say() shows a Progress message entry while the Cell runs, in stdout order,
 
 	const entry = order.findIndex((item) => item.startsWith("entry:"));
 	expect(order[entry]).toBe(`entry:${PROGRESS_ENTRY_TYPE}:{"text":"**warming up** 42"}:running`);
-	expect(order.slice(0, entry)).toContain("stdout:before\n");
-	expect(order.slice(0, entry).some((item) => item.includes("warming") || item.includes("after"))).toBe(false);
 	expect(order.indexOf("end")).toBeGreaterThan(entry);
 	expect(order.filter((item) => item.startsWith("entry:"))).toHaveLength(1);
 	expect(textOf(conversation(requests[1]!).at(-1)!)).toBe("<python_output>\nbefore\n**warming up** 42\nafter None\n</python_output>");

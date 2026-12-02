@@ -1470,21 +1470,59 @@ class ReplTest(unittest.TestCase):
     def test_host_notify_is_one_way_and_ordered_with_stdout(self):
         code = "\n".join(
             [
+                "import os",
                 "from rlm.repl import host_notify",
                 "print('before')",
+                "os.write(1, b'raw before\\n')",
                 "returned = host_notify({'type': 'demo', 'text': f'{6 * 7}'})",
                 "print('after')",
+                "os.write(1, b'raw after\\n')",
                 "returned is None",
             ]
         )
         events = self.repl.execute("hn", code)
-        kinds = [(e["event"], e.get("text") or e.get("data")) for e in events if e["event"] in ("stdout", "host_notify")]
-        self.assertEqual(
-            kinds,
-            [("stdout", "before"), ("stdout", "\n"), ("host_notify", {"type": "demo", "text": "42"}), ("stdout", "after"), ("stdout", "\n")],
-        )
-        self.assertEqual(one(events, "host_notify")["id"], "hn")
+        notice = one(events, "host_notify")
+        self.assertEqual(notice["id"], "hn")
+        self.assertEqual(notice["data"], {"type": "demo", "text": "42"})
+        index = events.index(notice)
+        before, after = events[:index], events[index + 1 :]
+        for side, label in ((before, "before"), (after, "after")):
+            self.assertEqual(stream_text([e for e in side if e["id"] == "hn"], "stdout"), f"{label}\n")
+            self.assertEqual(stream_text([e for e in side if e["id"] is None], "stdout"), f"raw {label}\n")
         self.assertEqual(one(events, "result")["text"], "True")
+        self.assertEqual(one(events, "done")["status"], "ok")
+
+    def test_host_notify_orders_concurrent_writers_without_losing_output(self):
+        code = "\n".join(
+            [
+                "import os, threading",
+                "from rlm.repl import host_notify",
+                "start = threading.Barrier(8)",
+                "def worker(i):",
+                "    start.wait()",
+                "    os.write(1, f'raw from {i}\\n'.encode())",
+                "    host_notify({'type': 'demo', 'worker': i})",
+                "threads = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(8)]",
+                "for t in threads: t.start()",
+                "for t in threads: t.join(2)",
+                "assert not any(t.is_alive() for t in threads)",
+            ]
+        )
+        events = self.repl.execute("hn-threads", code)
+        notices = [(index, e["data"]["worker"]) for index, e in enumerate(events) if e["event"] == "host_notify"]
+        self.assertCountEqual([worker for _, worker in notices], range(8))
+        for index, worker in notices:
+            self.assertIn(f"raw from {worker}\n", stream_text(events[:index], "stdout"))
+        self.assertCountEqual(stream_text(events, "stdout").splitlines(), [f"raw from {i}" for i in range(8)])
+        self.assertEqual(one(events, "done")["status"], "ok")
+
+    def test_host_notify_preserves_partial_raw_utf8(self):
+        events = self.repl.execute(
+            "hn-utf8",
+            "import os\nfrom rlm.repl import host_notify\n"
+            "os.write(1, bytes([0xc3]))\nhost_notify({'type': 'demo'})\nos.write(1, bytes([0xa9]))",
+        )
+        self.assertEqual(stream_text(events, "stdout"), "é")
         self.assertEqual(one(events, "done")["status"], "ok")
 
     def test_host_notify_rejects_payloads_that_cannot_be_framed(self):
