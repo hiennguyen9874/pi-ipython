@@ -22,7 +22,8 @@ const ANSWERED_FLAG = "_pi_ipython_final_answered";
 // Synchronous: a one-way frame, ordered with the Cell's stdout, so the user sees it while the Cell runs.
 // The echo tells the model exactly what the user saw, even for computed text.
 const SPEECH_CODE = `
-from rlm.repl import host_notify as _pi_ipython_host_notify, StopCell as _pi_ipython_StopCell
+import asyncio as _pi_ipython_asyncio
+from rlm.repl import active_cell_task as _pi_ipython_active_cell_task, host_notify as _pi_ipython_host_notify, StopCell as _pi_ipython_StopCell
 
 # Use the Kernel's tagged writer even when the Cell redirects sys.stdout.
 _pi_ipython_progress_stdout = _pi_ipython_sys.stdout
@@ -38,12 +39,20 @@ ${ANSWERED_FLAG} = False
 
 def finish(answer):
     """Give the Final answer to the latest user message, print it into the Cell's output, and end the Cell.
-    Once per user message: a later call raises RuntimeError."""
+    Call from the Cell itself, not from a background task or thread. A later call for the same user
+    message raises RuntimeError."""
     global ${ANSWERED_FLAG}
     if not isinstance(answer, str):
         raise TypeError(f"finish() takes a str, got {type(answer).__name__}")
+    try:
+        task = _pi_ipython_asyncio.current_task()
+    except RuntimeError:
+        task = None
+    if task is None or task is not _pi_ipython_active_cell_task():
+        raise RuntimeError("finish() must be called from the running Cell, not a background task or thread")
     if ${ANSWERED_FLAG}:
         raise RuntimeError("finish() was already called for this user message")
+    answer = str.__str__(answer)
     _pi_ipython_host_notify({"type": ${JSON.stringify(FINISH_NOTIFY_TYPE)}, "text": answer})
     ${ANSWERED_FLAG} = True
     print(answer, file=_pi_ipython_progress_stdout)
@@ -63,15 +72,13 @@ export function registerSpeech(pi: ExtensionAPI): { coreOptions: SessionCoreOpti
 	}
 	/** The latest user message has its Final answer. */
 	let answered = false;
-	/** A Final answer was given since the tool last asked. */
-	let unconsumed = false;
 	/** The Kernel may still hold an earlier user message's answer. */
 	let kernelAnswered = false;
+	let previousCellSignal: AbortSignal | undefined;
 
 	pi.on("message_end", ({ message }) => {
 		if (message.role !== "user") return;
 		answered = false;
-		unconsumed = false;
 	});
 
 	return {
@@ -81,32 +88,28 @@ export function registerSpeech(pi: ExtensionAPI): { coreOptions: SessionCoreOpti
 				[SAY_NOTIFY_TYPE]: ({ text }) => {
 					if (typeof text === "string") pi.appendEntry(PROGRESS_ENTRY_TYPE, { text });
 				},
-				[FINISH_NOTIFY_TYPE]: ({ text }) => {
-					// Already answered only when a fresh Kernel missed the slot: keep the first answer.
-					if (typeof text !== "string" || answered) return;
-					answered = true;
-					unconsumed = true;
-					kernelAnswered = true;
-					pi.appendEntry(FINAL_ANSWER_ENTRY_TYPE, { text });
-				},
 			},
 		},
 		finalAnswer: {
 			prepareCell: async (kernel, signal) => {
-				if (answered || !kernelAnswered) return;
-				// A Kernel process that is gone took its slot with it.
-				if (kernel.isRunning) {
-					const result = await kernel.execute(`${ANSWERED_FLAG} = False`, { signal, quiet: true });
+				// An aborted Cell may set the flag after the host stops accepting its notifications.
+				const mayHoldAnswer = kernelAnswered || previousCellSignal?.aborted;
+				// New Kernels start unanswered, but resuming an answered message must reject duplicates.
+				if (answered || (mayHoldAnswer && kernel.isRunning)) {
+					const result = await kernel.execute(`${ANSWERED_FLAG} = ${answered ? "True" : "False"}`, { signal, quiet: true });
 					disposeCellOutput(result.output);
 					if (result.status === "aborted") return;
-					if (result.status !== "ok") throw new Error(`Could not reset the Final answer slot: ${result.error?.evalue ?? "unknown error"}`);
+					if (result.status !== "ok") throw new Error(`Could not synchronize the Final answer slot: ${result.error?.evalue ?? "unknown error"}`);
 				}
-				kernelAnswered = false;
+				kernelAnswered = answered;
+				previousCellSignal = signal;
 			},
-			takeAnswered: () => {
-				const given = unconsumed;
-				unconsumed = false;
-				return given;
+			acceptAnswer: ({ type, text }) => {
+				if (type !== FINISH_NOTIFY_TYPE || typeof text !== "string" || answered) return false;
+				pi.appendEntry(FINAL_ANSWER_ENTRY_TYPE, { text });
+				answered = true;
+				kernelAnswered = true;
+				return true;
 			},
 		},
 	};

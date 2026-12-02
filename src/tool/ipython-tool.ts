@@ -27,7 +27,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { type CellModelCalls, type ModelCallsSummary, PI_ASK_REQUEST, PI_CLASSIFY_REQUEST } from "../bridge/model-calls.ts";
-import { type CellOutput, type CellResult, disposeCellOutput, type KernelClient, KernelBusyError } from "../kernel/client.ts";
+import { type CellOutput, type CellResult, disposeCellOutput, type HostNotifyHandler, type KernelClient, KernelBusyError } from "../kernel/client.ts";
 import { countNewlines, OutputBuffer, writeAll } from "../kernel/output-buffer.ts";
 import { preludeCode } from "../kernel/prelude.ts";
 import { piGuidanceParts } from "../prompt/system-prompt.ts";
@@ -140,8 +140,8 @@ export interface IpythonToolOptions {
 export interface FinalAnswerHooks {
 	/** Runs before each Cell, in the Kernel about to run it. */
 	prepareCell: (kernel: KernelClient, signal: AbortSignal | undefined) => Promise<void>;
-	/** Whether a Final answer was given since the last call, consuming it. Called once after each Cell. */
-	takeAnswered: () => boolean;
+	/** Accept this Cell's Final answer notification, if any. */
+	acceptAnswer: (data: Record<string, unknown>) => boolean;
 }
 
 /** The State-loss notice as a Cell's error result; a Cell that did not run says so. */
@@ -482,13 +482,12 @@ export function createIpythonTool({
 		renderCall: renderCellCall,
 		renderResult: renderCellResult,
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
-			try {
-				const result = await runCell(params.code, signal, onUpdate, ctx);
-				return finalAnswer?.takeAnswered() ? { ...result, terminate: true } : result;
-			} catch (error) {
-				finalAnswer?.takeAnswered();
-				throw error;
-			}
+			let terminate = false;
+			const onHostNotify = finalAnswer && ((data: Record<string, unknown>) => {
+				if (finalAnswer.acceptAnswer(data)) terminate = true;
+			});
+			const result = await runCell(params.code, signal, onUpdate, ctx, onHostNotify);
+			return terminate ? { ...result, terminate: true } : result;
 		},
 	};
 
@@ -497,6 +496,7 @@ export function createIpythonTool({
 		signal: AbortSignal | undefined,
 		onUpdate: AgentToolUpdateCallback<IpythonToolDetails> | undefined,
 		ctx: ExtensionToolContext,
+		onHostNotify: HostNotifyHandler | undefined,
 	) {
 		// Never run a Cell written against Python state that is already gone (ADR 0003).
 		const lostCause = takeStateLoss();
@@ -527,21 +527,30 @@ export function createIpythonTool({
 				// A dialog may have outlived the Kernel whose state this Cell assumes.
 				const cause = takeStateLoss();
 				if (cause !== undefined) return stateLostResult(cause);
+				let dispatched = false;
 				try {
 					const kernel = getKernel();
-					await finalAnswer?.prepareCell(kernel, signal);
+					if (finalAnswer) {
+						await finalAnswer.prepareCell(kernel, signal);
+						const cause = takeStateLoss();
+						if (cause !== undefined) return stateLostResult(cause);
+					}
 					r = await kernel.execute(code, {
 						signal,
 						onHostRequest,
-						onDispatch: live?.start,
+						onHostNotify,
+						onDispatch: (startedAt) => {
+							dispatched = true;
+							live?.start(startedAt);
+						},
 						onOutput: live?.notify,
 					});
 					break;
 				} catch (error) {
 					if (!(error instanceof KernelBusyError) || signal?.aborted) {
-						// This Cell's Kernel died under it: its own error tells the model. Never replay it.
+						// If the Cell was dispatched, it may have had side effects. Never replay it.
 						const cause = takeStateLoss();
-						if (cause !== undefined) return withModelCalls(stateLostResult(cause, true));
+						if (cause !== undefined) return withModelCalls(stateLostResult(cause, dispatched));
 						throw error;
 					}
 					// Like the branch-switch choice, only the TUI prompts; elsewhere the model gets the busy error.

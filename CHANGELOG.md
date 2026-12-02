@@ -7,7 +7,7 @@
 - REPL mode tracer (`src/repl/index.ts`, not loaded by the package): the model sees no tools, and each response runs as a Cell through a hidden `ipython` call. Later requests show the response as written and its output in a `<python_output>` user message, with output unable to forge that wrapper. Loading it together with Tool mode fails at startup. (#89)
 - REPL mode: Cells reach other Pi tools, `builtin:mcp` tools, and Model calls. The tool description is never sent, so the `pi` API, the Listed Pi tools, and the `pi.ask`/`pi.classify` guidance go in the `<ipython>` section, worked out at the start of each run: a tool registered mid-run is listed from the next run. (#90)
 - REPL mode: `say(text)`, called without `await`, shows the user a Progress message at once as a Markdown entry that never enters the model's context, and prints the text into the Cell's output. The Kernel runtime gains `rlm.repl.host_notify()`, a synchronous one-way frame ordered with the Cell's stdout. (#91)
-- REPL mode: `finish(answer)`, called without `await`, gives the Final answer to the latest user message. It is shown as an `ipython_final_answer` Markdown entry (`data.text`) that never enters the model's context, and printed into the Cell's output. The rest of the Cell does not run (`finally` blocks do), the Cell is not marked as failed, and the run ends unless steering or follow-up messages are queued, each of which can get its own Final answer. A second `finish()` for the same user message raises. The Kernel runtime gains `rlm.repl.StopCell`, which ends a Cell as a normal end. (#92)
+- REPL mode: `finish(answer)`, called without `await`, gives the Final answer to the latest user message. It is shown as an `ipython_final_answer` Markdown entry (`data.text`) that never enters the model's context, and printed into the Cell's output. The rest of the Cell does not run (`finally` blocks do), the Cell is not marked as failed, and the run ends unless steering or follow-up messages are queued. Keep pi’s `steeringMode` and `followUpMode` at `one-at-a-time` (the defaults) for a Final answer per queued message. A second `finish()` for the same user message raises. The Kernel runtime gains `rlm.repl.StopCell`, which ends a Cell as a normal end. (#92)
 
 ### Changed
 
@@ -20,6 +20,7 @@
 - Run Python inside indented Markdown fences correctly. Preserve signed assistant text blocks and their order when replaying Cells, and omit incomplete Cells from provider requests. (#89)
 - Include REPL mode's `pi` guidance in an existing `<ipython>` section without replacing custom instructions. (#90)
 - Keep `say()` echoes in Cell output when `sys.stdout` is redirected, and deliver Progress messages in order with both Python-level stdout and raw stdout writes. (#91)
+- Bind `finish()` to the running Cell, keep its display and echo identical, and preserve the Final answer slot on Kernel replacement. If the Kernel dies while preparing the slot, report that the pending Cell did not run. (#92)
 
 ## [0.5.1] - 2026-11-29
 

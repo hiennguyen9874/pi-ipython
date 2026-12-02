@@ -5,7 +5,7 @@ import { type ClassifierAnswer, type Context, fauxAssistantMessage, getCurrentTo
 import { AssistantMessageComponent, createMcpExtension, type CustomEntry, type ExtensionFactory, initTheme, keyHint, keyText, type Theme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { afterEach, beforeAll, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import piIpython, { PYTHON_STATE_TYPE } from "../src/index.ts";
 import piIpythonRepl from "../src/repl/index.ts";
 import { FINAL_ANSWER_ENTRY_TYPE, PROGRESS_ENTRY_TYPE } from "../src/repl/speech.ts";
@@ -555,9 +555,11 @@ test("finish() shows the Final answer, ends the run with no further request, and
 	});
 	const cell = [
 		"n = 6 * 7",
+		"class Answer(str):",
+		"    def __str__(self): raise AssertionError('do not reformat the answer')",
 		"try:",
 		"    print('before')",
-		"    finish(f'**done** {n}')",
+		"    finish(Answer(f'**done** {n}'))",
 		"    open('after.txt', 'w').close()",
 		"finally:",
 		"    open('finally.txt', 'w').close()",
@@ -646,4 +648,114 @@ test("the next prompt gets its own Final answer, and Background output from befo
 	expect(results.map((r) => [r.isError, resultText(r)])).toEqual([[false, "one"], [false, "two\n[background output]\nlate"]]);
 	const answers = h.fileEntries().flatMap((e) => e.type === "custom" && e.customType === FINAL_ANSWER_ENTRY_TYPE ? [e.data] : []);
 	expect(answers).toEqual([{ text: "one" }, { text: "two" }]);
+});
+
+
+test("a task from an older Cell cannot give the next user's Final answer", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	const first = scripted([
+		"import asyncio",
+		"ready = asyncio.Event()",
+		"async def old_work():",
+		"    await ready.wait()",
+		"    finish('stale')",
+		"old_task = asyncio.create_task(old_work())",
+		"finish('first')",
+	].join("\n"));
+	h.setResponses(first.steps);
+	await h.session.prompt("first");
+
+	const second = scripted([
+		"ready.set()",
+		"[error] = await asyncio.gather(old_task, return_exceptions=True)",
+		"print(type(error).__name__)",
+		"finish('second')",
+	].join("\n"));
+	h.setResponses(second.steps);
+	await h.session.prompt("second");
+
+	expect(second.requests).toHaveLength(1);
+	const results = h.session.messages.filter((m) => m.role === "toolResult");
+	expect(results.map((r) => [r.isError, resultText(r)])).toEqual([[false, "first"], [false, "RuntimeError\nsecond"]]);
+	const answers = h.fileEntries().flatMap((e) => e.type === "custom" && e.customType === FINAL_ANSWER_ENTRY_TYPE ? [e.data] : []);
+	expect(answers).toEqual([{ text: "first" }, { text: "second" }]);
+});
+
+test("a replacement Kernel rejects another finish() for the same user message", async () => {
+	const resumeOnce: ExtensionFactory = (pi) => {
+		let resumed = false;
+		pi.on("agent_before_settle", () => {
+			if (resumed) return;
+			resumed = true;
+			return { continue: true };
+		});
+	};
+	h = await createHarness({ entrypoint: "repl", extensions: [resumeOnce] });
+	const first = "import os\ntry:\n    finish('first')\nfinally:\n    os._exit(17)";
+	const duplicate = [
+		"try:",
+		"    finish('duplicate')",
+		"except RuntimeError as error:",
+		"    print(error)",
+	].join("\n");
+	const { steps } = scripted(first, duplicate);
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	const [crashed, retried] = h.session.messages.filter((m) => m.role === "toolResult");
+	expect(resultText(crashed!)).toContain("Kernel exited (exit code 17)");
+	expect(resultText(retried!)).toBe("finish() was already called for this user message");
+	const answers = h.fileEntries().flatMap((e) => e.type === "custom" && e.customType === FINAL_ANSWER_ENTRY_TYPE ? [e.data] : []);
+	expect(answers).toEqual([{ text: "first" }]);
+});
+
+test("Kernel loss during the Final answer reset reports that the pending Cell did not run", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	const first = scripted([
+		"import os, sys",
+		"def exit_on_slot_reset(frame, event, arg):",
+		"    if event == 'call' and frame.f_code.co_name == '<module>' and '_pi_ipython_final_answered' in frame.f_code.co_names:",
+		"        os._exit(17)",
+		"sys.settrace(exit_on_slot_reset)",
+		"finish('first')",
+	].join("\n"));
+	h.setResponses(first.steps);
+	await h.session.prompt("first");
+
+	const second = scripted("open('unexpected.txt', 'w').close()", "finish('recovered')");
+	h.setResponses(second.steps);
+	await h.session.prompt("second");
+
+	const [, lost, recovered] = h.session.messages.filter((m) => m.role === "toolResult");
+	expect(lost!.isError).toBe(true);
+	expect(resultText(lost!)).toContain("Kernel exited (exit code 17)");
+	expect(resultText(lost!)).toContain("Cell not run");
+	expect(existsSync(join(h.cwd, "unexpected.txt"))).toBe(false);
+	expect(resultText(recovered!)).toBe("recovered");
+});
+
+
+test.skipIf(process.platform === "win32")("a Cell finishing after abort cannot consume the next Final answer slot", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	const first = scripted([
+		"import os, signal, time",
+		"signal.signal(signal.SIGINT, signal.SIG_IGN)",
+		"open('started', 'w').close()",
+		"while not os.path.exists('release'):",
+		"    time.sleep(0.02)",
+		"finish('too late')",
+	].join("\n"));
+	h.setResponses(first.steps);
+	const pending = h.session.prompt("first");
+	await vi.waitFor(() => expect(existsSync(join(h!.cwd, "started"))).toBe(true));
+	await h.session.abort();
+	await pending;
+	writeFileSync(join(h.cwd, "release"), "");
+
+	const second = scripted("finish('second')");
+	h.setResponses(second.steps);
+	await h.session.prompt("second");
+	expect(second.requests).toHaveLength(1);
+	const answers = h.fileEntries().flatMap((e) => e.type === "custom" && e.customType === FINAL_ANSWER_ENTRY_TYPE ? [e.data] : []);
+	expect(answers).toEqual([{ text: "second" }]);
 });

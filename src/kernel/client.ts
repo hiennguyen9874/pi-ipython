@@ -127,6 +127,8 @@ export type CellOutputListener = (output: CellOutput) => void;
 interface CellExecutionOptions {
 	signal?: AbortSignal;
 	onHostRequest?: HostRequestHandler;
+	/** One-way notifications tagged with this Cell, before its tool call returns. */
+	onHostNotify?: HostNotifyHandler;
 	onDispatch?: (startedAt: number) => void;
 	onOutput?: CellOutputListener;
 	/** Host-internal code, not a model-visible Cell: Background output and images stay for the next Cell. */
@@ -142,6 +144,7 @@ interface ActiveCell {
 	started: number;
 	signal?: AbortSignal;
 	onHostRequest?: HostRequestHandler;
+	onHostNotify?: HostNotifyHandler;
 	onOutput?: CellOutputListener;
 	quiet?: boolean;
 	stdout: OutputBuffer;
@@ -385,7 +388,7 @@ export class KernelClient {
 			return;
 		}
 		if (type === "host_notify") {
-			this.receiveNotify(event.data);
+			this.receiveNotify(event.id, event.data);
 			return;
 		}
 		const outOfBand = type === "done" && typeof event.id === "string" ? this.outOfBand.get(event.id) : undefined;
@@ -462,13 +465,16 @@ export class KernelClient {
 	}
 
 	/** Hand a one-way message to its handler, in frame order. A failing handler must not break the protocol. */
-	private receiveNotify(data: unknown): void {
+	private receiveNotify(id: unknown, data: unknown): void {
 		if (typeof data !== "object" || data === null || Array.isArray(data)) return;
 		const message = data as Record<string, unknown>;
 		const handlers = this.options.notifyHandlers ?? {};
 		const type = message.type;
-		if (typeof type !== "string" || !Object.hasOwn(handlers, type)) return;
-		try { handlers[type]!(message); } catch {}
+		if (typeof type !== "string") return;
+		const cell = this.active;
+		const handler = Object.hasOwn(handlers, type) ? handlers[type]
+			: cell && cell.id === id && !cell.settled ? cell.onHostNotify : undefined;
+		try { handler?.(message); } catch {}
 	}
 
 	/** Resolve the Cell's tool call with what it produced so far. */
@@ -538,7 +544,7 @@ export class KernelClient {
 
 	private async send(
 		request: KernelRequest,
-		{ signal, onHostRequest, onDispatch, onOutput, quiet }: CellExecutionOptions = {},
+		{ signal, onHostRequest, onHostNotify, onDispatch, onOutput, quiet }: CellExecutionOptions = {},
 	): Promise<CellResult> {
 		await this.waitUntilIdle(signal);
 		if (signal?.aborted) {
@@ -568,6 +574,7 @@ export class KernelClient {
 				started: Date.now(),
 				signal,
 				onHostRequest,
+				onHostNotify,
 				onOutput,
 				quiet,
 				stdout: this.newBuffer(),
