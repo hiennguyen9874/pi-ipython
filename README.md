@@ -223,6 +223,22 @@ Keep these points in mind:
 - For connection problems, run `pi mcp list`. For servers that need a login, run `pi mcp login <server>`.
 - pi reads a project's `.pi/mcp.json` in trusted projects only.
 
+## REPL mode (experimental)
+
+In REPL mode the model sees no tools at all. Each response it writes is one Cell, run as plain Python. It talks to you from Python: `say(text)` shows a progress message, and `finish(answer)` gives its final answer.
+
+The package loads Tool mode only, and REPL mode can't load together with it. Start REPL mode from a pi-ipython checkout or the installed package directory with `--no-extensions` (`-ne`). Load MCP and any other extensions you want explicitly:
+
+```bash
+pi -ne -e builtin:mcp -e <other extensions> -e <pi-ipython>/src/repl/index.ts
+```
+
+In scripted runs:
+
+- `pi -p` prints only the final answer to the last prompt, plus a newline. Python code, Cell output, and progress messages never reach stdout. With several prompts (`pi -p a b`), only the last one's answer is printed.
+- `--mode json` clients read the answer from the `entry_appended` event of the `ipython_final_answer` custom entry, in `entry.data.text`. Each prompt gets at most one, and the last one answers the run.
+- If the last prompt gets no final answer, stdout stays empty and pi exits with code 1, in both modes.
+
 ## Model calls
 
 A **Model call** is a request from a Cell to a model outside the conversation. Model calls are off by default. To turn them on, set `modelCalls.enabled: true`. Model calls spend your credentials and money, and pi adds their usage to the session totals.

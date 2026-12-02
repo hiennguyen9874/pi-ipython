@@ -1,0 +1,151 @@
+// CLI smoke tests: the real `pi` binary in a subprocess, with REPL mode and a scripted faux provider
+// (`fixtures/scripted-provider.ts`), checking what an in-process session cannot see: stdout, and the exit code.
+
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
+import { afterAll, describe, expect, test } from "vitest";
+
+const repo = fileURLToPath(new URL("..", import.meta.url));
+const piBin = join(repo, "node_modules/.bin/pi");
+const replEntrypoint = join(repo, "src/repl/index.ts");
+const scriptedProvider = join(repo, "test/fixtures/scripted-provider.ts");
+const mcpServer = join(repo, "test/fixtures/mcp-server.mjs");
+
+interface Reply {
+	text: string;
+	thinking?: string;
+	stopReason?: "stop" | "length";
+}
+
+interface PiRun {
+	exitCode: number | null;
+	stdout: Buffer;
+	stderr: string;
+	/** The messages of each model request, in order. */
+	requests: Message[][];
+}
+
+const roots: string[] = [];
+afterAll(() => {
+	for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+/** Runs `pi` in print mode (or `--mode json`) with only REPL mode, `builtin:mcp`, and the scripted provider loaded. */
+async function runPi(replies: (Reply | string)[], { prompts = ["go"], mode = "print" }: { prompts?: string[]; mode?: "print" | "json" } = {}): Promise<PiRun> {
+	const root = mkdtempSync(join(tmpdir(), "pi-ipython-cli-"));
+	roots.push(root);
+	const agentDir = join(root, "agent");
+	const cwd = join(root, "work");
+	mkdirSync(agentDir);
+	mkdirSync(cwd);
+	// Tool mode is configured as installed: `-ne` must keep it from loading next to REPL mode.
+	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ extensions: [join(repo, "src/index.ts")] }));
+	writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({
+		autoEnableCodemode: false,
+		mcpServers: { docs: { command: process.execPath, args: [mcpServer], exposure: "direct" } },
+	}));
+	const script = join(root, "script.json");
+	const requestsPath = join(root, "requests.jsonl");
+	writeFileSync(script, JSON.stringify(replies.map((reply) => typeof reply === "string" ? { text: reply } : reply)));
+	writeFileSync(requestsPath, "");
+
+	const args = [
+		...(mode === "json" ? ["--mode", "json"] : ["-p"]),
+		"-ne", "-ns", "--no-session", "--offline",
+		"-e", "builtin:mcp", "-e", replEntrypoint, "-e", scriptedProvider,
+		"--model", "scripted/model", "--thinking", "off",
+		...prompts,
+	];
+	const child = spawn(piBin, args, {
+		cwd,
+		env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_IPYTHON_SCRIPT: script, PI_IPYTHON_REQUESTS: requestsPath },
+		stdio: ["ignore", "pipe", "pipe"],
+		signal: AbortSignal.timeout(90_000),
+	});
+	const stdout: Buffer[] = [];
+	const stderr: Buffer[] = [];
+	child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+	child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+	const exitCode = await new Promise<number | null>((resolve, reject) => {
+		child.on("error", reject);
+		child.on("close", resolve);
+	});
+	const requests = readFileSync(requestsPath, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Message[]);
+	return { exitCode, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr).toString(), requests };
+}
+
+/** The `--mode json` event stream: every stdout line must be one JSON event. */
+const jsonEvents = (run: PiRun) => run.stdout.toString().split("\n").filter(Boolean).map((line) => JSON.parse(line) as {
+	type: string;
+	entry?: { type: string; customType?: string; data?: unknown };
+});
+const finalAnswers = (run: PiRun) => jsonEvents(run)
+	.filter((event) => event.type === "entry_appended" && event.entry?.customType === "ipython_final_answer")
+	.map((event) => event.entry!.data);
+
+describe.concurrent("REPL mode from the pi CLI", { timeout: 120_000 }, () => {
+	test("pi -p prints exactly the Final answer, with -ne loading REPL mode alone and MCP callable", async () => {
+		const run = await runPi([[
+			"say('Progress message, not stdout')",
+			"print('Cell output, not stdout')",
+			"echo = await pi.tool('mcp__docs__echo', {'text': 'hi ✓'})",
+			"finish(echo['content'][0]['text'])",
+			"print('after finish')",
+		].join("\n")]);
+
+		expect(run.stderr).not.toMatch(/cannot be loaded together|Extension error|Failed to load/);
+		expect(run.exitCode).toBe(0);
+		expect(run.stdout.toString()).toBe("docs: hi ✓\n");
+		expect(run.requests).toHaveLength(1);
+		const [request] = run.requests;
+		expect(getCurrentTools(request!)).toEqual([]);
+		const prompt = getSystemMessageText(request!.find((message) => (message.role as string) === "system") as never);
+		expect(prompt).toContain("You have no tools.");
+	});
+
+	test("pi -p writes a Final answer larger than the pipe buffer in full", async () => {
+		const run = await runPi(["finish('x' * 1_000_000)"]);
+
+		expect(run.stderr).not.toContain("Extension error");
+		expect(run.exitCode).toBe(0);
+		expect(run.stdout.toString()).toBe(`${"x".repeat(1_000_000)}\n`);
+	});
+
+	test("pi -p with several prompts prints only the last one's Final answer", async () => {
+		const run = await runPi(["finish('answer a')", "finish('answer b')"], { prompts: ["a", "b"] });
+
+		expect(run.exitCode).toBe(0);
+		expect(run.requests).toHaveLength(2);
+		expect(run.stdout.toString()).toBe("answer b\n");
+	});
+
+	test.for<[string, (Reply | string)[], string[]]>([
+		["the run ends on an empty response", ["print('Cell output')", { text: "", thinking: "Nothing to add." }], ["go"]],
+		["the run ends on a length-stopped response", [{ text: "print('unfinished", stopReason: "length" }], ["go"]],
+		["only an earlier prompt got one", ["finish('answer a')", "print('no answer for b')", { text: "" }], ["a", "b"]],
+	])("pi -p exits 1 with empty stdout when the last user message has no Final answer: %s", async ([, replies, prompts]) => {
+		const run = await runPi(replies, { prompts });
+
+		expect(run.exitCode).toBe(1);
+		expect(run.stdout.toString()).toBe("");
+	});
+
+	test("--mode json emits the Final answer entry, and nothing else on stdout", async () => {
+		const run = await runPi(["say('working')\nfinish('json answer')"], { mode: "json" });
+
+		expect(run.exitCode).toBe(0);
+		expect(finalAnswers(run)).toEqual([{ text: "json answer" }]);
+		expect(jsonEvents(run).every((event) => typeof event.type === "string")).toBe(true);
+	});
+
+	test("--mode json exits 1 when the last user message has no Final answer", async () => {
+		const run = await runPi(["finish('answer a')", "print('no answer for b')", { text: "" }], { mode: "json", prompts: ["a", "b"] });
+
+		expect(run.exitCode).toBe(1);
+		expect(finalAnswers(run)).toEqual([{ text: "answer a" }]);
+	});
+});

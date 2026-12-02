@@ -1,3 +1,5 @@
+import { writeSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { extendSystemPrompt, ipythonSection, PYTHON_WORKFLOW, removePiToolsSection, replPiSection } from "../prompt/system-prompt.ts";
 import { createSessionCore } from "../session/core.ts";
@@ -59,4 +61,34 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 		const messages = rebuildReplContext(event.messages);
 		return messages ? { messages } : undefined;
 	});
+
+	// Scripted runs answer with the last user message's Final answer, as pi prints only the last assistant message.
+	// JSON clients read it from the entry's `entry_appended` event. Print mode routes `process.stdout` to stderr
+	// and prints only an assistant message, so the answer goes straight to fd 1, once, as the process quits.
+	pi.on("session_shutdown", async (event, ctx) => {
+		if (event.reason !== "quit" || (ctx.mode !== "print" && ctx.mode !== "json")) return;
+		const answer = speech.latestFinalAnswer();
+		// pi keeps a non-zero exit code of its own.
+		if (answer === undefined) process.exitCode = 1;
+		else if (ctx.mode === "print") {
+			try {
+				await writeStdout(Buffer.from(`${answer}\n`, "utf8"));
+			} catch (error) {
+				process.exitCode = 1;
+				throw error;
+			}
+		}
+	});
+}
+
+/** Writes all of `data` to fd 1, which may be a non-blocking pipe: a full pipe is retried, as pi does for its own output. */
+async function writeStdout(data: Buffer): Promise<void> {
+	for (let offset = 0; offset < data.length;) {
+		try {
+			offset += writeSync(1, data, offset, data.length - offset);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error;
+			await sleep(10);
+		}
+	}
 }

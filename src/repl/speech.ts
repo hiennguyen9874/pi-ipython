@@ -65,20 +65,25 @@ def finish(answer):
  * pi defers that until the turn ends. Each user message gets one Final answer; the Kernel keeps the
  * slot so a second `finish()` raises, and it is cleared before the first Cell after the next user message.
  */
-export function registerSpeech(pi: ExtensionAPI): { coreOptions: SessionCoreOptions; finalAnswer: FinalAnswerHooks } {
+export function registerSpeech(pi: ExtensionAPI): {
+	coreOptions: SessionCoreOptions;
+	finalAnswer: FinalAnswerHooks;
+	/** The latest user message's Final answer, if it has one. */
+	latestFinalAnswer: () => string | undefined;
+} {
 	for (const type of [PROGRESS_ENTRY_TYPE, FINAL_ANSWER_ENTRY_TYPE]) {
 		pi.registerEntryRenderer<{ text?: unknown }>(type, (entry) =>
 			typeof entry.data?.text === "string" ? new Markdown(entry.data.text, 1, 0, getMarkdownTheme()) : undefined);
 	}
-	/** The latest user message has its Final answer. */
-	let answered = false;
+	/** The latest user message's Final answer. */
+	let answer: string | undefined;
 	/** The Kernel may still hold an earlier user message's answer. */
 	let kernelAnswered = false;
 	let previousCellSignal: AbortSignal | undefined;
 
 	pi.on("message_end", ({ message }) => {
 		if (message.role !== "user") return;
-		answered = false;
+		answer = undefined;
 	});
 
 	return {
@@ -95,6 +100,7 @@ export function registerSpeech(pi: ExtensionAPI): { coreOptions: SessionCoreOpti
 				// An aborted Cell may set the flag after the host stops accepting its notifications.
 				const mayHoldAnswer = kernelAnswered || previousCellSignal?.aborted;
 				// New Kernels start unanswered, but resuming an answered message must reject duplicates.
+				const answered = answer !== undefined;
 				if (answered || (mayHoldAnswer && kernel.isRunning)) {
 					const result = await kernel.execute(`${ANSWERED_FLAG} = ${answered ? "True" : "False"}`, { signal, quiet: true });
 					disposeCellOutput(result.output);
@@ -105,12 +111,13 @@ export function registerSpeech(pi: ExtensionAPI): { coreOptions: SessionCoreOpti
 				previousCellSignal = signal;
 			},
 			acceptAnswer: ({ type, text }) => {
-				if (type !== FINISH_NOTIFY_TYPE || typeof text !== "string" || answered) return false;
+				if (type !== FINISH_NOTIFY_TYPE || typeof text !== "string" || answer !== undefined) return false;
 				pi.appendEntry(FINAL_ANSWER_ENTRY_TYPE, { text });
-				answered = true;
+				answer = text;
 				kernelAnswered = true;
 				return true;
 			},
 		},
+		latestFinalAnswer: () => answer,
 	};
 }
