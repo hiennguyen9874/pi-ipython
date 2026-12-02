@@ -9,13 +9,14 @@ import { IPYTHON_TOOL_NAME } from "../tool/ipython-tool.ts";
 type AgentMessage = ContextEvent["messages"][number];
 
 /** The `replMarker` argument of an `ipython` call made from a response. */
-export const REPL_CELL_MARKER = "response";
+const REPL_CELL_MARKER = "response";
 
 /** Arguments of a marked call; the shared `ipython` schema accepts the extra fields and runs `code`. */
 interface ReplCellArguments {
 	code: string;
-	/** The response's text, byte for byte. */
 	originalText: string;
+	/** Only needed when the response cannot be rebuilt as one unsigned text block. */
+	originalContent?: AssistantMessage["content"];
 	replMarker: typeof REPL_CELL_MARKER;
 }
 
@@ -25,17 +26,21 @@ const OUTPUT_TAG = "python_output";
  * The Cell in a response: the whole text, without one Markdown code fence around all of it.
  * A fence closed before the end leaves the text unchanged.
  */
-export function cellCode(text: string): string {
-	const lines = text.trim().split("\n");
-	if (lines.length < 2) return text;
-	const open = /^ {0,3}(`{3,}|~{3,})(.*?)\r?$/.exec(lines[0]!);
+function cellCode(text: string): string {
+	const lines = text.split(/\r?\n/);
+	const start = lines.findIndex((line) => !/^[ \t]*$/.test(line));
+	const end = lines.findLastIndex((line) => !/^[ \t]*$/.test(line));
+	if (start === -1 || start === end) return text;
+	const open = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(lines[start]!);
 	// A backtick fence's info string has no backticks (CommonMark).
-	if (!open || (open[1]!.startsWith("`") && open[2]!.includes("`"))) return text;
-	const fence = open[1]!;
-	const closing = new RegExp(`^ {0,3}${fence[0] === "`" ? "`" : "~"}{${fence.length},}[ \\t]*\\r?$`);
-	const body = lines.slice(1, -1);
-	if (!closing.test(lines.at(-1)!) || body.some((line) => closing.test(line))) return text;
-	return body.join("\n");
+	if (!open || (open[2]!.startsWith("`") && open[3]!.includes("`"))) return text;
+	const indent = open[1]!.length;
+	const fence = open[2]!;
+	const closing = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`);
+	const body = lines.slice(start + 1, end);
+	if (!closing.test(lines[end]!) || body.some((line) => closing.test(line))) return text;
+	const prefix = new RegExp(`^ {0,${indent}}`);
+	return body.map((line) => line.replace(prefix, "")).join("\n");
 }
 
 /** The response as a marked `ipython` call, or undefined when it is not a Cell. Other blocks (thinking) stay. */
@@ -44,8 +49,15 @@ export function responseToCell(message: AgentMessage): AssistantMessage | undefi
 	if (message.content.some((block) => block.type === "toolCall")) return undefined;
 	const text = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
 	if (!text.trim()) return undefined;
-	const args: ReplCellArguments = { code: cellCode(text), originalText: text, replMarker: REPL_CELL_MARKER };
-	const call: ToolCall = { type: "toolCall", id: `call_${randomUUID().replaceAll("-", "")}`, name: IPYTHON_TOOL_NAME, arguments: { ...args } };
+	const [first] = message.content;
+	const simple = message.content.length === 1 && first?.type === "text" && first.textSignature === undefined;
+	const args = {
+		code: cellCode(text),
+		originalText: text,
+		...(simple ? {} : { originalContent: message.content.map((block) => ({ ...block })) }),
+		replMarker: REPL_CELL_MARKER,
+	} satisfies ReplCellArguments;
+	const call: ToolCall = { type: "toolCall", id: `call_${randomUUID().replaceAll("-", "")}`, name: IPYTHON_TOOL_NAME, arguments: args };
 	return { ...message, content: [...message.content.filter((block) => block.type !== "text"), call] };
 }
 
@@ -59,7 +71,7 @@ function markedCall(message: AssistantMessage): (ToolCall & { arguments: ReplCel
  * Output text that cannot open or close the `<python_output>` wrapper: the `<` of any such tag becomes `&lt;`.
  * Deterministic, so the same output always yields the same request bytes.
  */
-export function neutralizeOutputTags(text: string): string {
+function neutralizeOutputTags(text: string): string {
 	return text.replace(new RegExp(`<(?=\\s*/?\\s*${OUTPUT_TAG}\\b)`, "gi"), "&lt;");
 }
 
@@ -78,22 +90,26 @@ export function pythonOutputContent(content: readonly (TextContent | ImageConten
 
 /** Requests' messages with marked pairs rebuilt, or undefined when there is none. */
 export function rebuildReplContext(messages: readonly AgentMessage[]): AgentMessage[] | undefined {
+	const results = new Set(messages.flatMap((message) => message.role === "toolResult" ? [message.toolCallId] : []));
 	const calls = new Set<string>();
 	let changed = false;
-	const rebuilt = messages.map((message): AgentMessage => {
+	const rebuilt = messages.flatMap((message): AgentMessage[] => {
 		if (message.role === "assistant") {
 			const call = markedCall(message);
-			if (!call) return message;
-			calls.add(call.id);
+			if (!call) return [message];
 			changed = true;
-			const text: TextContent = { type: "text", text: call.arguments.originalText };
-			return { ...message, content: message.content.map((block) => (block === call ? text : block)) };
+			// An incomplete Cell has no output to replay. Keep the hidden call out of requests too.
+			if (!results.has(call.id)) return [];
+			calls.add(call.id);
+			const { originalContent, originalText } = call.arguments;
+			const content = Array.isArray(originalContent) ? originalContent : message.content.map((block) => block === call ? { type: "text" as const, text: originalText } : block);
+			return [{ ...message, content }];
 		}
 		if (message.role === "toolResult" && calls.has(message.toolCallId)) {
 			const output: UserMessage = { role: "user", content: pythonOutputContent(message.content), timestamp: message.timestamp };
-			return output;
+			return [output];
 		}
-		return message;
+		return [message];
 	});
 	return changed ? rebuilt : undefined;
 }

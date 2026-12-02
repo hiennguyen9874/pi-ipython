@@ -1,12 +1,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { extendSystemPrompt, ipythonSection, removeSection } from "../prompt/system-prompt.ts";
+import { extendSystemPrompt, ipythonSection, PYTHON_WORKFLOW, removePiToolsSection } from "../prompt/system-prompt.ts";
 import { createSessionCore } from "../session/core.ts";
 import { claimEntrypoint } from "../session/entrypoint.ts";
-import { createIpythonTool } from "../tool/ipython-tool.ts";
+import { createIpythonTool, IPYTHON_TOOL_NAME } from "../tool/ipython-tool.ts";
 import { rebuildReplContext, responseToCell } from "./transcript.ts";
 
 /** How REPL mode reaches the Kernel: the opening paragraph of its `<ipython>` section. */
-export const REPL_MODE_INTRO = "You have no tools. Each response you write is one Cell: the whole response runs as plain Python in a persistent CPython Kernel, with top-level `await` (IPython `%magic` and `!cmd` are unavailable). Write only Python, with any prose as comments. The Cell's output comes back as a user message wrapped in `<python_output>`. Read and edit files in Python; run programs, including `rg` for search, with `bash()`.";
+const REPL_MODE_INTRO = `You have no tools. Each response you write is one Cell: the whole response runs as plain Python in a persistent CPython Kernel, with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Write only Python, with any prose as comments. The Cell's output comes back as a user message wrapped in \`<python_output>\`. ${PYTHON_WORKFLOW}`;
 
 /**
  * In REPL mode the model sees no tools: each response runs as a Cell through a hidden `ipython` call (ADR 0009),
@@ -20,13 +20,28 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 	// Extend pi's prompt (ADR 0005) without its `<tools>` section: no tool is declared.
 	pi.on("before_agent_start", (event, ctx) => core.startRun(event, ctx, ({ prompt, placement }) => {
 		const options = event.systemPromptOptions;
-		// Every active tool is hidden, so pi's rules name none of them.
-		if (options.forceSystemPrompt === undefined) {
-			options.selectedTools = pi.getActiveTools();
-			options.hiddenTools = [...new Set([...options.hiddenTools, ...options.selectedTools])];
-		}
-		const systemPrompt = removeSection(event.systemPrompt, "tools");
-		return extendSystemPrompt(systemPrompt, options.skills ?? [], ipythonSection(REPL_MODE_INTRO, prompt), placement);
+		options.selectedTools = pi.getActiveTools();
+		options.hiddenTools = [...new Set([...options.hiddenTools, ...options.selectedTools])];
+		const systemPrompt = options.customPrompt || options.sections.tools ? event.systemPrompt : removePiToolsSection(event.systemPrompt);
+		const intro = prompt.parallelWorkPrompt === false
+			? `${REPL_MODE_INTRO} If you need a running command's result, wait for it with \`await h\`.`
+			: REPL_MODE_INTRO;
+		// The tracer cannot yield the run while waiting for a Background-command notice.
+		return extendSystemPrompt(systemPrompt, options.skills ?? [], ipythonSection(intro, { ...prompt, backgroundNotices: false }), placement);
+	}));
+
+	// Pi snapshots executable tools after turn_start. An earlier boundary may have deactivated ipython.
+	pi.on("turn_start", () => {
+		const active = pi.getActiveTools();
+		if (!active.includes(IPYTHON_TOOL_NAME)) pi.setActiveTools([...active, IPYTHON_TOOL_NAME]);
+	});
+	// The transcript's declarations may already have been recorded before turn_start repaired the loadout.
+	pi.on("context_with_system", ({ messages }) => ({
+		messages: messages.map((message) => {
+			if (message.role !== "system" || (!message.toolsAdded && !message.toolsRemoved)) return message;
+			const { toolsAdded: _added, toolsRemoved: _removed, ...system } = message;
+			return system;
+		}),
 	}));
 
 	// pi applies the replacement before the agent loop reads tool calls, so the Cell runs as an ordinary call.

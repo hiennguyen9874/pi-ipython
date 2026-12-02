@@ -14,8 +14,10 @@ import { DEFAULT_PACKAGE_PRELUDE, PRE_IMPORTED_PACKAGE_LABELS } from "../kernel/
 import { DEFAULT_PRELUDE, preludeNames } from "../kernel/prelude.ts";
 import { SECTION_TAG_NAME } from "./section-tag.ts";
 
+export const PYTHON_WORKFLOW = "Read and edit files in Python; run programs, including `rg` for search, with `bash()`.";
+
 /** How Tool mode reaches the Kernel; REPL mode has its own opening paragraph. */
-export const TOOL_MODE_INTRO = "You have one tool, `ipython`. Each call runs a Cell in a persistent CPython Kernel. Write plain Python with top-level `await` (IPython `%magic` and `!cmd` are unavailable). Read and edit files in Python; run programs, including `rg` for search, with `bash()`.";
+export const TOOL_MODE_INTRO = `You have one tool, \`ipython\`. Each call runs a Cell in a persistent CPython Kernel. Write plain Python with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). ${PYTHON_WORKFLOW}`;
 
 const SHELL_PROMPT = `## Shell commands
 
@@ -267,10 +269,11 @@ export function extendSystemPrompt(
 	return insertSection(prompt, "ipython", content, placement);
 }
 
-/** The prompt without its first complete `<name>` section and the blank line that separated it from the next. */
-export function removeSection(prompt: string, name: string): string {
-	const range = sectionRanges(prompt).get(name);
-	if (!range) return prompt;
+/** Remove pi 1.5.2's generated tools section, including from a prompt an earlier extension extended. */
+export function removePiToolsSection(prompt: string): string {
+	const range = sectionRanges(prompt).get("tools");
+	// An opaque forced prompt may contain its own tools section; only remove pi's boilerplate.
+	if (!range || !/\r?\n\r?\nAdditional tools may be available\.\r?\n<\/tools>[ \t]*$/.test(prompt.slice(range.start, range.end))) return prompt;
 	const after = /^(?:\r?\n)*/.exec(prompt.slice(range.end))![0].length;
 	// At the end of the prompt, drop the separator before the section instead.
 	const before = range.end + after === prompt.length ? /(?:\r?\n)*$/.exec(prompt.slice(0, range.start))![0].length : 0;

@@ -1,12 +1,13 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { type Context, fauxAssistantMessage, getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
 import { AssistantMessageComponent, type ExtensionFactory, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { afterEach, beforeAll, expect, test } from "vitest";
 import piIpython from "../src/index.ts";
-import piIpythonRepl, { REPL_MODE_INTRO } from "../src/repl/index.ts";
-import { ENTRYPOINT_CONFLICT_ERROR } from "../src/session/entrypoint.ts";
-import { createHarness, endOfScript, type Harness, resultText } from "./harness.ts";
+import piIpythonRepl from "../src/repl/index.ts";
+import { createHarness, endOfScript, type Harness, resultText, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -57,11 +58,87 @@ test("requests declare no tools, and the prompt has the REPL ipython section but
 		expect(prompt).not.toContain("<tools>");
 		expect(prompt).not.toContain("Additional tools may be available");
 		expect(prompt).not.toContain("Use echo to repeat text.");
-		expect(prompt).toContain(`<ipython>\n${REPL_MODE_INTRO}\n\n## Shell commands`);
+		expect(prompt).toContain("<ipython>\nYou have no tools. Each response you write is one Cell:");
 		expect(prompt).not.toContain("You have one tool");
 		expect(prompt.indexOf("<rules>")).toBeLessThan(prompt.indexOf("<ipython>"));
 		expect(prompt.indexOf("<ipython>")).toBeLessThan(prompt.indexOf("<docs>"));
 	}
+});
+
+test("a forced prompt and mid-run tool selection cannot expose tools or disable Cells", async () => {
+	const selectEcho: ExtensionFactory = (pi) => {
+		pi.on("before_agent_start", (event) => {
+			const systemPrompt = `${event.systemPrompt}\n\nKeep this instruction.`;
+			event.systemPromptOptions.selectedTools = ["echo"];
+			return { systemPrompt };
+		});
+		pi.on("turn_end", () => pi.setActiveTools(["echo"]));
+	};
+	h = await createHarness({ entrypoint: "repl", extensionsBefore: [selectEcho], extensions: [echo] });
+	const { requests, steps } = scripted("x = 40", "print(x + 2)");
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	expect(requests).toHaveLength(3);
+	for (const request of requests) {
+		expect(getCurrentTools(request.messages)).toEqual([]);
+		expect(promptOf(request)).toContain("Keep this instruction.");
+		expect(promptOf(request)).not.toContain("<tools>");
+	}
+	expect(textOf(conversation(requests[2]!).at(-1)!)).toBe("<python_output>\n42\n</python_output>");
+});
+
+test("preserves a user-authored tools section and tells REPL mode to await results", async () => {
+	const custom = "<tools>\nThis is user-authored terminology.\n</tools>";
+	h = await createHarness({ entrypoint: "repl", mode: "tui", setup: (dirs) => {
+		writeFileSync(join(dirs.agentDir, "SYSTEM.md"), custom);
+		writeConfigs(dirs, { backgroundNotices: true, parallelWorkPrompt: false });
+	} });
+	const { requests, steps } = scripted();
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	const prompt = promptOf(requests[0]!);
+	expect(prompt).toContain(custom);
+	expect(prompt).toContain("wait for it with `await h`");
+	expect(prompt).not.toContain("end the turn rather than await it");
+	expect(getCurrentTools(requests[0]!.messages)).toEqual([]);
+});
+
+test("replay preserves signed text blocks and their order around thinking", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	const response = fauxAssistantMessage([
+		{ type: "text", text: "x = 40\n", textSignature: "first" },
+		{ type: "thinking", thinking: "Add two.", thinkingSignature: "thought" },
+		{ type: "text", text: "print(x + 2)", textSignature: "last" },
+	]);
+	const { requests, steps } = scripted();
+	h.setResponses([response, ...steps]);
+	await h.session.prompt("go");
+
+	const [, assistant, output] = conversation(requests[0]!);
+	expect(assistant?.content).toEqual(response.content);
+	expect(textOf(output!)).toBe("<python_output>\n42\n</python_output>");
+});
+
+test("an incomplete Cell does not reach the provider as code or a tool call", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	await h.runResponses("print('unfinished')");
+	const entries = h.fileEntries();
+	const result = entries.findIndex((entry) => entry.type === "message" && entry.message.role === "toolResult");
+	expect(result).toBeGreaterThan(0);
+	await h.dispose();
+	h = undefined;
+
+	h = await createHarness({ entrypoint: "repl", entries: entries.slice(0, result), sessionStartEvent: { type: "session_start", reason: "resume" } });
+	const { requests, steps } = scripted();
+	h.setResponses(steps);
+	await h.session.prompt("continue");
+
+	const messages = conversation(requests[0]!);
+	expect(messages.some((message) => message.role === "assistant" || message.role === "toolResult")).toBe(false);
+	expect(messages.map(textOf)).toContain("continue");
+	expect(textOf(messages.at(-1)!)).toContain("<ipython_state_lost>");
 });
 
 test("each response runs as a Cell: state persists, one outer fence is stripped, and prose is a SyntaxError", async () => {
@@ -70,23 +147,15 @@ test("each response runs as a Cell: state persists, one outer fence is stripped,
 		"x = 41",
 		"```python\nprint(x + 1)\n```",
 		"~~~\n# a tilde fence\nx * 2\n~~~\n",
+		"\r\n  ```python\r\n  if x:\r\n      print(x + 2)\r\n  ```\r\n",
+		"    ```python\nprint(1)\n```",
 		"```python\ny = 1\n```\n```python\ny + 1\n```",
 		"I will now compute the answer.",
 	);
-	expect(results.map((r) => r.isError)).toEqual([false, false, false, true, true]);
-	expect(resultText(results[0]!)).toBe("(no output)");
-	expect(resultText(results[1]!)).toBe("42");
-	expect(resultText(results[2]!)).toBe("82");
-	expect(resultText(results[3]!)).toContain("SyntaxError");
-	expect(resultText(results[4]!)).toContain("SyntaxError");
-
-	// Each response became exactly one marked ipython call, with no text left for pi to show.
-	const assistants = h.session.messages.filter((m) => m.role === "assistant").slice(0, 5);
-	for (const message of assistants) {
-		expect(message.content.map((block) => block.type)).toEqual(["toolCall"]);
-	}
-	const call = assistants[1]!.content[0]!;
-	expect(call.type === "toolCall" && call.arguments).toMatchObject({ code: "print(x + 1)", originalText: "```python\nprint(x + 1)\n```" });
+	expect(results.map((r) => r.isError)).toEqual([false, false, false, false, true, true, true]);
+	expect(results.slice(0, 4).map(resultText)).toEqual(["(no output)", "42", "82", "43"]);
+	expect(resultText(results[4]!)).toContain("IndentationError");
+	for (const result of results.slice(5)) expect(resultText(result)).toContain("SyntaxError");
 });
 
 test("later requests carry the original text byte for byte and the output in a python_output user message, with images", async () => {
@@ -140,7 +209,7 @@ test("Cell output cannot close or forge the python_output wrapper", async () => 
 	expect(conversation(requests[1]!).at(-2)).toMatchObject({ content: [{ type: "text", text: forged }] });
 });
 
-test("the TUI draws each Cell once, through the Cell renderer", async () => {
+test("REPL session events render one Cell row and no duplicate assistant code", async () => {
 	h = await createHarness({ entrypoint: "repl" });
 	const ui = { requestRender: () => {} } as unknown as TUI;
 	// Follow interactive mode: an assistant row streams the response, and tool rows come from tool events.
@@ -178,7 +247,7 @@ test.each([
 ])("loading REPL mode with Tool mode fails with a clear error when %s", async (_name, options, failed) => {
 	h = await createHarness(options);
 	const { extensions, errors } = h.resourceLoader.getExtensions();
-	expect(errors).toEqual([{ path: failed, error: ENTRYPOINT_CONFLICT_ERROR }]);
+	expect(errors).toEqual([{ path: failed, error: expect.stringContaining("Tool mode and REPL mode cannot be loaded together") }]);
 	expect(extensions.map((e) => e.path)).not.toContain(failed);
 });
 

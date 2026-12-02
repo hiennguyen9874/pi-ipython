@@ -13,6 +13,8 @@
 ### Fixed
 
 - Preserve Tool mode's prompt tool list when another extension queues a tool selection change during run startup. (#88)
+- Keep REPL mode requests tool-free and Cells callable when another extension forces the prompt or changes active tools between turns. Preserve user-authored prompt sections and tell the model to await command results it needs. (#89)
+- Run Python inside indented Markdown fences correctly. Preserve signed assistant text blocks and their order when replaying Cells, and omit incomplete Cells from provider requests. (#89)
 
 ## [0.5.1] - 2026-11-29
 
