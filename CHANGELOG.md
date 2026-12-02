@@ -8,7 +8,7 @@
 - REPL mode: Cells reach other Pi tools, `builtin:mcp` tools, and Model calls. The tool description is never sent, so the `pi` API, the Listed Pi tools, and the `pi.ask`/`pi.classify` guidance go in the `<ipython>` section, worked out at the start of each run: a tool registered mid-run is listed from the next run. (#90)
 - REPL mode: `say(text)`, called without `await`, shows the user a Progress message at once as a Markdown entry that never enters the model's context, and prints the text into the Cell's output. The Kernel runtime gains `rlm.repl.host_notify()`, a synchronous one-way frame ordered with the Cell's stdout. (#91)
 - REPL mode: `finish(answer)`, called without `await`, gives the Final answer to the latest user message. It is shown as an `ipython_final_answer` Markdown entry (`data.text`) that never enters the model's context, and printed into the Cell's output. The rest of the Cell does not run (`finally` blocks do), the Cell is not marked as failed, and the run ends unless steering or follow-up messages are queued. Keep pi’s `steeringMode` and `followUpMode` at `one-at-a-time` (the defaults) for a Final answer per queued message. A second `finish()` for the same user message raises. The Kernel runtime gains `rlm.repl.StopCell`, which ends a Cell as a normal end. (#92)
-- REPL mode in scripted runs: `pi -p` prints exactly the last user message's Final answer plus a newline to stdout, and `--mode json` clients read it from the `ipython_final_answer` entry's `entry_appended` event. Without a Final answer for the last user message, stdout stays empty and pi exits 1. The README documents how to start REPL mode. (#93)
+- REPL mode in scripted runs: `pi -p` prints exactly the last user message's Final answer plus a newline to stdout, and `--mode json` clients read it from the `ipython_final_answer` entry's `entry_appended` event. Without a Final answer for the last user message, pi exits 1 in both modes; only print mode leaves stdout empty. The README documents how to start REPL mode. (#93)
 
 ### Changed
 
@@ -22,6 +22,7 @@
 - Include REPL mode's `pi` guidance in an existing `<ipython>` section without replacing custom instructions. (#90)
 - Keep `say()` echoes in Cell output when `sys.stdout` is redirected, and deliver Progress messages in order with both Python-level stdout and raw stdout writes. (#91)
 - Bind `finish()` to the running Cell, keep its display and echo identical, and preserve the Final answer slot on Kernel replacement. If the Kernel dies while preparing the slot, report that the pending Cell did not run. (#92)
+- Keep empty, whitespace-only, and length-stopped model responses off `pi -p` stdout, even with automatic compaction disabled. (#93)
 
 ## [0.5.1] - 2026-11-29
 

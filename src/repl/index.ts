@@ -6,7 +6,7 @@ import { createSessionCore } from "../session/core.ts";
 import { claimEntrypoint } from "../session/entrypoint.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME } from "../tool/ipython-tool.ts";
 import { registerSpeech } from "./speech.ts";
-import { rebuildReplContext, responseToCell } from "./transcript.ts";
+import { rebuildReplContext, recordReplResponse } from "./transcript.ts";
 
 /** How REPL mode reaches the Kernel: the opening paragraph of its `<ipython>` section. */
 const REPL_MODE_INTRO = `You have no tools. Each response you write is one Cell: the whole response runs as plain Python in a persistent CPython Kernel, with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Write only Python, with any prose as comments. To tell the user something while you work, call \`say(text)\` (no \`await\`): they see it at once, and it is printed into the Cell's output. When you are done, call \`finish(answer)\` (no \`await\`) once with your Final answer to the latest user message: the user sees it, it is printed into the Cell's output, the rest of the Cell does not run, and your work on that message ends. Do not catch the exception it raises. The Cell's output comes back as a user message wrapped in \`<python_output>\`. ${PYTHON_WORKFLOW}`;
@@ -53,7 +53,7 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 
 	// pi applies the replacement before the agent loop reads tool calls, so the Cell runs as an ordinary call.
 	pi.on("message_end", (event) => {
-		const message = responseToCell(event.message);
+		const message = recordReplResponse(event.message);
 		return message ? { message } : undefined;
 	});
 	// Registered after the session core's handler, which anchors notices to the messages as recorded.

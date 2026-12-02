@@ -7,8 +7,8 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { type AssistantMessage, createFauxCore, fauxAssistantMessage, fauxText, fauxThinking } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-interface Reply {
-	text: string;
+export interface Reply {
+	text?: string;
 	thinking?: string;
 	stopReason?: AssistantMessage["stopReason"];
 }
@@ -21,7 +21,7 @@ export default function scriptedProvider(pi: ExtensionAPI): void {
 		return reply
 			? fauxAssistantMessage([
 				...(reply.thinking ? [fauxThinking(reply.thinking)] : []),
-				...(reply.text ? [fauxText(reply.text)] : []),
+				...(reply.text === undefined ? [] : [fauxText(reply.text)]),
 			], { stopReason: reply.stopReason ?? "stop" })
 			: fauxAssistantMessage([], { stopReason: "error", errorMessage: "end of faux script" });
 	}));

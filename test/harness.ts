@@ -255,7 +255,8 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		uiContext: ui
 			? new Proxy(ui, { get: (t, k) => t[k as keyof typeof t] ?? (() => undefined) }) as ExtensionUIContext
 			: undefined,
-		mode: options.mode ?? (ui ? "tui" : "print"),
+		// REPL print mode owns process stdout and the exit code. Exercise it only in subprocess tests.
+		mode: options.mode ?? (ui ? "tui" : options.entrypoint === "repl" ? "rpc" : "print"),
 	});
 
 	return {

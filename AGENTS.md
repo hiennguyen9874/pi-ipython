@@ -14,5 +14,5 @@ A pi extension that gives the model one tool, `ipython`: a persistent Python Ker
 
 ## Conventions
 
-- Test through one seam: a real pi SDK session, a faux provider playing the model, and a real Kernel (vitest). The vendored runtime keeps its own pytest suite.
+- Test through a real pi SDK session, a faux provider playing the model, and a real Kernel (Vitest). For REPL mode CLI behavior, use the real pi subprocess with a scripted faux provider. The vendored runtime keeps its own pytest suite.
 - Ported and vendored files keep their MIT copyright headers.

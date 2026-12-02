@@ -225,19 +225,21 @@ Keep these points in mind:
 
 ## REPL mode (experimental)
 
-In REPL mode the model sees no tools at all. Each response it writes is one Cell, run as plain Python. It talks to you from Python: `say(text)` shows a progress message, and `finish(answer)` gives its final answer.
+In REPL mode the model sees no tools at all. Each response it writes is one Cell, run as plain Python. It talks to you from Python: `say(text)` shows a Progress message, and `finish(answer)` gives its Final answer.
 
-The package loads Tool mode only, and REPL mode can't load together with it. Start REPL mode from a pi-ipython checkout or the installed package directory with `--no-extensions` (`-ne`). Load MCP and any other extensions you want explicitly:
+The package loads Tool mode only, and REPL mode can't load together with it. Start REPL mode from a pi-ipython checkout or the installed package directory with `--no-extensions` (`-ne`). Load MCP explicitly:
 
 ```bash
-pi -ne -e builtin:mcp -e <other extensions> -e <pi-ipython>/src/repl/index.ts
+pi -ne -e builtin:mcp -e ./src/repl/index.ts
 ```
+
+Add an `-e` option before the REPL entrypoint for each other extension you want to load.
 
 In scripted runs:
 
-- `pi -p` prints only the final answer to the last prompt, plus a newline. Python code, Cell output, and progress messages never reach stdout. With several prompts (`pi -p a b`), only the last one's answer is printed.
+- `pi -p` prints only the Final answer to the last prompt, plus a newline. Python code, Cell output, and Progress messages never reach stdout. With several prompts (`pi -p a b`), only the last one's answer is printed.
 - `--mode json` clients read the answer from the `entry_appended` event of the `ipython_final_answer` custom entry, in `entry.data.text`. Each prompt gets at most one, and the last one answers the run.
-- If the last prompt gets no final answer, stdout stays empty and pi exits with code 1, in both modes.
+- If the last prompt gets no Final answer, pi exits with code 1 in both modes. Print mode leaves stdout empty; JSON mode still streams events, which may include earlier Final answers.
 
 ## Model calls
 
