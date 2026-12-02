@@ -27,4 +27,20 @@ export default function piIpython(pi: ExtensionAPI): void {
 		}
 		return extendSystemPrompt(event.systemPrompt, options.skills ?? [], ipythonSection(TOOL_MODE_INTRO, prompt), placement);
 	}));
+
+	// Cells recorded in REPL mode are `ipython` calls with extra fields (ADR 0009): send them with only their code.
+	pi.on("context", (event) => {
+		let changed = false;
+		const messages = event.messages.map((message) => {
+			if (message.role !== "assistant") return message;
+			const recorded = (block: (typeof message.content)[number]) =>
+				block.type === "toolCall" && block.name === IPYTHON_TOOL_NAME && "replMarker" in block.arguments;
+			if (!message.content.some(recorded)) return message;
+			changed = true;
+			const content = message.content.map((block) =>
+				block.type === "toolCall" && recorded(block) ? { ...block, arguments: { code: block.arguments.code } } : block);
+			return { ...message, content };
+		});
+		return changed ? { messages } : undefined;
+	});
 }

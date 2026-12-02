@@ -1,12 +1,12 @@
 import { writeSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { extendSystemPrompt, ipythonSection, PYTHON_WORKFLOW, removePiToolsSection, replPiSection } from "../prompt/system-prompt.ts";
 import { createSessionCore } from "../session/core.ts";
 import { claimEntrypoint } from "../session/entrypoint.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME } from "../tool/ipython-tool.ts";
 import { registerSpeech } from "./speech.ts";
-import { NOT_RUN_NOTICE_TYPE, type NotRunReason, rebuildReplContext, recordReplResponse } from "./transcript.ts";
+import { NOT_RUN_NOTICE_TYPE, type NotRunReason, rebuildReplContext, recordReplResponse, unsupportedToolNames } from "./transcript.ts";
 
 /** How REPL mode reaches the Kernel: the opening paragraph of its `<ipython>` section. */
 const REPL_MODE_INTRO = `You have no tools. Each response you write is one Cell: the whole response runs as plain Python in a persistent CPython Kernel, with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Write only Python, with any prose as comments. To tell the user something while you work, call \`say(text)\` (no \`await\`): they see it at once, and it is printed into the Cell's output. When you are done, call \`finish(answer)\` (no \`await\`) once with your Final answer to the latest user message: the user sees it, it is printed into the Cell's output, the rest of the Cell does not run, and your work on that message ends. Do not catch the exception it raises. The Cell's output comes back as a user message wrapped in \`<python_output>\`. ${PYTHON_WORKFLOW}`;
@@ -27,9 +27,17 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 	let unrunnableInARow = 0;
 	let cellsThisRun = 0;
 	let notRun: NotRunReason | undefined;
-	/** A limit ended a run: the scripted invocation then exits 1. */
-	let limitHit = false;
-	let stoppingAtLimit = false;
+	/** An error ended a run: the scripted invocation then exits 1. */
+	let stoppedWithError = false;
+	let stoppingWithError = false;
+	const stopRun = (ctx: ExtensionContext, error: string) => {
+		stoppedWithError = true;
+		stoppingWithError = true;
+		const message = `pi-ipython REPL mode stopped the run: ${error}.`;
+		ctx.abort();
+		if (ctx.hasUI) ctx.ui.notify(message, "error");
+		else console.error(message);
+	};
 	pi.registerTool(createIpythonTool({
 		...core.toolOptions,
 		hideOwnDeclaration: true,
@@ -107,21 +115,22 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 				continue: true,
 			};
 		}
-		limitHit = true;
-		stoppingAtLimit = true;
-		const message = `pi-ipython REPL mode stopped the run: ${error}.`;
-		ctx.abort();
-		if (ctx.hasUI) ctx.ui.notify(message, "error");
-		else console.error(message);
+		stopRun(ctx, error);
 		return { continue: false };
 	});
 	// pi can start threshold compaction while preparing a queued turn, even after aborting its request.
 	pi.on("session_before_compact", (event) => {
-		if (stoppingAtLimit && event.reason === "threshold") return { cancel: true };
+		if (stoppingWithError && event.reason === "threshold") return { cancel: true };
 	});
-	pi.on("agent_settled", () => { stoppingAtLimit = false; });
+	pi.on("agent_settled", () => { stoppingWithError = false; });
 	// Registered after the session core's handler, which anchors notices to the messages as recorded.
 	pi.on("context", (event, ctx) => {
+		// Requests declare no tools, so a provider would reject other tools' calls: stop before sending one.
+		const unsupported = unsupportedToolNames(event.messages);
+		if (unsupported.length > 0) {
+			stopRun(ctx, `this session calls tools other than ipython (${unsupported.join(", ")}), which REPL mode cannot send to the model. Resume it in Tool mode, or start a new session`);
+			return undefined;
+		}
 		const messages = rebuildReplContext(event.messages, ctx.sessionManager);
 		return messages ? { messages } : undefined;
 	});
@@ -133,7 +142,7 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 		if (event.reason !== "quit" || (ctx.mode !== "print" && ctx.mode !== "json")) return;
 		const answer = speech.latestFinalAnswer();
 		// pi keeps a non-zero exit code of its own.
-		if (answer === undefined || limitHit) process.exitCode = 1;
+		if (answer === undefined || stoppedWithError) process.exitCode = 1;
 		else if (ctx.mode === "print") {
 			try {
 				await writeStdout(Buffer.from(`${answer}\n`, "utf8"));

@@ -1,8 +1,9 @@
 // REPL mode's transcript keeps runnable responses as marked `ipython` calls. Requests restore the original
-// responses and present Cell output in `<python_output>` user messages (ADR 0009).
+// responses and present Cell output in `<python_output>` user messages (ADR 0009). Unmarked `ipython` calls
+// from Tool mode sessions are shown the same way, as fenced code.
 
 import { randomUUID } from "node:crypto";
-import type { AssistantMessage, ImageContent, TextContent, ToolCall, UserMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, TextContent, ToolCall, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import type { ContextEvent, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { IPYTHON_TOOL_NAME } from "../tool/ipython-tool.ts";
 
@@ -98,6 +99,46 @@ export function pythonOutputContent(content: readonly (TextContent | ImageConten
 	return [{ type: "text", text: open }, ...images, { type: "text", text: close }];
 }
 
+/** Code in a Markdown fence longer than any backtick run inside it. */
+function fencedCode(code: string): string {
+	const fence = "`".repeat(Math.max(2, ...Array.from(code.matchAll(/`+/g), (run) => run[0].length)) + 1);
+	return `${fence}python\n${code}\n${fence}`;
+}
+
+/**
+ * A Tool mode response as text: each `ipython` call becomes its code, fenced, followed by its output. The response
+ * is split after each Cell, so prose, thinking, and output keep their order.
+ */
+function toolModeCells(message: AssistantMessage, results: ReadonlyMap<string, ToolResultMessage>): AgentMessage[] {
+	const rebuilt: AgentMessage[] = [];
+	let content: AssistantMessage["content"] = [];
+	for (const block of message.content) {
+		if (block.type !== "toolCall") {
+			content.push(block);
+			continue;
+		}
+		const result = results.get(block.id);
+		// An incomplete Cell has no output to replay.
+		if (!result) continue;
+		const code = typeof block.arguments.code === "string" ? block.arguments.code : "";
+		content.push({ type: "text", text: fencedCode(code) });
+		const output: UserMessage = { role: "user", content: pythonOutputContent(result.content), timestamp: result.timestamp };
+		rebuilt.push({ ...message, content }, output);
+		content = [];
+	}
+	if (content.length > 0 || rebuilt.length === 0) rebuilt.push({ ...message, content });
+	return rebuilt;
+}
+
+/** Tools other than `ipython` called in the transcript: REPL mode declares no tools, so it cannot send their calls. */
+export function unsupportedToolNames(messages: readonly AgentMessage[]): string[] {
+	const names = messages.flatMap((message) => {
+		if (message.role === "assistant") return message.content.flatMap((block) => (block.type === "toolCall" ? [block.name] : []));
+		return message.role === "toolResult" ? [message.toolName] : [];
+	});
+	return [...new Set(names.filter((name) => name !== IPYTHON_TOOL_NAME))];
+}
+
 function restoreUnrunResponse(message: AgentMessage): AssistantMessage | undefined {
 	if (message.role !== "assistant") return undefined;
 	const { replUnrunContent, ...original } = message as ReplAssistantMessage;
@@ -106,8 +147,10 @@ function restoreUnrunResponse(message: AgentMessage): AssistantMessage | undefin
 
 /** Restore original response text and rewrite Cell results for model requests. */
 export function rebuildReplContext(messages: readonly AgentMessage[], session: ExtensionContext["sessionManager"]): AgentMessage[] | undefined {
-	const results = new Set(messages.flatMap((message) => message.role === "toolResult" ? [message.toolCallId] : []));
+	const results = new Map(messages.flatMap((message) => message.role === "toolResult" ? [[message.toolCallId, message] as const] : []));
 	const calls = new Set<string>();
+	/** Results of Tool mode Cells, already placed after their code. */
+	const replayed = new Set<string>();
 	let changed = false;
 	const rebuilt = messages.flatMap((message): AgentMessage[] => {
 		if (message.role === "custom" && message.customType === NOT_RUN_NOTICE_TYPE) {
@@ -126,7 +169,12 @@ export function rebuildReplContext(messages: readonly AgentMessage[], session: E
 				return [response];
 			}
 			const call = markedCall(message);
-			if (!call) return [message];
+			if (!call) {
+				if (!message.content.some((block) => block.type === "toolCall" && block.name === IPYTHON_TOOL_NAME)) return [message];
+				changed = true;
+				for (const block of message.content) if (block.type === "toolCall") replayed.add(block.id);
+				return toolModeCells(message, results);
+			}
 			changed = true;
 			// An incomplete Cell has no output to replay. Keep the hidden call out of requests too.
 			if (!results.has(call.id)) return [];
@@ -135,6 +183,7 @@ export function rebuildReplContext(messages: readonly AgentMessage[], session: E
 			const content = Array.isArray(originalContent) ? originalContent : message.content.map((block) => block === call ? { type: "text" as const, text: originalText } : block);
 			return [{ ...message, content }];
 		}
+		if (message.role === "toolResult" && replayed.has(message.toolCallId)) return [];
 		if (message.role === "toolResult" && calls.has(message.toolCallId)) {
 			const output: UserMessage = { role: "user", content: pythonOutputContent(message.content), timestamp: message.timestamp };
 			return [output];
