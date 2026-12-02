@@ -1467,6 +1467,42 @@ class ReplTest(unittest.TestCase):
         self.assertEqual(one(events, "result")["text"], repr(envelope))
         self.assertEqual(one(events, "done")["status"], "ok")
 
+    def test_host_notify_is_one_way_and_ordered_with_stdout(self):
+        code = "\n".join(
+            [
+                "from rlm.repl import host_notify",
+                "print('before')",
+                "returned = host_notify({'type': 'demo', 'text': f'{6 * 7}'})",
+                "print('after')",
+                "returned is None",
+            ]
+        )
+        events = self.repl.execute("hn", code)
+        kinds = [(e["event"], e.get("text") or e.get("data")) for e in events if e["event"] in ("stdout", "host_notify")]
+        self.assertEqual(
+            kinds,
+            [("stdout", "before"), ("stdout", "\n"), ("host_notify", {"type": "demo", "text": "42"}), ("stdout", "after"), ("stdout", "\n")],
+        )
+        self.assertEqual(one(events, "host_notify")["id"], "hn")
+        self.assertEqual(one(events, "result")["text"], "True")
+        self.assertEqual(one(events, "done")["status"], "ok")
+
+    def test_host_notify_rejects_payloads_that_cannot_be_framed(self):
+        code = "\n".join(
+            [
+                "from rlm.repl import host_notify",
+                "for bad in ({'blob': 'x' * 17_000_000}, {'n': float('nan')}, 'text'):",
+                "    try:",
+                "        host_notify(bad)",
+                "    except (TypeError, ValueError) as e:",
+                "        print(type(e).__name__)",
+            ]
+        )
+        events = self.repl.execute("hn-bad", code)
+        self.assertIsNone(one(events, "host_notify"))
+        self.assertEqual(stream_text(events, "stdout"), "ValueError\nValueError\nTypeError\n")
+        self.assertEqual(one(events, "done")["status"], "ok")
+
     def test_typed_host_request_unwraps_exact_handler_result(self):
         code = "\n".join(
             [

@@ -172,6 +172,18 @@ async def host_request(data: dict[str, Any]) -> dict[str, Any]:
         _pending_host.pop(rid, None)
 
 
+def host_notify(data: dict[str, Any]) -> None:
+    """Send one typed one-way message to the host; no reply follows.
+
+    Synchronous and thread-safe. The frame is tagged with the calling cell, like
+    a Python-level stdout write, so it keeps its order with that channel.
+    """
+    if not isinstance(data, dict):
+        raise TypeError(f"host_notify() requires a dict, got {type(data).__name__}")
+    _check_payload("host_notify", data)
+    _send({"event": "host_notify", "id": _current_cell.get(), "data": data})
+
+
 def _fail_pending_host_requests() -> None:
     """Loop-thread half of teardown: no host reply can arrive anymore, so every
     awaiting cell must unblock or the queued shutdown would never be served."""

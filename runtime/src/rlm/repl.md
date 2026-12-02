@@ -70,6 +70,11 @@ runtime keeps serving. Closing stdin is equivalent to `shutdown`.
   carrying the same id. `data` is subject to the same encoding cap as a
   `display` payload: `host_request()` raises `ValueError` in the calling cell
   instead of sending an oversized request.
+- `{"event":"host_notify","id":str|null,"data":{...}}` — one typed one-way
+  message from runtime code to the host; no reply follows. `id` is the calling
+  cell, tagged like a Python-level stdout write, so the frame keeps its order
+  with that channel. `data` is subject to the same encoding cap as a `display`
+  payload: `host_notify()` raises `ValueError` instead of sending it.
 - `{"event":"error","id":str|null,"ename":str,"evalue":str,"traceback":[str,...]}`
   — `evalue` and each `traceback` entry are capped like `result` text (same
   cap, same trailing marker).
@@ -157,7 +162,9 @@ runtime-minted id and awaits the matching `host_reply`, returning its `data`
 dict verbatim. Replies are routed on the reader thread like `interrupt` —
 never through the request queue, since the awaiting cell is itself the
 in-flight execute. Replies for unknown ids, or for a request whose awaiting
-cell was cancelled, are dropped. `rlm.repl.is_active()` reports whether the
+cell was cancelled, are dropped. `rlm.repl.host_notify(data)` is the
+synchronous one-way counterpart: it ships a `host_notify` event and returns
+`None` without waiting. `rlm.repl.is_active()` reports whether the
 process is serving the protocol (importing the module does not count).
 
 ## Snapshot / restore

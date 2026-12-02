@@ -14,6 +14,8 @@ Source: `references/Unharnessed/unharnessed-runtime/src/rlm/`, vendored into `ru
 
 Vendor: `__init__.py`, `repl.py`, `bash.py`, `_winjob.py`, `variables.py`, `skill.py`, `mcp.py`, `mcp_base.py`, `repl.md`. The bootstrap exposes `bash`; the MCP modules ship with the runtime but are not pre-imported into the Kernel namespace.
 
+Local change: `rlm.repl.host_notify()` and its `host_notify` event (REPL mode's `say()`, #91), with tests in `test/test_repl.py`. Keep it when re-vendoring.
+
 ## Kernel host: port from pre-Rust history
 
 Unharnessed's Rust core is a port of a TypeScript fork of pi. The last TS tree is commit `7d442aafa`, the parent of `39bc99a91` ("Port Prime Agent to Rust"). That code was written against pi internals, so porting it means adapting to pi's public extension API, not translating it.

@@ -2,12 +2,13 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ClassifierAnswer, type Context, fauxAssistantMessage, getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
-import { AssistantMessageComponent, createMcpExtension, type ExtensionFactory, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, createMcpExtension, type CustomEntry, type ExtensionFactory, initTheme, keyHint, keyText, type Theme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { afterEach, beforeAll, expect, test } from "vitest";
-import piIpython from "../src/index.ts";
+import piIpython, { PYTHON_STATE_TYPE } from "../src/index.ts";
 import piIpythonRepl from "../src/repl/index.ts";
+import { PROGRESS_ENTRY_TYPE } from "../src/repl/speech.ts";
 import { createHarness, endOfScript, FAUX_CLASSIFIER, type Harness, resultText, writeConfigs } from "./harness.ts";
 
 const mcpServer = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
@@ -41,6 +42,8 @@ function scripted(...texts: string[]) {
 	return { requests, steps: [...texts.map((text) => record(fauxAssistantMessage(text))), record(endOfScript())] };
 }
 
+/** The theme pi is rendering with. */
+const currentTheme = () => (globalThis as Record<symbol, unknown>)[Symbol.for("@earendil-works/pi-coding-agent:theme")] as Theme;
 const promptOf = (context: Context) => getSystemMessageText(context.messages.find((m) => m.role === "system")!);
 const conversation = (context: Context): Message[] => context.messages.filter((m) => m.role !== "system") as Message[];
 const textOf = (message: Message) => typeof message.content === "string"
@@ -446,4 +449,99 @@ test("the pi API and Listed Pi tools are worked out per run: a tool registered m
 	await h.session.prompt("again");
 	expect(piModuleOf(second.requests[0]!)).toContain("- `late_direct`: Registered during a Cell.");
 	expect(getCurrentTools(second.requests[0]!.messages)).toEqual([]);
+});
+
+test("say() shows a Progress message entry while the Cell runs, in stdout order, and echoes its actual text", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	const order: string[] = [];
+	h.session.subscribe((event) => {
+		if (event.type === "entry_appended" && event.entry.type === "custom") {
+			const running = !h!.session.messages.some((m) => m.role === "toolResult");
+			order.push(`entry:${event.entry.customType}:${JSON.stringify(event.entry.data)}:${running ? "running" : "after"}`);
+		} else if (event.type === "tool_execution_update") {
+			const stdout = (event.partialResult.details as { stdout?: string } | undefined)?.stdout;
+			if (stdout && order.at(-1) !== `stdout:${stdout}`) order.push(`stdout:${stdout}`);
+		} else if (event.type === "tool_execution_end") order.push("end");
+	});
+	const cell = [
+		"import time",
+		"print('before')",
+		"time.sleep(0.3)",
+		"n = 6 * 7",
+		"returned = say(f'**warming up** {n}')",
+		"time.sleep(0.3)",
+		"print('after', returned)",
+	].join("\n");
+	const { requests, steps } = scripted(cell);
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	const entry = order.findIndex((item) => item.startsWith("entry:"));
+	expect(order[entry]).toBe(`entry:${PROGRESS_ENTRY_TYPE}:{"text":"**warming up** 42"}:running`);
+	expect(order.slice(0, entry)).toContain("stdout:before\n");
+	expect(order.slice(0, entry).some((item) => item.includes("warming") || item.includes("after"))).toBe(false);
+	expect(order.indexOf("end")).toBeGreaterThan(entry);
+	expect(order.filter((item) => item.startsWith("entry:"))).toHaveLength(1);
+	expect(textOf(conversation(requests[1]!).at(-1)!)).toBe("<python_output>\nbefore\n**warming up** 42\nafter None\n</python_output>");
+	expect(JSON.stringify(requests)).not.toContain(PROGRESS_ENTRY_TYPE);
+	expect(promptOf(requests[0]!)).toContain("call `say(text)` (no `await`)");
+	// The TUI draws it as Markdown.
+	const progress = h.session.sessionManager.getEntries().find((e) => e.type === "custom" && e.customType === PROGRESS_ENTRY_TYPE)!;
+	const rendered = h.session.extensionRunner.getEntryRenderer(PROGRESS_ENTRY_TYPE)!(progress as CustomEntry, { expanded: false, keyHint, keyText }, currentTheme());
+	expect(rendered!.render(80).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd())).toEqual([" warming up 42"]);
+});
+
+test("a Progress message entry between the Cell's call and its result breaks neither context rebuilding nor resume", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	const cell = "say('hello')\nx = 41";
+	const first = scripted(cell, "print(x + 1)");
+	h.setResponses(first.steps);
+	await h.session.prompt("go");
+	const entries = h.fileEntries();
+	const kinds = entries.flatMap((entry) => {
+		if (entry.type === "custom") return [entry.customType];
+		if (entry.type === "message" && entry.message.role !== "system") return [entry.message.role];
+		return [];
+	});
+	expect(kinds.slice(0, 4)).toEqual(["user", "assistant", PROGRESS_ENTRY_TYPE, "toolResult"]);
+	const expected = [
+		{ role: "user", text: "go" },
+		{ role: "assistant", text: cell },
+		{ role: "user", text: "<python_output>\nhello\n</python_output>" },
+	];
+	const shape = (context: Context) => conversation(context).map((m) => ({ role: m.role, text: textOf(m) }));
+	expect(shape(first.requests[1]!)).toEqual(expected);
+	await h.dispose();
+
+	h = await createHarness({ entrypoint: "repl", entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
+	const resumed = scripted();
+	h.setResponses(resumed.steps);
+	await h.session.prompt("again");
+	expect(shape(resumed.requests[0]!).slice(0, 5)).toEqual([
+		...expected,
+		{ role: "assistant", text: "print(x + 1)" },
+		{ role: "user", text: "<python_output>\n42\n</python_output>" },
+	]);
+	expect(JSON.stringify(resumed.requests)).not.toContain(PROGRESS_ENTRY_TYPE);
+});
+
+test("say() takes only text, and is left out of the Python-state notice", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	const [result] = await h.runResponses("a = 1\nsay(42)");
+	expect(result!.isError).toBe(true);
+	expect(resultText(result!)).toContain("TypeError: say() takes a str, got int");
+	expect(h.fileEntries().some((entry) => entry.type === "custom" && entry.customType === PROGRESS_ENTRY_TYPE)).toBe(false);
+
+	h.session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
+	h.setResponses([fauxAssistantMessage("Summary of the conversation so far."), fauxAssistantMessage("Turn prefix summary.")]);
+	await h.session.compact();
+	const notice = h.session.sessionManager.getBranch().find((e) => e.type === "custom_message" && e.customType === PYTHON_STATE_TYPE);
+	expect(notice?.type === "custom_message" && notice.content).toContain("These names are still defined: a.");
+});
+
+test("say is not bound in Tool mode", async () => {
+	h = await createHarness();
+	const [result] = await h.runCells("say('hi')");
+	expect(resultText(result!)).toContain("NameError: name 'say' is not defined");
+	expect(h.fileEntries().some((entry) => entry.type === "custom")).toBe(false);
 });

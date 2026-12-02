@@ -38,9 +38,12 @@ export const IPYTHON_TOOL_NAME = "ipython";
 /** The repo-owned `pi` module (Bridged calls), loaded from its file so the vendored runtime stays unchanged. */
 const PI_MODULE_PATH = fileURLToPath(new URL("../bridge/pi.py", import.meta.url));
 
-/** Run once in every new Kernel: binds `bash`, `asyncio`, `pi`, and the prelude's names into the namespace. */
-export function kernelBootstrapCode(prelude: readonly string[] = []): string {
-	return [KERNEL_BOOTSTRAP_CODE, preludeCode(prelude)].filter(Boolean).join("\n\n");
+/**
+ * Run once in every new Kernel: binds `bash`, `asyncio`, `pi`, an entrypoint's own names (`modeCode`),
+ * and the prelude's names into the namespace.
+ */
+export function kernelBootstrapCode(prelude: readonly string[] = [], modeCode = ""): string {
+	return [KERNEL_BOOTSTRAP_CODE, modeCode, preludeCode(prelude)].filter(Boolean).join("\n\n");
 }
 
 const KERNEL_BOOTSTRAP_CODE = `

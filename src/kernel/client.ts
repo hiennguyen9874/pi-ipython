@@ -33,7 +33,7 @@ const MAX_STDERR_TAIL_CHARS = 8 * 1024;
 // A line that cannot complete within this ceiling is corruption, not output worth buffering until OOM.
 const MAX_PROTOCOL_LINE_CHARS = 32 * 1024 * 1024;
 // The exact event vocabulary of protocol v3: an unknown kind is corruption, not a newer runtime.
-const PROTOCOL_EVENT_KINDS = new Set(["ready", "stdout", "stderr", "result", "display", "host_request", "error", "done"]);
+const PROTOCOL_EVENT_KINDS = new Set(["ready", "stdout", "stderr", "result", "display", "host_request", "host_notify", "error", "done"]);
 /** Image MIME types models accept; other display payloads are ignored. */
 export const IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
@@ -109,12 +109,17 @@ export interface KernelClientOptions {
 	onLost?: (error: Error) => void;
 	/** Handlers for host request types the runtime sends on its own (keyed by `type`), answered whether or not a Cell runs. */
 	hostHandlers?: Readonly<Record<string, HostRequestHandler>>;
+	/** Handlers for one-way `host_notify` messages (keyed by `type`), called as each frame arrives. Other types are dropped. */
+	notifyHandlers?: Readonly<Record<string, HostNotifyHandler>>;
 	/** The output limits: memory kept per stream is derived from them. */
 	getOutputLimits?: () => { maxBytes?: number; maxLines?: number };
 }
 
 /** Answers one `host_request`: resolves with the reply's result, rejects with its error. */
 export type HostRequestHandler = (data: Record<string, unknown>) => Promise<unknown>;
+
+/** Receives one `host_notify` message; nothing is sent back. */
+export type HostNotifyHandler = (data: Record<string, unknown>) => void;
 
 /** Told that a running Cell's output grew, with its streams so far. Read them before the Cell's result is used. */
 export type CellOutputListener = (output: CellOutput) => void;
@@ -376,6 +381,10 @@ export class KernelClient {
 			this.answerHostRequest(event.id as string, event.data);
 			return;
 		}
+		if (type === "host_notify") {
+			this.receiveNotify(event.data);
+			return;
+		}
 		const outOfBand = type === "done" && typeof event.id === "string" ? this.outOfBand.get(event.id) : undefined;
 		if (outOfBand) {
 			this.outOfBand.delete(event.id as string);
@@ -447,6 +456,16 @@ export class KernelClient {
 				...(error instanceof HostRequestError ? { result: error.result } : {}),
 			}),
 		);
+	}
+
+	/** Hand a one-way message to its handler, in frame order. A failing handler must not break the protocol. */
+	private receiveNotify(data: unknown): void {
+		if (typeof data !== "object" || data === null || Array.isArray(data)) return;
+		const message = data as Record<string, unknown>;
+		const handlers = this.options.notifyHandlers ?? {};
+		const type = message.type;
+		if (typeof type !== "string" || !Object.hasOwn(handlers, type)) return;
+		try { handlers[type]!(message); } catch {}
 	}
 
 	/** Resolve the Cell's tool call with what it produced so far. */

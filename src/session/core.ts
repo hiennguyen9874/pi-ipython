@@ -15,7 +15,7 @@ import { CellModelCalls, resolveClassifier, resolveModelCallModel } from "../bri
 import { answerHostRequest, bridgedTools } from "../bridge/pi-tools.ts";
 import { effectivePackages, effectivePrelude, hasDefaultPackages, loadConfig, type PiIpythonConfig } from "../config.ts";
 import { ensureKernelPython, kernelPathEnv, resolveProjectPython, RUNTIME_SRC_DIR } from "../kernel/bootstrap.ts";
-import { KernelClient } from "../kernel/client.ts";
+import { type HostNotifyHandler, KernelClient } from "../kernel/client.ts";
 import { hostJournalPath, reapDeadHosts } from "../kernel/orphans.ts";
 import { type IpythonPromptOptions, modelCallsSection, piToolsSection, type SectionPlacement } from "../prompt/system-prompt.ts";
 import { preludeNames } from "../kernel/prelude.ts";
@@ -34,6 +34,14 @@ export interface SessionCore {
 	) => Promise<BeforeAgentStartEventResult>;
 }
 
+/** What an entrypoint adds to every Kernel of the session. */
+export interface SessionCoreOptions {
+	/** Python run in every new Kernel after the shared bootstrap, binding `names` (left out of the Python-state notice). */
+	kernelNames?: { code: string; names: readonly string[] };
+	/** Handlers for the Kernel's one-way `host_notify` messages, keyed by `type`. */
+	notifyHandlers?: Readonly<Record<string, HostNotifyHandler>>;
+}
+
 interface RunPromptInputs {
 	prompt: IpythonPromptOptions;
 	placement: SectionPlacement;
@@ -46,7 +54,7 @@ interface RunPromptInputs {
  * compaction, branch switching, State loss, config, orphan reaping, venv warming) and returns the session core.
  * The Kernel starts on the first Cell.
  */
-export function createSessionCore(pi: ExtensionAPI): SessionCore {
+export function createSessionCore(pi: ExtensionAPI, { kernelNames, notifyHandlers }: SessionCoreOptions = {}): SessionCore {
 	let kernel: KernelClient | undefined;
 	let warmPackageLabels: Promise<string[]> | undefined;
 	let cwd = process.cwd();
@@ -99,7 +107,7 @@ export function createSessionCore(pi: ExtensionAPI): SessionCore {
 
 	const createKernel = (): KernelClient => {
 		const { source, version } = config.python;
-		const bootstrapCode = kernelBootstrapCode(prelude());
+		const bootstrapCode = kernelBootstrapCode(prelude(), kernelNames?.code);
 		const commandLogEnv = {
 			UNHARNESSED_BASH_LOG_DIR: path.join(stateDir, "bash"),
 			UNHARNESSED_BASH_LOG_MAX_BYTES: String(config.commandLog.maxBytes),
@@ -116,6 +124,7 @@ export function createSessionCore(pi: ExtensionAPI): SessionCore {
 				journalPath,
 				onLost,
 				hostHandlers,
+				notifyHandlers,
 				getOutputLimits,
 			});
 		}
@@ -129,6 +138,7 @@ export function createSessionCore(pi: ExtensionAPI): SessionCore {
 			journalPath,
 			onLost,
 			hostHandlers,
+			notifyHandlers,
 			getOutputLimits,
 		});
 	};
@@ -260,8 +270,8 @@ export function createSessionCore(pi: ExtensionAPI): SessionCore {
 		if (event.reason === "manual") notices.afterManualCompaction();
 		const current = kernel;
 		if (!current?.isRunning) return;
-		// `pi` and the prelude's names are re-created by the bootstrap, like `bash`, which the runtime already leaves out.
-		const bootstrapNames = new Set(["pi", ...preludeNames(prelude())]);
+		// `pi`, the entrypoint's names, and the prelude's names are re-created by the bootstrap, like `bash`, which the runtime already leaves out.
+		const bootstrapNames = new Set(["pi", ...(kernelNames?.names ?? []), ...preludeNames(prelude())]);
 		const listed = await current.listNames(AbortSignal.timeout(STATE_LISTING_TIMEOUT_MS));
 		const names = listed?.filter((name) => !bootstrapNames.has(name)) ?? null;
 		// A failed listing still gets a notice, unless the Kernel stopped meanwhile.

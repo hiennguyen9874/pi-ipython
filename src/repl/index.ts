@@ -3,10 +3,11 @@ import { extendSystemPrompt, ipythonSection, PYTHON_WORKFLOW, removePiToolsSecti
 import { createSessionCore } from "../session/core.ts";
 import { claimEntrypoint } from "../session/entrypoint.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME } from "../tool/ipython-tool.ts";
+import { registerSpeech } from "./speech.ts";
 import { rebuildReplContext, responseToCell } from "./transcript.ts";
 
 /** How REPL mode reaches the Kernel: the opening paragraph of its `<ipython>` section. */
-const REPL_MODE_INTRO = `You have no tools. Each response you write is one Cell: the whole response runs as plain Python in a persistent CPython Kernel, with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Write only Python, with any prose as comments. The Cell's output comes back as a user message wrapped in \`<python_output>\`. ${PYTHON_WORKFLOW}`;
+const REPL_MODE_INTRO = `You have no tools. Each response you write is one Cell: the whole response runs as plain Python in a persistent CPython Kernel, with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Write only Python, with any prose as comments. To tell the user something while you work, call \`say(text)\` (no \`await\`): they see it at once, and it is printed into the Cell's output. The Cell's output comes back as a user message wrapped in \`<python_output>\`. ${PYTHON_WORKFLOW}`;
 
 /**
  * In REPL mode the model sees no tools: each response runs as a Cell through a hidden `ipython` call (ADR 0009),
@@ -14,7 +15,7 @@ const REPL_MODE_INTRO = `You have no tools. Each response you write is one Cell:
  */
 export default function piIpythonRepl(pi: ExtensionAPI): void {
 	claimEntrypoint(pi, "REPL mode");
-	const core = createSessionCore(pi);
+	const core = createSessionCore(pi, registerSpeech(pi));
 	pi.registerTool(createIpythonTool({ ...core.toolOptions, hideOwnDeclaration: true }));
 
 	// Extend pi's prompt (ADR 0005) without its `<tools>` section: no tool is declared.
