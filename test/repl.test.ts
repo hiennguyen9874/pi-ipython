@@ -259,10 +259,10 @@ test("REPL mode loads alone without errors", async () => {
 	expect(h.resourceLoader.getExtensions().errors).toEqual([]);
 });
 
-
 /** The REPL `<ipython>` section's `pi` part, or undefined without it. */
 const piModuleOf = (context: Context) => {
-	const section = /<ipython>\n([\s\S]*?)\n<\/ipython>/.exec(promptOf(context))![1]!;
+	const section = /<ipython>([\s\S]*?)<\/ipython>/.exec(promptOf(context))?.[1];
+	if (!section) return undefined;
 	const at = section.indexOf("## The `pi` module");
 	return at < 0 ? undefined : section.slice(at);
 };
@@ -313,6 +313,45 @@ test("piTools.list false keeps the pi API and leaves out the list; with nothing 
 	await h.session.prompt("go");
 	expect(piModuleOf(requests[0]!)).toBeUndefined();
 	expect(promptOf(requests[0]!)).not.toContain("pi.");
+});
+
+test.each([
+	["generated", undefined, false],
+	["custom inline", "<ipython>Custom REPL instructions.</ipython>", true],
+	["custom multiline", "<ipython>\r\nCustom REPL instructions.\r\n</ipython>", true],
+] as const)("the %s REPL section carries Model-call and Pi-tool guidance together", async (_name, custom, listAndSearch) => {
+	h = await createHarness({
+		entrypoint: "repl",
+		extensions: [echo],
+		extensionsBefore: custom ? [(pi) => {
+			pi.on("before_agent_start", () => ({ systemPrompt: `${custom}\r\n\r\nKeep this instruction.` }));
+		}] : [],
+		fauxClassifier: {},
+		setup: (dirs) => writeConfigs(dirs, {
+			modelCalls: { enabled: true, classifier: FAUX_CLASSIFIER },
+			piTools: { list: listAndSearch, search: listAndSearch },
+		}),
+	});
+	const { requests, steps } = scripted("print(await pi.tool('echo', {'text': 'hi'}))");
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	const prompt = promptOf(requests[0]!);
+	expect(prompt.match(/<ipython>/g)).toEqual(["<ipython>"]);
+	if (custom) {
+		expect(prompt).toMatch(/^<ipython>\r?\nCustom REPL instructions\.\r?\n/);
+		expect(prompt).toContain("</ipython>\r\n\r\nKeep this instruction.");
+	}
+	const piModule = piModuleOf(requests[0]!)!;
+	expect(piModule).toBeDefined();
+	expect(piModule).toContain("`await pi.ask(prompt: str");
+	expect(piModule).toContain("`await pi.classify(state: dict, questions: dict");
+	expect(piModule).toContain("`await pi.tool(name, args: dict | None = None)`");
+	expect(piModule.includes("`await pi.search(")).toBe(listAndSearch);
+	expect(piModule.includes("- `echo`: Echo text back.")).toBe(listAndSearch);
+	expect(textOf(conversation(requests[1]!).at(-1)!)).toBe("<python_output>\necho: hi\n</python_output>");
+	expect(promptOf(requests[1]!)).toBe(prompt);
+	expect(getCurrentTools(requests[1]!.messages)).toEqual([]);
 });
 
 test("builtin:mcp tools are discoverable and callable from a Cell", async () => {

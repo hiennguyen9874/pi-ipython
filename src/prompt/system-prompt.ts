@@ -37,7 +37,7 @@ const PARALLEL_WORK_RULES = [
 const BACKGROUND_NOTICE_RULE = "- If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands or delayed.";
 
 const PI_TOOLS_HEAD = [
-	"- `pi`: the session's other tools (extension tools such as subagents or MCP servers), callable from Python; all of it is async",
+	"- `pi`: the session's other tools (Pi tools, including MCP tools), callable from Python; all of it is async",
 	"  - `await pi.tools()`: list the callable tools as dicts with `name`, `description` (first line), and `namespace`",
 ];
 
@@ -203,12 +203,17 @@ export function modelCallsSection({ maxPerCell, ask, classify, askImages = false
 	].join("\n");
 }
 
+/** Model-call guidance comes first, independently of whether any Pi tool is callable. */
+export function piGuidanceParts(modelCalls: string | undefined, piTools: string | undefined): string[] {
+	return [modelCalls, piTools].filter((part) => part !== undefined);
+}
+
 /**
  * REPL mode's `pi` part of the `<ipython>` section, or undefined without either guidance. The tool description is
  * never sent in REPL mode, so the guidance Tool mode keeps there moves here, fixed for the run (ADR 0009).
  */
 export function replPiSection(modelCalls: string | undefined, piTools: string | undefined): string | undefined {
-	const parts = [modelCalls, piTools].filter((part) => part !== undefined);
+	const parts = piGuidanceParts(modelCalls, piTools);
 	return parts.length === 0 ? undefined : ["## The `pi` module", ...parts].join("\n\n");
 }
 
@@ -219,8 +224,14 @@ function skillsSection(skills: readonly Skill[]): string | undefined {
 	return `Read a skill's SKILL.md with Python at its listed location, e.g. \`open(location).read()\`.\n${listed}`;
 }
 
-/** Start and end offsets of complete sections, ignoring Markdown examples without changing offsets. */
-function sectionRanges(prompt: string): Map<string, { start: number; end: number }> {
+interface SectionRange {
+	start: number;
+	end: number;
+	closingTagStart: number;
+}
+
+/** Offsets of complete sections, ignoring Markdown examples without changing offsets. */
+function sectionRanges(prompt: string): Map<string, SectionRange> {
 	let fence: string | undefined;
 	const unfenced = prompt.replace(/[^\r\n]+/g, (line) => {
 		const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
@@ -232,11 +243,15 @@ function sectionRanges(prompt: string): Map<string, { start: number; end: number
 		fence = marker[1];
 		return " ".repeat(line.length);
 	});
-	const ranges = new Map<string, { start: number; end: number }>();
+	const ranges = new Map<string, SectionRange>();
 	const completeSection = new RegExp(String.raw`^<(${SECTION_TAG_NAME})>(?:[^\r\n]*|\r?\n[\s\S]*?^)</\1>[ \t]*(?=\r?$)`, "gm");
 	for (const match of unfenced.matchAll(completeSection)) {
 		const name = match[1]!;
-		if (!ranges.has(name)) ranges.set(name, { start: match.index, end: match.index + match[0].length });
+		if (!ranges.has(name)) ranges.set(name, {
+			start: match.index,
+			end: match.index + match[0].length,
+			closingTagStart: match.index + match[0].lastIndexOf(`</${name}>`),
+		});
 	}
 	return ranges;
 }
@@ -247,10 +262,20 @@ export interface SectionPlacement {
 	before: readonly string[];
 }
 
-function insertSection(prompt: string, name: string, content: string, { after = [], before }: SectionPlacement): string {
+function insertSection(prompt: string, name: string, content: string, { after = [], before }: SectionPlacement, appendix?: string): string {
 	const ranges = sectionRanges(prompt);
-	if (ranges.has(name)) return prompt;
-	const section = `<${name}>\n${content}\n</${name}>`;
+	const existing = ranges.get(name);
+	if (existing) {
+		if (appendix === undefined) return prompt;
+		const bodyStart = existing.start + name.length + 2;
+		const body = prompt.slice(bodyStart, existing.closingTagStart);
+		const newline = body.startsWith("\r\n") || prompt.startsWith("\r\n", existing.end) ? "\r\n" : "\n";
+		const leading = body.startsWith("\n") || body.startsWith("\r\n") ? "" : newline;
+		const gap = body.endsWith("\n") ? newline : newline + newline;
+		return `${prompt.slice(0, bodyStart)}${leading}${body}${gap}${appendix}${newline}${prompt.slice(existing.closingTagStart)}`;
+	}
+	const body = appendix === undefined ? content : `${content}\n\n${appendix}`;
+	const section = `<${name}>\n${body}\n</${name}>`;
 	for (const marker of after) {
 		const range = ranges.get(marker);
 		if (!range) continue;
@@ -266,16 +291,17 @@ function insertSection(prompt: string, name: string, content: string, { after = 
 	return prompt.trim() ? `${prompt.trimEnd()}\n\n${section}` : section;
 }
 
-/** Add the skills list before `<cwd>`, then place the `<ipython>` section's `content` using the complete set of sections. */
+/** Add the skills list and `<ipython>` section. An appendix also goes inside an existing `<ipython>` section. */
 export function extendSystemPrompt(
 	systemPrompt: string,
 	skills: readonly Skill[],
 	content: string,
 	placement: SectionPlacement,
+	ipythonAppendix?: string,
 ): string {
 	const skillsContent = skillsSection(skills);
 	const prompt = skillsContent ? insertSection(systemPrompt, "skills", skillsContent, { before: ["cwd"] }) : systemPrompt;
-	return insertSection(prompt, "ipython", content, placement);
+	return insertSection(prompt, "ipython", content, placement, ipythonAppendix);
 }
 
 /** Remove pi 1.5.2's generated tools section, including from a prompt an earlier extension extended. */

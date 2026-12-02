@@ -28,11 +28,9 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 			? `${REPL_MODE_INTRO} If you need a running command's result, wait for it with \`await h\`.`
 			: REPL_MODE_INTRO;
 		// The tracer cannot yield the run while waiting for a Background-command notice.
-		const section = [
-			ipythonSection(intro, { ...prompt, backgroundNotices: false }),
-			replPiSection(core.toolOptions.describeModelCalls?.(), piToolGuidance),
-		].filter((part) => part !== undefined).join("\n\n");
-		return extendSystemPrompt(systemPrompt, options.skills ?? [], section, placement);
+		const section = ipythonSection(intro, { ...prompt, backgroundNotices: false });
+		const piSection = replPiSection(core.toolOptions.describeModelCalls?.(), piToolGuidance);
+		return extendSystemPrompt(systemPrompt, options.skills ?? [], section, placement, piSection);
 	}));
 
 	// Pi snapshots executable tools after turn_start. An earlier boundary may have deactivated ipython.

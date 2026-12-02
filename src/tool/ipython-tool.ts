@@ -30,6 +30,7 @@ import { type CellModelCalls, type ModelCallsSummary, PI_ASK_REQUEST, PI_CLASSIF
 import { type CellOutput, type CellResult, disposeCellOutput, type KernelClient, KernelBusyError } from "../kernel/client.ts";
 import { countNewlines, OutputBuffer, writeAll } from "../kernel/output-buffer.ts";
 import { preludeCode } from "../kernel/prelude.ts";
+import { piGuidanceParts } from "../prompt/system-prompt.ts";
 import { renderCellCall, renderCellResult } from "../render/cell-renderer.ts";
 
 export const IPYTHON_TOOL_NAME = "ipython";
@@ -459,8 +460,7 @@ export function createIpythonTool({
 		reachesTools: () => "all",
 		// Other active tools are there only for Bridged calls: the model sees only ipython.
 		prepareLoadout: (loadout) => {
-			// The Model-call paragraph does not depend on callable Pi tools.
-			const guidance = [describeModelCalls?.(), describePiTools?.(loadout)].filter((text) => text !== undefined);
+			const guidance = piGuidanceParts(describeModelCalls?.(), describePiTools?.(loadout));
 			return {
 				...(guidance.length === 0 ? {} : { descriptions: { [IPYTHON_TOOL_NAME]: [description, ...guidance].join("\n\n") } }),
 				hiddenDeclarations: loadout.declared.map((tool) => tool.name).filter((name) => hideOwnDeclaration || name !== IPYTHON_TOOL_NAME),
