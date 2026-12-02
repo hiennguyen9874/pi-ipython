@@ -120,9 +120,10 @@ export class BackgroundNotices {
 
 		this.queue = this.queue.filter((notice) => !selected.has(notice));
 		this.armDeadline();
-		Object.assign(run.message, noticeMessage(batch));
+		const message = noticeMessage(batch);
+		if (++this.noticeTurns === MAX_NOTICE_TURNS) message.content += "\nThis is the last automatic notice until the next user message.";
+		Object.assign(run.message, message);
 		this.inNoticeTurn = true;
-		this.noticeTurns++;
 	}
 
 	onSettled(aborted: boolean): void {

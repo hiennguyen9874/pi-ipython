@@ -297,6 +297,8 @@ test("after five consecutive turns started by notices, notices wait for the user
 	await h.session.waitForIdle();
 	await waitFor(() => notified.length === 1);
 	expect(notified[0]).toContain("paused");
+	expect(notices(h).slice(0, 4).every((notice) => !notice.content.includes("last automatic notice"))).toBe(true);
+	expect(notices(h)[4]!.content).toContain("This is the last automatic notice until the next user message.");
 	writeFileSync(join(h.cwd, "release"), "");
 	await waitFor(() => existsSync(join(h!.cwd, "finished")));
 	await sleep(150);
@@ -305,6 +307,7 @@ test("after five consecutive turns started by notices, notices wait for the user
 	h.setResponses([fauxAssistantMessage("ok")]);
 	await h.session.prompt("status?");
 	expect(notices(h)).toHaveLength(6);
+	expect(notices(h)[5]!.content).not.toContain("last automatic notice");
 	const userIndex = h.session.messages.findIndex((m) => m.role === "user" && JSON.stringify(m.content).includes("status?"));
 	expect(h.session.messages.indexOf(notices(h)[5] as never)).toBeGreaterThan(userIndex);
 });

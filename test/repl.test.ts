@@ -95,11 +95,15 @@ test("a forced prompt and mid-run tool selection cannot expose tools or disable 
 	expect(textOf(conversation(requests[2]!).at(-1)!)).toBe("<python_output>\n42\n</python_output>");
 });
 
-test.each([false, true])("preserves a user-authored tools section and tells REPL mode how to get results with notices %s", async (notices) => {
+test.each(
+	(["tui", "print", "json"] as const).flatMap((mode) =>
+		[false, true].flatMap((notices) => [false, true].map((parallel) => ({ mode, notices, parallel }))),
+	),
+)("REPL prompt preserves custom tools text and explains waiting ($mode, notices=$notices, parallel=$parallel)", async ({ mode, notices, parallel }) => {
 	const custom = "<tools>\nThis is user-authored terminology.\n</tools>";
-	h = await createHarness({ entrypoint: "repl", mode: "tui", setup: (dirs) => {
+	h = await createHarness({ entrypoint: "repl", mode, setup: (dirs) => {
 		writeFileSync(join(dirs.agentDir, "SYSTEM.md"), custom);
-		writeConfigs(dirs, { backgroundNotices: notices, parallelWorkPrompt: false });
+		writeConfigs(dirs, { backgroundNotices: notices, parallelWorkPrompt: parallel });
 	} });
 	const { requests, steps } = scripted();
 	h.setResponses(steps);
@@ -107,8 +111,15 @@ test.each([false, true])("preserves a user-authored tools section and tells REPL
 
 	const prompt = promptOf(requests[0]!);
 	expect(prompt).toContain(custom);
-	expect(prompt.includes("wait for it with `await h`")).toBe(!notices);
-	expect(prompt.includes("call `finish()` rather than await it")).toBe(notices);
+	const canWake = mode === "tui" && notices;
+	expect(prompt.includes("wait for it with `await h`")).toBe(!canWake && !parallel);
+	expect(prompt.includes("Wait for a long command with `await h`")).toBe(parallel);
+	expect(prompt.includes("[bash-done …]")).toBe(canWake);
+	if (canWake) {
+		expect(prompt).toContain("still running after its starting Cell");
+		expect(prompt).toContain("last automatic notice");
+		expect(prompt).toContain("Otherwise, `await h`");
+	}
 	expect(prompt).not.toContain("end the turn rather than await it");
 	expect(getCurrentTools(requests[0]!.messages)).toEqual([]);
 });

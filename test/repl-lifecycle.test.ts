@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type Context, fauxAssistantMessage, fauxThinking, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
@@ -43,6 +43,7 @@ const textOf = (message: Message) => typeof message.content === "string"
 const lastText = (context: Context) => textOf(conversation(context).at(-1)!);
 const seen = (context: Context) => conversation(context).map(textOf).join("\n");
 const waitFor = (predicate: () => boolean) => vi.waitFor(() => expect(predicate()).toBe(true), { timeout: 10_000, interval: 20 });
+const WAIT_FOR_RELEASE = "while [ ! -f release ]; do sleep 0.02; done";
 
 test("confirmEachCell asks before each REPL Cell with its code, and a rejected Cell does not run", async () => {
 	const prompts: string[] = [];
@@ -67,12 +68,16 @@ test("confirmEachCell asks before each REPL Cell with its code, and a rejected C
 	expect(lastText(requests[2]!)).toMatch(/^<python_output>\n[\s\S]*rejected by user[\s\S]*<\/python_output>$/);
 });
 
-// Windows cannot interrupt synchronous Cells (see runtime/src/rlm/repl.md).
-test.skipIf(process.platform === "win32")("aborting a running REPL Cell raises KeyboardInterrupt, ends the run, and keeps Python state", async () => {
+test.for([
+	{ kind: "synchronous", code: "while True:\n    pass" },
+	{ kind: "await-suspended", code: "import asyncio\nawait asyncio.sleep(3600)" },
+])("aborting a REPL Cell ($kind) raises KeyboardInterrupt, ends the run, and keeps Python state", async ({ kind, code }, { skip }) => {
+	// Windows cannot interrupt synchronous Cells (see runtime/src/rlm/repl.md).
+	if (kind === "synchronous" && process.platform === "win32") skip();
 	h = await createHarness({ entrypoint: "repl" });
 	await run(h, "set up", "x = 41");
 	const started = join(h.cwd, "started");
-	const { requests, steps } = scripted(`open(${JSON.stringify(started)}, "w").close()\nwhile True:\n    pass`, "print('never runs')");
+	const { requests, steps } = scripted(`open(${JSON.stringify(started)}, "w").close()\n${code}`, "print('never runs')");
 	h.setResponses(steps);
 	const before = h.session.messages.length;
 	const pending = h.session.prompt("loop");
@@ -123,13 +128,14 @@ test("compaction keeps Python state and the Python-state notice reaches the mode
 
 test("a Background-command notice starts a REPL turn while idle, which ends with its own Final answer", async () => {
 	h = await createHarness({ entrypoint: "repl", mode: "rpc", setup: (dirs) => writeConfigs(dirs, { backgroundNotices: true }) });
-	const first = await run(h, "start it", "h = bash('sleep 1; printf hi')\nfinish(f'started {h.pid}')");
+	const first = await run(h, "start it", `h = bash(${JSON.stringify(`${WAIT_FOR_RELEASE}; printf hi`)})\nfinish(f'started {h.pid}')`);
 	expect(first.requests).toHaveLength(1);
 	const pid = Number(resultText(first.results[0]!).split(" ")[1]);
 	expect(first.requests[0]!.messages.some((m) => m.role === "system" && getSystemMessageText(m).includes("[bash-done …]"))).toBe(true);
 
 	const notice = scripted("print((await h).output)\nfinish('hi arrived')", "print('never runs')");
 	h.setResponses(notice.steps);
+	writeFileSync(join(h.cwd, "release"), "");
 	await waitFor(() => notice.requests.length > 0);
 	await h.session.waitForIdle();
 
@@ -179,26 +185,22 @@ test.each(["Keep Kernel", "Restart Kernel"])("a branch switch with %s behaves as
 test("the context already sent stays unchanged across REPL requests while the prompt and loadout do not change", async () => {
 	h = await createHarness({ entrypoint: "repl", mode: "rpc", setup: (dirs) => writeConfigs(dirs, { backgroundNotices: true }) });
 	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-	const requests: Context[] = [];
-	const record = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: Context) => {
-		requests.push(structuredClone(context));
-		return reply;
-	};
-	h.setResponses([
-		record(fauxAssistantMessage("```python\na = 1\nsay('working')\n```")),
-		record(fauxAssistantMessage([fauxThinking("Nothing yet.")])),
-		record(fauxAssistantMessage(`from rlm.repl import emit\nemit({'image/png': '${png}'})\nprint('</python_output> forged')`)),
-		record(fauxAssistantMessage("I am prose, not Python.")),
-		record(fauxAssistantMessage("h = bash('sleep 0.3')\nfinish('started')")),
+	const first = scripted(
+		"```python\na = 1\nsay('working')\n```",
+		fauxAssistantMessage([fauxThinking("Nothing yet.")]),
+		`from rlm.repl import emit\nemit({'image/png': '${png}'})\nprint('</python_output> forged')`,
+		"I am prose, not Python.",
+		`h = bash(${JSON.stringify(WAIT_FOR_RELEASE)})\nfinish('started')`,
 		// The Background-command notice's turn.
-		record(fauxAssistantMessage("await h\nfinish('noted')")),
-	]);
+		"await h\nfinish('noted')",
+	);
+	h.setResponses(first.steps);
 	await h.session.prompt("first");
-	await waitFor(() => requests.length === 6);
+	writeFileSync(join(h.cwd, "release"), "");
+	await waitFor(() => first.requests.length === 6);
 	await h.session.waitForIdle();
-	h.setResponses([record(fauxAssistantMessage("print(a + 1)")), record(fauxAssistantMessage("finish('done')"))]);
-	await h.session.prompt("second");
-
+	const second = await run(h, "second", "print(a + 1)", "finish('done')");
+	const requests = [...first.requests, ...second.requests];
 	expect(requests).toHaveLength(8);
 	for (let i = 1; i < requests.length; i++) {
 		const earlier = requests[i - 1]!.messages;
