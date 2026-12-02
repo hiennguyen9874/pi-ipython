@@ -133,6 +133,15 @@ export interface IpythonToolOptions {
 	describeModelCalls?: () => string | undefined;
 	/** Leave `ipython`'s own declaration out of requests too (REPL mode): it stays active and callable. */
 	hideOwnDeclaration?: boolean;
+	/** REPL mode's Final answer: a Cell that gave it ends the model's work on the user message (`terminate`). */
+	finalAnswer?: FinalAnswerHooks;
+}
+
+export interface FinalAnswerHooks {
+	/** Runs before each Cell, in the Kernel about to run it. */
+	prepareCell: (kernel: KernelClient, signal: AbortSignal | undefined) => Promise<void>;
+	/** Whether a Final answer was given since the last call, consuming it. Called once after each Cell. */
+	takeAnswered: () => boolean;
 }
 
 /** The State-loss notice as a Cell's error result; a Cell that did not run says so. */
@@ -448,6 +457,7 @@ export function createIpythonTool({
 	startModelCalls,
 	describeModelCalls,
 	hideOwnDeclaration = false,
+	finalAnswer,
 }: IpythonToolOptions): ToolDefinition<typeof ipythonSchema, IpythonToolDetails> {
 	const description =
 		"Run Python code in a persistent Python Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end, with the full text saved to a Spill file. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result.";
@@ -472,84 +482,101 @@ export function createIpythonTool({
 		renderCall: renderCellCall,
 		renderResult: renderCellResult,
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
-			// Never run a Cell written against Python state that is already gone (ADR 0003).
-			const lostCause = takeStateLoss();
-			if (lostCause !== undefined) return stateLostResult(lostCause);
-			if (getConfirmEachCell()) {
-				if (!ctx.hasUI) throw new Error(CONFIRM_NO_UI_ERROR);
-				if (!(await ctx.ui.confirm("Run this Python Cell?", params.code, { signal }))) throw new Error(CELL_REJECTED_ERROR);
-			}
-			let r: CellResult;
-			const live = onUpdate && liveUpdates(onUpdate, getOutputLimits(), () => modelCalls?.summary());
-			const modelCalls = startModelCalls?.(ctx, signal, () => live?.modelCallsChanged());
-			// Model calls gathered so far stay on every result of a Cell that ran, even an aborted one.
-			const withModelCalls = <T extends { details: IpythonToolDetails }>(result: T) => {
-				const summary = modelCalls?.summary();
-				if (!summary) return result;
-				return { ...result, details: { ...result.details, modelCalls: summary }, ...(modelCalls!.usage ? { usage: modelCalls!.usage } : {}) };
-			};
-			const onHostRequest = modelCalls || answerHostRequest
-				? (data: Record<string, unknown>) => {
-					if (modelCalls && data.type === PI_ASK_REQUEST) return modelCalls.ask(data);
-					if (modelCalls && data.type === PI_CLASSIFY_REQUEST) return modelCalls.classify(data);
-					if (!answerHostRequest) throw new Error(`host request ${String(data.type)} is not supported by pi-ipython`);
-					return answerHostRequest(data, ctx, signal);
-				}
-				: undefined;
 			try {
-				for (;;) {
-					// A dialog may have outlived the Kernel whose state this Cell assumes.
-					const cause = takeStateLoss();
-					if (cause !== undefined) return stateLostResult(cause);
-					try {
-						r = await getKernel().execute(params.code, {
-							signal,
-							onHostRequest,
-							onDispatch: live?.start,
-							onOutput: live?.notify,
-						});
-						break;
-					} catch (error) {
-						if (!(error instanceof KernelBusyError) || signal?.aborted) {
-							// This Cell's Kernel died under it: its own error tells the model. Never replay it.
-							const cause = takeStateLoss();
-							if (cause !== undefined) return withModelCalls(stateLostResult(cause, true));
-							throw error;
-						}
-						// Like the branch-switch choice, only the TUI prompts; elsewhere the model gets the busy error.
-						const choice = ctx.mode === "tui" && ctx.hasUI
-							? await ctx.ui.select(BUSY_KERNEL_PROMPT, [BUSY_KERNEL_WAIT_CHOICE, BUSY_KERNEL_KILL_CHOICE], { signal })
-							: undefined;
-						if (choice === BUSY_KERNEL_WAIT_CHOICE) continue;
-						if (choice !== BUSY_KERNEL_KILL_CHOICE) throw error;
-						await killKernel();
-						takeStateLoss();
-						// The Cell was written for the killed Kernel's state (ADR 0003).
-						return stateLostResult(KERNEL_KILLED_CAUSE);
-					}
-				}
-			} finally {
-				live?.close();
-				// A Model call never outlives its Cell's tool call.
-				modelCalls?.close();
+				const result = await runCell(params.code, signal, onUpdate, ctx);
+				return finalAnswer?.takeAnswered() ? { ...result, terminate: true } : result;
+			} catch (error) {
+				finalAnswer?.takeAnswered();
+				throw error;
 			}
-			const outputLimits = getOutputLimits();
-			let composed: ReturnType<typeof composeCellText>;
-			try {
-				composed = composeCellText(r, outputLimits);
-			} finally {
-				disposeCellOutput(r.output);
-			}
-			const { output: _output, ...result } = r;
-			// Image notices stay visible whatever the output limits cut.
-			const text = r.imageNotice ? `${composed.text}\n\n${r.imageNotice}` : composed.text;
-			const images: ImageContent[] = r.images.map((i) => ({ type: "image", ...i }));
-			const content: (TextContent | ImageContent)[] = [{ type: "text", text }, ...images];
-			return withModelCalls({
-				content,
-				details: { ...result, fullOutputPath: composed.fullOutputPath, outputWarning: composed.outputWarning, outputLimits },
-				isError: r.status !== "ok",
-			});
 		},
 	};
+
+	async function runCell(
+		code: string,
+		signal: AbortSignal | undefined,
+		onUpdate: AgentToolUpdateCallback<IpythonToolDetails> | undefined,
+		ctx: ExtensionToolContext,
+	) {
+		// Never run a Cell written against Python state that is already gone (ADR 0003).
+		const lostCause = takeStateLoss();
+		if (lostCause !== undefined) return stateLostResult(lostCause);
+		if (getConfirmEachCell()) {
+			if (!ctx.hasUI) throw new Error(CONFIRM_NO_UI_ERROR);
+			if (!(await ctx.ui.confirm("Run this Python Cell?", code, { signal }))) throw new Error(CELL_REJECTED_ERROR);
+		}
+		let r: CellResult;
+		const live = onUpdate && liveUpdates(onUpdate, getOutputLimits(), () => modelCalls?.summary());
+		const modelCalls = startModelCalls?.(ctx, signal, () => live?.modelCallsChanged());
+		// Model calls gathered so far stay on every result of a Cell that ran, even an aborted one.
+		const withModelCalls = <T extends { details: IpythonToolDetails }>(result: T) => {
+			const summary = modelCalls?.summary();
+			if (!summary) return result;
+			return { ...result, details: { ...result.details, modelCalls: summary }, ...(modelCalls!.usage ? { usage: modelCalls!.usage } : {}) };
+		};
+		const onHostRequest = modelCalls || answerHostRequest
+			? (data: Record<string, unknown>) => {
+				if (modelCalls && data.type === PI_ASK_REQUEST) return modelCalls.ask(data);
+				if (modelCalls && data.type === PI_CLASSIFY_REQUEST) return modelCalls.classify(data);
+				if (!answerHostRequest) throw new Error(`host request ${String(data.type)} is not supported by pi-ipython`);
+				return answerHostRequest(data, ctx, signal);
+			}
+			: undefined;
+		try {
+			for (;;) {
+				// A dialog may have outlived the Kernel whose state this Cell assumes.
+				const cause = takeStateLoss();
+				if (cause !== undefined) return stateLostResult(cause);
+				try {
+					const kernel = getKernel();
+					await finalAnswer?.prepareCell(kernel, signal);
+					r = await kernel.execute(code, {
+						signal,
+						onHostRequest,
+						onDispatch: live?.start,
+						onOutput: live?.notify,
+					});
+					break;
+				} catch (error) {
+					if (!(error instanceof KernelBusyError) || signal?.aborted) {
+						// This Cell's Kernel died under it: its own error tells the model. Never replay it.
+						const cause = takeStateLoss();
+						if (cause !== undefined) return withModelCalls(stateLostResult(cause, true));
+						throw error;
+					}
+					// Like the branch-switch choice, only the TUI prompts; elsewhere the model gets the busy error.
+					const choice = ctx.mode === "tui" && ctx.hasUI
+						? await ctx.ui.select(BUSY_KERNEL_PROMPT, [BUSY_KERNEL_WAIT_CHOICE, BUSY_KERNEL_KILL_CHOICE], { signal })
+						: undefined;
+					if (choice === BUSY_KERNEL_WAIT_CHOICE) continue;
+					if (choice !== BUSY_KERNEL_KILL_CHOICE) throw error;
+					await killKernel();
+					takeStateLoss();
+					// The Cell was written for the killed Kernel's state (ADR 0003).
+					return stateLostResult(KERNEL_KILLED_CAUSE);
+				}
+			}
+		} finally {
+			live?.close();
+			// A Model call never outlives its Cell's tool call.
+			modelCalls?.close();
+		}
+		const outputLimits = getOutputLimits();
+		let composed: ReturnType<typeof composeCellText>;
+		try {
+			composed = composeCellText(r, outputLimits);
+		} finally {
+			disposeCellOutput(r.output);
+		}
+		const { output: _output, ...result } = r;
+		// Image notices stay visible whatever the output limits cut.
+		const text = r.imageNotice ? `${composed.text}\n\n${r.imageNotice}` : composed.text;
+		const images: ImageContent[] = r.images.map((i) => ({ type: "image", ...i }));
+		const content: (TextContent | ImageContent)[] = [{ type: "text", text }, ...images];
+		return withModelCalls({
+			content,
+			details: { ...result, fullOutputPath: composed.fullOutputPath, outputWarning: composed.outputWarning, outputLimits },
+			isError: r.status !== "ok",
+		});
+	}
 }

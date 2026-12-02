@@ -14,7 +14,7 @@ Source: `references/Unharnessed/unharnessed-runtime/src/rlm/`, vendored into `ru
 
 Vendor: `__init__.py`, `repl.py`, `bash.py`, `_winjob.py`, `variables.py`, `skill.py`, `mcp.py`, `mcp_base.py`, `repl.md`. The bootstrap exposes `bash`; the MCP modules ship with the runtime but are not pre-imported into the Kernel namespace.
 
-Local change: `rlm.repl.host_notify()` and its `host_notify` event (REPL mode's `say()`, #91), including concurrent stdout pipe fences and tests in `test/test_repl.py`. Keep it when re-vendoring.
+Local changes: `rlm.repl.host_notify()` and its `host_notify` event (REPL mode's `say()`, #91), including concurrent stdout pipe fences, and `rlm.repl.StopCell`, which ends a Cell as a normal end (REPL mode's `finish()`, #92), with tests in `test/test_repl.py`. Keep them when re-vendoring.
 
 ## Kernel host: port from pre-Rust history
 

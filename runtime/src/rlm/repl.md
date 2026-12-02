@@ -172,6 +172,10 @@ synchronous one-way counterpart: it ships a `host_notify` event and returns
 `None` without waiting for a host reply. `rlm.repl.is_active()` reports whether the
 process is serving the protocol (importing the module does not count).
 
+Raising `rlm.repl.StopCell` (a `BaseException`) out of a cell ends it early as
+a normal end: `done` has status `ok`, with no `error` event and no `result`.
+`finally` blocks run first.
+
 ## Snapshot / restore
 
 `snapshot` serializes the user namespace with `dill` (recurse mode), one name

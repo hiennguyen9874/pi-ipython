@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type ClassifierAnswer, type Context, fauxAssistantMessage, getCurrentTools, getSystemMessageText, type Message } from "@earendil-works/pi-ai";
@@ -8,7 +8,7 @@ import { Type } from "typebox";
 import { afterEach, beforeAll, expect, test } from "vitest";
 import piIpython, { PYTHON_STATE_TYPE } from "../src/index.ts";
 import piIpythonRepl from "../src/repl/index.ts";
-import { PROGRESS_ENTRY_TYPE } from "../src/repl/speech.ts";
+import { FINAL_ANSWER_ENTRY_TYPE, PROGRESS_ENTRY_TYPE } from "../src/repl/speech.ts";
 import { createHarness, endOfScript, FAUX_CLASSIFIER, type Harness, resultText, writeConfigs } from "./harness.ts";
 
 const mcpServer = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
@@ -537,9 +537,113 @@ test("say() takes only text, and is left out of the Python-state notice", async 
 	expect(notice?.type === "custom_message" && notice.content).toContain("These names are still defined: a.");
 });
 
-test("say is not bound in Tool mode", async () => {
+test("say and finish are not bound in Tool mode", async () => {
 	h = await createHarness();
-	const [result] = await h.runCells("say('hi')");
+	const [result, finished] = await h.runCells("say('hi')", "finish('done')");
 	expect(resultText(result!)).toContain("NameError: name 'say' is not defined");
+	expect(resultText(finished!)).toContain("NameError: name 'finish' is not defined");
 	expect(h.fileEntries().some((entry) => entry.type === "custom")).toBe(false);
+});
+
+
+test("finish() shows the Final answer, ends the run with no further request, and stops the Cell without an error", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	const order: string[] = [];
+	h.session.subscribe((event) => {
+		if (event.type === "entry_appended" && event.entry.type === "custom") order.push(`entry:${event.entry.customType}`);
+		else if (event.type === "tool_execution_end") order.push("end");
+	});
+	const cell = [
+		"n = 6 * 7",
+		"try:",
+		"    print('before')",
+		"    finish(f'**done** {n}')",
+		"    open('after.txt', 'w').close()",
+		"finally:",
+		"    open('finally.txt', 'w').close()",
+		"open('after-finally.txt', 'w').close()",
+	].join("\n");
+	const { requests, steps } = scripted(cell, "print('never runs')");
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	expect(requests).toHaveLength(1);
+	expect(existsSync(join(h.cwd, "finally.txt"))).toBe(true);
+	expect(existsSync(join(h.cwd, "after.txt"))).toBe(false);
+	expect(existsSync(join(h.cwd, "after-finally.txt"))).toBe(false);
+	const results = h.session.messages.filter((m) => m.role === "toolResult");
+	expect(results).toHaveLength(1);
+	expect(results[0]!.isError).toBe(false);
+	expect(resultText(results[0]!)).toBe("before\n**done** 42");
+	expect((results[0]!.details as { status: string }).status).toBe("ok");
+	const answers = h.fileEntries().filter((e) => e.type === "custom" && e.customType === FINAL_ANSWER_ENTRY_TYPE);
+	expect(answers.map((e) => e.type === "custom" && e.data)).toEqual([{ text: "**done** 42" }]);
+	expect(order).toEqual([`entry:${FINAL_ANSWER_ENTRY_TYPE}`, "end"]);
+	expect(promptOf(requests[0]!)).toContain("call `finish(answer)` (no `await`) once");
+	// The TUI draws it as Markdown.
+	const rendered = h.session.extensionRunner.getEntryRenderer(FINAL_ANSWER_ENTRY_TYPE)!(answers[0] as CustomEntry, { expanded: false, keyHint, keyText }, currentTheme());
+	expect(rendered!.render(80).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd())).toEqual([" done 42"]);
+});
+
+test("a second finish() for the same user message raises and keeps the first Final answer", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	const cell = ["try:", "    finish('first')", "except BaseException:", "    print('caught')", "finish('second')"].join("\n");
+	const { requests, steps } = scripted(cell, "print('never runs')");
+	h.setResponses(steps);
+	await h.session.prompt("go");
+
+	expect(requests).toHaveLength(1);
+	const [result] = h.session.messages.filter((m) => m.role === "toolResult");
+	expect(result!.isError).toBe(true);
+	expect(resultText(result!)).toMatch(/^first\ncaught\nTraceback[\s\S]*RuntimeError: finish\(\) was already called for this user message$/);
+	const answers = h.fileEntries().flatMap((e) => e.type === "custom" && e.customType === FINAL_ANSWER_ENTRY_TYPE ? [e.data] : []);
+	expect(answers).toEqual([{ text: "first" }]);
+});
+
+test("a follow-up queued during a Cell is handled after finish(), and each user message gets its own Final answer", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	let queued = false;
+	h.session.subscribe((event) => {
+		if (event.type === "tool_execution_start" && !queued) {
+			queued = true;
+			void h!.session.followUp("and the second?");
+		}
+	});
+	const { requests, steps } = scripted("finish('first answer')", "finish('second answer')", "print('never runs')");
+	h.setResponses(steps);
+	await h.session.prompt("first?");
+
+	expect(requests).toHaveLength(2);
+	expect(conversation(requests[1]!).map((m) => ({ role: m.role, text: textOf(m) }))).toEqual([
+		{ role: "user", text: "first?" },
+		{ role: "assistant", text: "finish('first answer')" },
+		{ role: "user", text: "<python_output>\nfirst answer\n</python_output>" },
+		{ role: "user", text: "and the second?" },
+	]);
+	const results = h.session.messages.filter((m) => m.role === "toolResult");
+	expect(results.map((r) => [r.isError, resultText(r)])).toEqual([[false, "first answer"], [false, "second answer"]]);
+	const kinds = h.fileEntries().flatMap((e) => {
+		if (e.type === "custom" && e.customType === FINAL_ANSWER_ENTRY_TYPE) return [`answer:${(e.data as { text: string }).text}`];
+		if (e.type === "message" && e.message.role === "user") return [`user:${textOf(e.message as Message)}`];
+		return [];
+	});
+	expect(kinds).toEqual(["user:first?", "answer:first answer", "user:and the second?", "answer:second answer"]);
+	expect(JSON.stringify(requests)).not.toContain(FINAL_ANSWER_ENTRY_TYPE);
+});
+
+test("the next prompt gets its own Final answer, and Background output from before it still reaches the model", async () => {
+	h = await createHarness({ entrypoint: "repl" });
+	const first = scripted("import threading\nthreading.Timer(0.2, lambda: print('late')).start()\nfinish('one')");
+	h.setResponses(first.steps);
+	await h.session.prompt("first");
+	await new Promise((resolve) => setTimeout(resolve, 600));
+
+	const second = scripted("finish('two')", "print('never runs')");
+	h.setResponses(second.steps);
+	await h.session.prompt("second");
+	expect(second.requests).toHaveLength(1);
+	const results = h.session.messages.filter((m) => m.role === "toolResult");
+	expect(results.map((r) => [r.isError, resultText(r)])).toEqual([[false, "one"], [false, "two\n[background output]\nlate"]]);
+	const answers = h.fileEntries().flatMap((e) => e.type === "custom" && e.customType === FINAL_ANSWER_ENTRY_TYPE ? [e.data] : []);
+	expect(answers).toEqual([{ text: "one" }, { text: "two" }]);
 });

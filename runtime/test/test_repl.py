@@ -1525,6 +1525,29 @@ class ReplTest(unittest.TestCase):
         self.assertEqual(stream_text(events, "stdout"), "é")
         self.assertEqual(one(events, "done")["status"], "ok")
 
+    def test_stop_cell_ends_the_cell_as_a_normal_end(self):
+        code = "\n".join(
+            [
+                "from rlm.repl import StopCell",
+                "try:",
+                "    print('before')",
+                "    try:",
+                "        raise StopCell()",
+                "    except Exception:",
+                "        print('caught by except Exception')",
+                "    print('not reached')",
+                "finally:",
+                "    print('finally ran')",
+                "42",
+            ]
+        )
+        events = self.repl.execute("stop", code)
+        self.assertEqual(stream_text(events, "stdout"), "before\nfinally ran\n")
+        self.assertEqual([e for e in events if e["event"] in ("error", "result")], [])
+        self.assertEqual(one(events, "done")["status"], "ok")
+        # The namespace and the next cell are unaffected.
+        self.assertEqual(one(self.repl.execute("after-stop", "21 * 2"), "result")["text"], "42")
+
     def test_host_notify_rejects_payloads_that_cannot_be_framed(self):
         code = "\n".join(
             [

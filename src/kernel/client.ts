@@ -129,6 +129,8 @@ interface CellExecutionOptions {
 	onHostRequest?: HostRequestHandler;
 	onDispatch?: (startedAt: number) => void;
 	onOutput?: CellOutputListener;
+	/** Host-internal code, not a model-visible Cell: Background output and images stay for the next Cell. */
+	quiet?: boolean;
 }
 
 /** Requests that run in order and end with a `done` frame. */
@@ -141,6 +143,7 @@ interface ActiveCell {
 	signal?: AbortSignal;
 	onHostRequest?: HostRequestHandler;
 	onOutput?: CellOutputListener;
+	quiet?: boolean;
 	stdout: OutputBuffer;
 	stderr: OutputBuffer;
 	result?: string;
@@ -471,8 +474,8 @@ export class KernelClient {
 	/** Resolve the Cell's tool call with what it produced so far. */
 	private settle(cell: ActiveCell, status: CellResult["status"]): void {
 		cell.settled = true;
-		// Namespace inspection must leave background output for the next model-visible Cell.
-		const isCell = cell.requestType === "execute";
+		// Namespace inspection and host-internal code leave Background output for the next model-visible Cell.
+		const isCell = cell.requestType === "execute" && !cell.quiet;
 		const background = isCell ? this.background : this.newBuffer();
 		if (isCell) this.background = this.newBuffer();
 		const result: CellResult = {
@@ -535,7 +538,7 @@ export class KernelClient {
 
 	private async send(
 		request: KernelRequest,
-		{ signal, onHostRequest, onDispatch, onOutput }: CellExecutionOptions = {},
+		{ signal, onHostRequest, onDispatch, onOutput, quiet }: CellExecutionOptions = {},
 	): Promise<CellResult> {
 		await this.waitUntilIdle(signal);
 		if (signal?.aborted) {
@@ -566,6 +569,7 @@ export class KernelClient {
 				signal,
 				onHostRequest,
 				onOutput,
+				quiet,
 				stdout: this.newBuffer(),
 				stderr: this.newBuffer(),
 				settled: false,

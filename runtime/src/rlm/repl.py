@@ -186,6 +186,12 @@ def host_notify(data: dict[str, Any]) -> None:
     _send({"event": "host_notify", "id": _current_cell.get(), "data": data})
 
 
+class StopCell(BaseException):
+    """Raise to end the running cell early as a normal end: status ok, no
+    traceback, no trailing-expression result. ``finally`` blocks still run.
+    A BaseException so ``except Exception`` in the cell does not swallow it."""
+
+
 def _fail_pending_host_requests() -> None:
     """Loop-thread half of teardown: no host reply can arrive anymore, so every
     awaiting cell must unblock or the queued shutdown would never be served."""
@@ -635,6 +641,8 @@ async def _run_guarded(task: asyncio.Task[Any], rid: str) -> tuple[str, Any, dic
         if _active["interrupted"]:
             return "error", None, _interrupt_event(rid, exc)
         return "error", None, _error_event(rid, exc)
+    except StopCell:
+        return "ok", None, None
     except BaseException as exc:  # noqa: BLE001 - every cell failure becomes an error event
         return "error", None, _error_event(rid, exc)
     finally:
