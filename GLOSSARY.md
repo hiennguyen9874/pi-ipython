@@ -29,7 +29,7 @@ Text a **Cell** in **REPL mode** shows the user while the run goes on.
 _Avoid_: say message, update, status
 
 **Final answer**:
-Text a **Cell** in **REPL mode** gives the user as it ends the run.
+Text a **Cell** in **REPL mode** gives the user to answer the latest user message, ending the model's work on it. Each user message (prompt, steering, or follow-up) gets at most one.
 _Avoid_: finish message, result, reply
 
 **Background command**:
