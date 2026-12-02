@@ -7,7 +7,7 @@ from rlm.escapes import escape_note, find_suspicious_escapes
 
 
 def flagged(code: str) -> list[tuple[int, str, list[str]]]:
-    return [(line, literal, escapes) for line, literal, escapes, _is_bytes in find_suspicious_escapes(code)]
+    return [(item.start[0], item.literal, item.escapes) for item in find_suspicious_escapes(code)]
 
 
 class FindSuspiciousEscapesTest(unittest.TestCase):
@@ -29,7 +29,9 @@ class FindSuspiciousEscapesTest(unittest.TestCase):
 
     def test_bytes_flag_str_only_escapes(self) -> None:
         found = find_suspicious_escapes(r"b'\N \u \x41 \d \1'")
-        self.assertEqual(found, [(1, r"b'\N \u \x41 \d \1'", [r"\N", r"\u", r"\d", r"\1"], True)])
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0].is_bytes)
+        self.assertEqual(found[0].escapes, [r"\N", r"\u", r"\d", r"\1"])
 
     def test_f_strings_are_scanned_outside_replacement_fields(self) -> None:
         self.assertEqual(flagged(r"f'\s{x}\d{{y}}'"), [(1, r"f'\s{x}\d{{y}}'", [r"\s", r"\d"])])
@@ -39,6 +41,23 @@ class FindSuspiciousEscapesTest(unittest.TestCase):
     def test_strings_nested_in_f_strings_are_reported_on_their_own(self) -> None:
         code = r'''f"{d['\s']} {f'\b{x}'} {r'\d'}\."'''
         self.assertEqual(flagged(code), [(1, code, [r"\."]), (1, r"'\s'", [r"\s"]), (1, r"f'\b{x}'", [r"\b"])])
+
+    def test_backslash_before_f_string_field(self) -> None:
+        code = r"f'\{1}'"
+        self.assertEqual(flagged(code), [(1, code, [r"\{"])])
+        self.assertEqual(flagged(r"f'\\{1}'"), [])
+        self.assertEqual(flagged(r"rf'\{1}'"), [])
+
+    @unittest.skipIf(sys.version_info < (3, 12), "format specs tokenize separately from Python 3.12")
+    def test_backslash_before_end_of_format_spec(self) -> None:
+        code = r"f'{1:\}'"
+        self.assertEqual(flagged(code), [(1, code, [r"\}"])])
+
+    def test_f_string_source_uses_python_line_endings(self) -> None:
+        literal = r"f'\s{1}'"
+        for ending in ("\n", "\r\n", "\r"):
+            with self.subTest(ending=ending):
+                self.assertEqual(flagged("# separator \u2028 here" + ending + literal), [(2, literal, [r"\s"])])
 
     def test_quotes_inside_literals(self) -> None:
         code = "\n".join([
@@ -77,15 +96,25 @@ class EscapeNoteTest(unittest.TestCase):
             "- line 3: b'\\1' (\\1 is byte 1)",
         )
 
-    def test_note_shortens_long_literals_and_caps_its_lines(self) -> None:
+    def test_note_reports_the_decoded_byte_for_large_octal_escapes(self) -> None:
+        self.assertIn(r"\400 is byte 0", escape_note(r"b'\400'"))
+        self.assertIn(r"\400 is chr(256)", escape_note(r"'\400'"))
+
+    def test_note_limits_escape_details_for_each_literal(self) -> None:
+        code = "'" + "".join("\\" + chr(c) for c in range(0x400, 0x500)) + "'"
+        note = escape_note(code)
+        self.assertLess(len(note), 400)
+        self.assertIn("253 more escapes", note)
+
+    def test_note_shortens_long_literals_and_lists_remaining_locations(self) -> None:
         long = "'" + "x" * 80 + "\\s'"
         multiline = '"""\\d\nmore"""'
-        code = "\n".join([long, multiline] + ["'\\1'"] * 5)
+        code = "\n".join([long, multiline] + ["'\\1'"] * 3 + [r"print('\b', '\d')"])
         lines = escape_note(code).splitlines()
         self.assertEqual(lines[1], f"- line 1: '{'x' * 59}… (\\s is invalid, kept as backslash + s)")
         self.assertEqual(lines[2], '- line 2: """\\d… (\\d is invalid, kept as backslash + d)')
         self.assertEqual(lines[3], "- line 4: '\\1' (\\1 is chr(1))")
-        self.assertEqual(lines[-1], "- and 2 more")
+        self.assertEqual(lines[-1], "- More literals (line:column): 7:7, 7:13")
         self.assertEqual(len(lines), 7)
 
 

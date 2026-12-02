@@ -295,8 +295,8 @@ These are the defaults:
 | `python.version` | `"3.13"` | Python version for the uv environment. Must be 3.11 or newer. |
 | `python.defaultPackages` | `true` | Installs the default [Kernel packages](#kernel-packages) and pre-imports `np`, `pd`, `requests`, `httpx`, and `yaml`. uv only. |
 | `python.packages` | `[]` | Kernel packages for the uv environment, as uv requirement strings. pi-ipython skips empty entries and entries that start with `-`, and warns you. |
-| `output.maxBytes` | `51200` | Byte limit for a Cell result. See [Output limits](#output-limits). |
-| `output.maxLines` | `2000` | Line limit for a Cell result. |
+| `output.maxBytes` | `51200` | Byte limit for Cell output before notices. See [Output limits](#output-limits). |
+| `output.maxLines` | `2000` | Line limit for Cell output before notices. |
 | `commandLog.maxBytes` | `33554432` (32 MiB) | Size cap for each Command log file. See [Output limits](#output-limits). |
 | `prelude.defaults` | `true` | Loads the [ready-made imports](#what-changes-when-the-extension-is-on). |
 | `prelude.imports` | `[]` | Extra imports for every Kernel, such as `"import numpy as np"`. See [Prelude imports](#prelude-imports). |
@@ -322,7 +322,7 @@ A **Background command** is a `bash()` command that is still running after its C
 
 ### Output limits
 
-When a Cell prints more than `output.maxBytes` or `output.maxLines`, the result keeps the start (about 20%) and the end (about 80%). A `[… N lines elided, full output in <path>]` marker replaces the middle. The full output goes to that **Spill file**.
+When a Cell prints more than `output.maxBytes` or `output.maxLines`, the result keeps the start (about 20%) and the end (about 80%). A `[… N lines elided, full output in <path>]` marker replaces the middle. The full output goes to that **Spill file**. Image and escape notices are appended after truncation and do not count toward these limits. The escape note gives excerpts and up to three escape explanations for each of the first five flagged literals, then source locations for the rest.
 
 A smaller limit means the model re-reads less result text on later turns, but it may need extra Cells to read the Spill file. For long sessions or expensive models, try `output.maxBytes` around `16384`.
 

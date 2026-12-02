@@ -63,6 +63,21 @@ test("output limits come from config", async () => {
 	expect(readFileSync(fullOutputPath(text)!, "utf8")).toContain("x".repeat(50));
 });
 
+test("the escape note follows truncated Cell output and stays out of the Spill file", async () => {
+	h = await createHarness({
+		setup: ({ cwd }) => {
+			mkdirSync(join(cwd, ".pi"));
+			writeFileSync(join(cwd, ".pi", "pi-ipython.json"), JSON.stringify({ output: { maxLines: 2 } }));
+		},
+	});
+	const [r] = await h.runCells(String.raw`size = len('\b')
+for i in range(6): print(size + i)`);
+	const text = resultText(r!);
+	expect(r?.isError).toBe(false);
+	expect(text).toMatch(/… 4 lines elided, full output in [^\n]+\]\n5\n6\n\n\[escape note\][^\n]*\n- line 1: '\\b' \(\\b is a backspace\)$/);
+	expect(readFileSync(fullOutputPath(text)!, "utf8")).toBe("1\n2\n3\n4\n5\n6");
+});
+
 test("the line limit opens a spool during the Cell and bounds the retained tail", async () => {
 	h = await createHarness({
 		setup: ({ cwd }) => {

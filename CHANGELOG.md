@@ -4,7 +4,11 @@
 
 ### Added
 
-- Escape note: when a Cell's non-raw string literals hold an invalid backslash escape (`'\s'`, `'\d'`, …) or a likely unintended one (`'\b'`, `'\0'`–`'\7'`), the Cell runs as usual and its result ends with a short note naming each literal and suggesting `r'...'` or `rf'...'`. Comments, raw strings, and Cells that fail to parse get no note. (#107)
+- Escape note: when a Cell's non-raw string literals hold an invalid backslash escape (`'\s'`, `'\d'`, …) or a likely unintended one (`'\b'`, `'\0'`–`'\7'`), the Cell runs as usual and its result ends with a short note identifying each literal by excerpt or source location and suggesting `r'...'` or `rf'...'`. Comments, raw strings, and Cells that fail to parse get no note. (#107)
+
+### Fixed
+
+- Escape notes now catch backslashes next to f-string field braces, quote the correct source across Python line endings, and report the actual byte value of octal escapes. The note limits detailed explanations and lists a source location for every remaining flagged literal. (#107)
 
 ## [0.5.1] - 2026-11-29
 

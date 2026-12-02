@@ -16,5 +16,5 @@ Before #61 the same advice sat in several places (raw strings three times, packa
 
 ## Consequences
 
-- A new rule goes in the earliest layer that is loaded whenever the rule applies, and nowhere else. Tests pin it in that layer only.
+- A new rule goes in the earliest layer that is loaded whenever the rule applies, and nowhere else. Tests pin it in that layer only. A diagnostic can still suggest a fix for the specific problem it reports: the escape note can recommend a raw prefix for a flagged literal without moving the general raw-string guidance out of the `code` schema.
 - Vitest uses a faux provider, so it proves where a rule is placed, not that a model follows it. Changes that drop or soften a rule need a real-model A/B (#62).
