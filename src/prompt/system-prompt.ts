@@ -17,7 +17,7 @@ import { SECTION_TAG_NAME } from "./section-tag.ts";
 export const PYTHON_WORKFLOW = "Read and edit files in Python; run programs, including `rg` for search, with `bash()`.";
 
 /** What a Cell's output holds: the `ipython` description in Tool mode, the `<ipython>` section in REPL mode. */
-export const CELL_OUTPUT = "The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end, with the full text saved to a Spill file. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images.";
+export const CELL_OUTPUT = "The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end. If you need more detail, read the Spill file when a path is shown; otherwise narrow the output. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images.";
 
 /** How Tool mode reaches the Kernel; REPL mode has its own opening paragraph. */
 export const TOOL_MODE_INTRO = `You have one tool, \`ipython\`. Each call runs a Cell in a persistent CPython Kernel. Write plain Python with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). ${PYTHON_WORKFLOW}`;

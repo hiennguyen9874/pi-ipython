@@ -538,19 +538,22 @@ test("the REPL ipython section states each rule once, in order, and nothing that
 	for (const rule of [
 		"Write only Python, with any prose as comments.",
 		"comes back as a user message wrapped in `<python_output>`",
-		"full text saved to a Spill file",
+		"If you need more detail, read the Spill file when a path is shown; otherwise narrow the output.",
 		"emit({'image/png': base64_str})",
 		"reported under [background output] in the next Cell's output",
 		"The user may see only what you pass to `say()` and `finish()`",
-		"Call both without `await`",
+		"Call both without `await`, with a `str`; each also prints its text into the Cell's output.",
 		"- `say(text)` shows a Progress message at once.",
 		"- `finish(answer)` gives your Final answer to the latest user message",
 		"Call it once per user message",
-		"Let it propagate: keep `finish()` out of bare `except:` and `except BaseException` blocks.",
+		"Let the exception reach the Kernel: call `finish()` outside any `try` whose handler would catch it (such as a bare `except:` or `except BaseException`).",
 		"call `finish()` to say what is pending",
 		"`await pi.tool(name, args: dict | None = None)`",
 		"- `echo`: Echo text back.",
-	]) expect(prompt.split(rule), rule).toHaveLength(2);
+	]) {
+		expect(repl, rule).toContain(rule);
+		expect(prompt.split(rule), rule).toHaveLength(2);
+	}
 	expect(repl.indexOf("## Talking to the user")).toBeGreaterThan(repl.indexOf("<python_output>"));
 	for (const toolModeRule of ["You have one tool", "Use raw Python strings", "end the turn rather than await it", "in the next result"]) {
 		expect(prompt).not.toContain(toolModeRule);
@@ -560,6 +563,8 @@ test("the REPL ipython section states each rule once, in order, and nothing that
 	await h.dispose();
 	h = await createHarness();
 	const toolMode = await providerRequest(h);
+	expect(toolMode.description).toContain("If you need more detail, read the Spill file when a path is shown; otherwise narrow the output.");
+	expect(toolMode.prompt).not.toContain("If you need more detail, read the Spill file when a path is shown; otherwise narrow the output.");
 	for (const replRule of ["say(", "finish(", "python_output", "Talking to the user", "You have no tools"]) {
 		expect(toolMode.prompt + toolMode.description).not.toContain(replRule);
 	}

@@ -19,8 +19,8 @@ const REPL_MODE_OUTPUT = `The Cell's output comes back as a user message wrapped
 The user may see only what you pass to \`say()\` and \`finish()\`: a scripted run prints just the Final answer. Call both without \`await\`, with a \`str\`; each also prints its text into the Cell's output.
 
 - \`say(text)\` shows a Progress message at once. Use it for progress the user should see during long work.
-- \`finish(answer)\` gives your Final answer to the latest user message and ends your work on it: the rest of the Cell does not run. Call it once per user message, after checking the results it reports, with the whole answer in \`answer\`.
-- \`finish()\` stops the Cell with an exception that \`except Exception\` does not catch. Let it propagate: keep \`finish()\` out of bare \`except:\` and \`except BaseException\` blocks.`;
+- \`finish(answer)\` gives your Final answer to the latest user message and ends your work on it: the rest of the Cell does not run, though \`finally\` blocks still run. Call it once per user message, after checking the results it reports, with the whole answer in \`answer\`.
+- \`finish()\` stops the Cell with an exception that \`except Exception\` does not catch. Let the exception reach the Kernel: call \`finish()\` outside any \`try\` whose handler would catch it (such as a bare \`except:\` or \`except BaseException\`).`;
 
 /** REPL mode ends a turn with `finish()`; a notice's turn gets its own Final answer. */
 const BACKGROUND_NOTICE_RULE = "- If nothing else can proceed until a long command finishes, you can leave it for a later `[bash-done …]` turn only if its result has not been read, `h.running` confirms it is still running after its starting Cell, and the current notice is not the last automatic notice. Check `h.running` in a later Cell, not the one that starts the command. Keep the handle and call `finish()` to say what is pending. Otherwise, `await h` and check the result before calling `finish()`. A notice may be batched or delayed; end its turn with `finish()` too.";

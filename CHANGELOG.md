@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- Clarify that REPL Cells must call `finish()` outside any `try` that would catch its exception. In both modes, explain how to recover truncated output when no Spill file is available. Prompt tests verify that each rule appears once in its owning layer, and the README and PRD clarify Final answer limits for queued messages. (#97)
 - Preserve Tool mode's prompt tool list when another extension queues a tool selection change during run startup. (#88)
 - Keep each historical Tool mode Cell paired with its own output and images when call IDs are reused. Preserve ordinary Tool mode call arguments, and prevent idle cache warming from replaying rejected REPL history. (#95)
 - Keep REPL mode requests tool-free and Cells callable when another extension forces the prompt or changes active tools between turns. Preserve user-authored prompt sections and tell the model to await command results it needs. (#89)
