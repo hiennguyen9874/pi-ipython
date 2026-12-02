@@ -17,4 +17,5 @@ Before #61 the same advice sat in several places (raw strings three times, packa
 ## Consequences
 
 - A new rule goes in the earliest layer that is loaded whenever the rule applies, and nowhere else. Tests pin it in that layer only.
+- REPL mode (ADR 0009) never sends the tool description, so the `<ipython>` section takes over layer 2: the `pi` API, Model-call guidance, the Listed Pi tools, and what Cell output contains, fixed for the run. It also owns `say()`, `finish()`, and the `<python_output>` format. There is no `code` parameter, and so no JSON escaping to explain.
 - Vitest uses a faux provider, so it proves where a rule is placed, not that a model follows it. Changes that drop or soften a rule need a real-model A/B (#62).

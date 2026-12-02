@@ -30,7 +30,7 @@ import { type CellModelCalls, type ModelCallsSummary, PI_ASK_REQUEST, PI_CLASSIF
 import { type CellOutput, type CellResult, disposeCellOutput, type HostNotifyHandler, type KernelClient, KernelBusyError } from "../kernel/client.ts";
 import { countNewlines, OutputBuffer, writeAll } from "../kernel/output-buffer.ts";
 import { preludeCode } from "../kernel/prelude.ts";
-import { piGuidanceParts } from "../prompt/system-prompt.ts";
+import { CELL_OUTPUT, piGuidanceParts } from "../prompt/system-prompt.ts";
 import { renderCellCall, renderCellResult } from "../render/cell-renderer.ts";
 
 export const IPYTHON_TOOL_NAME = "ipython";
@@ -463,7 +463,7 @@ export function createIpythonTool({
 	onCellDispatch,
 }: IpythonToolOptions): ToolDefinition<typeof ipythonSchema, IpythonToolDetails> {
 	const description =
-		"Run Python code in a persistent Python Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end, with the full text saved to a Spill file. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result.";
+		`Run Python code in a persistent Python Kernel. ${CELL_OUTPUT} Output from background threads, tasks, and subprocesses is reported under [background output] in the next result.`;
 	return {
 		name: IPYTHON_TOOL_NAME,
 		label: "ipython",

@@ -227,19 +227,38 @@ Keep these points in mind:
 
 In REPL mode the model sees no tools at all. Each response it writes is one Cell, run as plain Python. It talks to you from Python: `say(text)` shows a Progress message, and `finish(answer)` gives its Final answer.
 
+### Start REPL mode
+
 The package loads Tool mode only, and REPL mode can't load together with it. Start REPL mode from a pi-ipython checkout or the installed package directory with `--no-extensions` (`-ne`). Load MCP explicitly:
 
 ```bash
 pi -ne -e builtin:mcp -e ./src/repl/index.ts
 ```
 
-Add an `-e` option before the REPL entrypoint for each other extension you want to load.
+Add an `-e` option before the REPL entrypoint for each other extension you want to load. REPL mode uses the same config files, Kernel, and Kernel packages as Tool mode.
 
-In scripted runs:
+### How the model works
+
+- The whole response runs as one Cell. One outer Markdown code fence is stripped. Prose that isn't Python fails with a `SyntaxError`, which the model sees and can fix.
+- The model sees its responses as it wrote them, and each Cell's output as a user message wrapped in `<python_output>`, with any images.
+- `say(text)` shows `text` at once as a Markdown entry. `finish(answer)` shows the Final answer as a Markdown entry, stops the Cell (`finally` blocks still run, and the Cell isn't marked as failed), and ends the model's work on your latest message. Both take a `str`, are called without `await`, and also print their text into the Cell's output, so the model knows exactly what you saw. Neither entry enters the model's context.
+- Each user message gets one Final answer. A second `finish()` for the same message raises. Messages you queue while a Cell runs are still handled after `finish()`, each with its own Final answer, if pi's `steeringMode` and `followUpMode` stay at `one-at-a-time` (the default). A turn started by a [Background-command notice](#background-command-notices) also gets its own Final answer.
+- `finish()` stops the Cell with an exception derived from `BaseException`. The prompt tells the model not to catch it; nothing prevents that in Python.
+
+### Differences from Tool mode
+
+- Requests declare no tools, and pi's `<tools>` section is removed from the system prompt. The `<ipython>` section also explains the response format, `say()`, `finish()`, what Cell output contains, the `pi` API, and the Listed Pi tools.
+- In Tool mode, the `pi` API and Listed Pi tools sit in the `ipython` description and follow tool changes every turn. In REPL mode they're worked out at the start of each run, so a tool registered mid-run is callable at once but listed from the next run.
+- Sessions resume in both directions. REPL mode shows earlier Tool mode Cells as code followed by `<python_output>`. It stops with an error on a session that called tools other than `ipython`, because a request without tool declarations can't carry those calls. Compaction and branch summaries read the session transcript as usual.
+- Bridged calls, MCP, Model calls, live output, Esc, `confirmEachCell`, Spill files, and the State-loss and Python-state notices work as in Tool mode.
+
+### Scripted runs
 
 - `pi -p` prints only the Final answer to the last prompt, plus a newline. Python code, Cell output, and Progress messages never reach stdout. With several prompts (`pi -p a b`), only the last one's answer is printed.
 - `--mode json` clients read the answer from the `entry_appended` event of the `ipython_final_answer` custom entry, in `entry.data.text`. Each prompt gets at most one, and the last one answers the run.
 - If the last prompt gets no Final answer, pi exits with code 1 in both modes. Print mode leaves stdout empty; JSON mode still streams events, which may include earlier Final answers.
+
+### Limits
 
 A response that is empty (thinking only) or cut off by the output-token limit doesn't run. The model gets a notice and writes it again. After `repl.maxUnrunnableInARow` such responses in a row, the run stops with an error. Print and JSON runs allow up to `repl.maxCellsPerRun` Cells. If the model tries another Cell, the run stops with an error before that Cell runs. When a limit stops a run, `pi -p` and `--mode json` exit with code 1, and print mode leaves stdout empty.
 

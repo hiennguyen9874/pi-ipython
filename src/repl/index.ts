@@ -1,7 +1,7 @@
 import { writeSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { extendSystemPrompt, ipythonSection, PYTHON_WORKFLOW, removePiToolsSection, replPiSection } from "../prompt/system-prompt.ts";
+import { CELL_OUTPUT, extendSystemPrompt, ipythonSection, PYTHON_WORKFLOW, removePiToolsSection, replPiSection } from "../prompt/system-prompt.ts";
 import { createSessionCore } from "../session/core.ts";
 import { claimEntrypoint } from "../session/entrypoint.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME } from "../tool/ipython-tool.ts";
@@ -9,7 +9,18 @@ import { registerSpeech } from "./speech.ts";
 import { NOT_RUN_NOTICE_TYPE, type NotRunReason, rebuildReplContext, recordReplResponse, unsupportedToolNames } from "./transcript.ts";
 
 /** How REPL mode reaches the Kernel: the opening paragraph of its `<ipython>` section. */
-const REPL_MODE_INTRO = `You have no tools. Each response you write is one Cell: the whole response runs as plain Python in a persistent CPython Kernel, with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Write only Python, with any prose as comments. To tell the user something while you work, call \`say(text)\` (no \`await\`): they see it at once, and it is printed into the Cell's output. When you are done, call \`finish(answer)\` (no \`await\`) once with your Final answer to the latest user message: the user sees it, it is printed into the Cell's output, the rest of the Cell does not run, and your work on that message ends. Do not catch the exception it raises. The Cell's output comes back as a user message wrapped in \`<python_output>\`. ${PYTHON_WORKFLOW}`;
+const REPL_MODE_INTRO = `You have no tools. Each response you write is one Cell: the whole response runs as plain Python in a persistent CPython Kernel, with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Write only Python, with any prose as comments. ${PYTHON_WORKFLOW}`;
+
+/** What comes back from a Cell and how to reach the user, after the opening paragraph. */
+const REPL_MODE_OUTPUT = `The Cell's output comes back as a user message wrapped in \`<python_output>\`. ${CELL_OUTPUT} Output from background threads, tasks, and subprocesses is reported under [background output] in the next Cell's output.
+
+## Talking to the user
+
+The user may see only what you pass to \`say()\` and \`finish()\`: a scripted run prints just the Final answer. Call both without \`await\`, with a \`str\`; each also prints its text into the Cell's output.
+
+- \`say(text)\` shows a Progress message at once. Use it for progress the user should see during long work.
+- \`finish(answer)\` gives your Final answer to the latest user message and ends your work on it: the rest of the Cell does not run. Call it once per user message, after checking the results it reports, with the whole answer in \`answer\`.
+- \`finish()\` stops the Cell with an exception that \`except Exception\` does not catch. Let it propagate: keep \`finish()\` out of bare \`except:\` and \`except BaseException\` blocks.`;
 
 /** REPL mode ends a turn with `finish()`; a notice's turn gets its own Final answer. */
 const BACKGROUND_NOTICE_RULE = "- If nothing else can proceed until a long command finishes, you can leave it for a later `[bash-done …]` turn only if its result has not been read, `h.running` confirms it is still running after its starting Cell, and the current notice is not the last automatic notice. Check `h.running` in a later Cell, not the one that starts the command. Keep the handle and call `finish()` to say what is pending. Otherwise, `await h` and check the result before calling `finish()`. A notice may be batched or delayed; end its turn with `finish()` too.";
@@ -67,9 +78,10 @@ export default function piIpythonRepl(pi: ExtensionAPI): void {
 		options.hiddenTools = [...new Set([...options.hiddenTools, ...options.selectedTools])];
 		const systemPrompt = options.customPrompt || options.sections.tools ? event.systemPrompt : removePiToolsSection(event.systemPrompt);
 		// Without either rule, nothing tells the model how to get a running command's result.
-		const intro = prompt.parallelWorkPrompt === false && !prompt.backgroundNotices
+		const opening = prompt.parallelWorkPrompt === false && !prompt.backgroundNotices
 			? `${REPL_MODE_INTRO} If you need a running command's result, wait for it with \`await h\`.`
 			: REPL_MODE_INTRO;
+		const intro = `${opening}\n\n${REPL_MODE_OUTPUT}`;
 		const section = ipythonSection(intro, { ...prompt, backgroundNoticeRule: BACKGROUND_NOTICE_RULE });
 		const piSection = replPiSection(core.toolOptions.describeModelCalls?.(), piToolGuidance);
 		return extendSystemPrompt(systemPrompt, options.skills ?? [], section, placement, piSection);

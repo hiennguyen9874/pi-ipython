@@ -95,6 +95,21 @@ Can ship in parallel with v1.1; it does not wait for #16.
 - **README defaults are tested** against `config.ts` (#73).
 - Measurement (#57, #63) runs in parallel and does not block these.
 
+### REPL mode (#86, experimental)
+
+A second entrypoint, `src/repl/index.ts`, next to Tool mode (ADR 0009). It shares the session core, the `ipython` tool, the Kernel, Kernel packages, and config with Tool mode. The package's `pi.extensions` keeps listing Tool mode only; REPL mode starts with `pi -ne -e builtin:mcp -e <other extensions> -e <REPL entrypoint>` and errors at startup if Tool mode is loaded too.
+
+- **No visible tools.** Requests declare no tools, and pi's generated `<tools>` section is removed. The `ipython` tool stays active and callable through a hidden declaration.
+- **Each response is one Cell.** At `message_end` the response's text becomes a hidden `ipython` call carrying a REPL marker, the code, and the original text, so pi runs it on its normal tool path (Bridged calls, MCP, Model calls, live output, abort, `confirmEachCell`, the Cell renderer). One outer Markdown fence is stripped; nothing else is guessed, so prose yields a `SyntaxError`.
+- **Context.** The model sees its original text byte for byte and each Cell's output as a user message wrapped in `<python_output>`, images kept; output cannot open or close the wrapper. Tool mode `ipython` calls in a resumed session are shown the same way under `[tool-mode-cell]`. A resumed session with other tool calls stops with a clear error. Compaction and branch summaries read the transcript by their own path.
+- **`say(text)` and `finish(answer)`.** Synchronous Kernel names sending a one-way frame ordered with stdout. `say` shows a Progress message entry; `finish` shows the Final answer entry (`ipython_final_answer`, `data.text`), stops the Cell as a normal end (`finally` blocks run), and ends the run unless steering or follow-up messages are queued. Both entries are display-only, and their text is echoed into the Cell's output. Each user message (and each Background-command notice turn) gets one Final answer; a second `finish()` raises.
+- **Scripted runs.** `pi -p` writes only the last user message's Final answer plus a newline to fd 1, once, at shutdown. `--mode json` clients read it from the entry's `entry_appended` event. Without a Final answer for the last user message, both exit 1, and print mode leaves stdout empty.
+- **Responses that cannot run.** Empty and length-stopped responses do not run; the model gets them back with a notice and the run continues. `repl.maxUnrunnableInARow` (default 3, every mode) and `repl.maxCellsPerRun` (default 50, print and JSON only) end a run with an error, and with exit code 1 in scripted runs.
+- **Prompt** (ADR 0007). The tool description is never sent, so the `<ipython>` section owns everything the model needs: the response format, what Cell output contains (including Spill files, images, and Background output), `say()`, `finish()` and leaving its exception uncaught, the shared Kernel rules, the `pi` API, Model-call guidance, and the Listed Pi tools. Unlike Tool mode, the `pi` part is fixed per run: a tool registered mid-run is listed from the next run.
+- **Kernel lifecycle** as in Tool mode: State-loss, Python-state, branch, and Background-command notices, and compaction never removes Python state (ADR 0002).
+- **Out of scope:** making REPL mode the default, a separate npm package, or a mode flag or config key inside one entrypoint; measuring or A/B-comparing the two modes; refreshing the `pi` part mid-run; resuming sessions with non-`ipython` tool calls; deduplicating `say`/`finish` echoes against the code; preventing Python code from catching `finish()`'s exception; asking pi upstream for an `executeTool` on event contexts or a public raw-stdout API.
+- **Fragility.** REPL mode depends on three pi 1.5.2 behaviours: `message_end` replacement before the agent loop reads tool calls, callable hidden declarations, and fd 1 staying the real stdout. The REPL tests are meant to catch a break in any of them.
+
 ## Open questions (decide before v2)
 
 - Snapshot semantics across branches, resume, and Kernel crash.

@@ -507,3 +507,60 @@ test("the pi section follows the live callable set within one run", async () => 
 	// The prompt is fixed for the run.
 	expect(requests[1]!.prompt).toBe(requests[0]!.prompt);
 });
+
+test("the REPL ipython section states each rule once, in order, and nothing that only Tool mode needs", async () => {
+	h = await createHarness({
+		entrypoint: "repl",
+		extensions: [(pi) => pi.registerTool({
+			name: "echo",
+			label: "echo",
+			description: "Echo text back.",
+			parameters: Type.Object({ text: Type.String() }),
+			execute: async () => ({ content: [], details: {} }),
+		})],
+		setup: (dirs) => writeConfigs(dirs, { backgroundNotices: true }),
+	});
+	const requests: Context[] = [];
+	h.setResponses([(context) => {
+		requests.push(structuredClone(context));
+		return fauxAssistantMessage("finish('done')");
+	}]);
+	await h.session.prompt("hi");
+	expect(requests).toHaveLength(1);
+	expect(getCurrentTools(requests[0]!.messages)).toEqual([]);
+	const prompt = seen(requests[0]!).prompt;
+	const repl = section(prompt, "ipython");
+
+	const headings = repl.split("\n").filter((line) => line.startsWith("## "));
+	expect(headings).toEqual(["## Talking to the user", "## Shell commands", "## Python environments", "## Working in Cells", "## The `pi` module"]);
+	expect(repl.startsWith("You have no tools. Each response you write is one Cell:")).toBe(true);
+	// The tool description is never sent, so what a Cell's output holds is in the section, once.
+	for (const rule of [
+		"Write only Python, with any prose as comments.",
+		"comes back as a user message wrapped in `<python_output>`",
+		"full text saved to a Spill file",
+		"emit({'image/png': base64_str})",
+		"reported under [background output] in the next Cell's output",
+		"The user may see only what you pass to `say()` and `finish()`",
+		"Call both without `await`",
+		"- `say(text)` shows a Progress message at once.",
+		"- `finish(answer)` gives your Final answer to the latest user message",
+		"Call it once per user message",
+		"Let it propagate: keep `finish()` out of bare `except:` and `except BaseException` blocks.",
+		"call `finish()` to say what is pending",
+		"`await pi.tool(name, args: dict | None = None)`",
+		"- `echo`: Echo text back.",
+	]) expect(prompt.split(rule), rule).toHaveLength(2);
+	expect(repl.indexOf("## Talking to the user")).toBeGreaterThan(repl.indexOf("<python_output>"));
+	for (const toolModeRule of ["You have one tool", "Use raw Python strings", "end the turn rather than await it", "in the next result"]) {
+		expect(prompt).not.toContain(toolModeRule);
+	}
+
+	// Tool mode has no say/finish and no python_output wrapper.
+	await h.dispose();
+	h = await createHarness();
+	const toolMode = await providerRequest(h);
+	for (const replRule of ["say(", "finish(", "python_output", "Talking to the user", "You have no tools"]) {
+		expect(toolMode.prompt + toolMode.description).not.toContain(replRule);
+	}
+});

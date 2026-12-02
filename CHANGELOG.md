@@ -15,6 +15,7 @@
 
 ### Changed
 
+- REPL mode prompt: the `<ipython>` section opens with the response format and what Cell output contains (Spill files, images, Background output), which the unsent tool description held. A `## Talking to the user` part explains `say()` and `finish()`, including that the user may see only their text and that `finish()`'s exception must propagate. The PRD and README describe REPL mode and its differences from Tool mode. (#97)
 - Tool mode now uses a shared session core for Kernel lifecycle, notices, and compaction, so a second entrypoint can reuse them and get the `pi` API and Listed Pi tools at run start. (#88)
 
 ### Fixed

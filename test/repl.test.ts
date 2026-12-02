@@ -495,7 +495,6 @@ test("say() shows a Progress message entry while the Cell runs and echoes its ac
 	expect(order.filter((item) => item.startsWith("entry:"))).toHaveLength(1);
 	expect(textOf(conversation(requests[1]!).at(-1)!)).toBe("<python_output>\nbefore\n**warming up** 42\nafter None\n</python_output>");
 	expect(JSON.stringify(requests)).not.toContain(PROGRESS_ENTRY_TYPE);
-	expect(promptOf(requests[0]!)).toContain("call `say(text)` (no `await`)");
 	// The TUI draws it as Markdown.
 	const progress = h.session.sessionManager.getEntries().find((e) => e.type === "custom" && e.customType === PROGRESS_ENTRY_TYPE)!;
 	const rendered = h.session.extensionRunner.getEntryRenderer(PROGRESS_ENTRY_TYPE)!(progress as CustomEntry, { expanded: false, keyHint, keyText }, currentTheme());
@@ -730,7 +729,6 @@ test("finish() shows the Final answer, ends the run with no further request, and
 	const answers = h.fileEntries().filter((e) => e.type === "custom" && e.customType === FINAL_ANSWER_ENTRY_TYPE);
 	expect(answers.map((e) => e.type === "custom" && e.data)).toEqual([{ text: "**done** 42" }]);
 	expect(order).toEqual([`entry:${FINAL_ANSWER_ENTRY_TYPE}`, "end"]);
-	expect(promptOf(requests[0]!)).toContain("call `finish(answer)` (no `await`) once");
 	// The TUI draws it as Markdown.
 	const rendered = h.session.extensionRunner.getEntryRenderer(FINAL_ANSWER_ENTRY_TYPE)!(answers[0] as CustomEntry, { expanded: false, keyHint, keyText }, currentTheme());
 	expect(rendered!.render(80).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "").trimEnd())).toEqual([" done 42"]);
