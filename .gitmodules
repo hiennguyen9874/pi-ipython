@@ -7,3 +7,9 @@
 [submodule "references/howaboua-pi-stuff"]
 	path = references/howaboua-pi-stuff
 	url = https://github.com/IgorWarzocha/howaboua-pi-stuff.git
+[submodule "references/FreeHand"]
+	path = references/FreeHand
+	url = https://github.com/microsoft/FreeHand.git
+[submodule "references/labs-OO-Agents"]
+	path = references/labs-OO-Agents
+	url = https://github.com/NVIDIA-NeMo/labs-OO-Agents.git

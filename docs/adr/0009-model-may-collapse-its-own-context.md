@@ -1,0 +1,23 @@
+# The model may collapse its own past context; the harness still never rewrites it
+
+Long sessions lose requirements and evidence to pi's lossy auto-compaction. NOOA reports that models which collapse their own history, with the originals kept for lookup, do better under tight context budgets. So, as an opt-in, a Cell may **Collapse** a **Collapsed span** with `pi.context.collapse(start_tag, end_tag, summary)`, naming its ends by **Cell tag**. The Cell only stages the Collapse. Pi checks it again at `turn_end` and commits it as per-entry `context_edit` entries, and the next request sees the summary. pi's raw session history is unchanged, and `pi.context.original(tag)` reads the original back into the current Cell's output.
+
+This is an exception to ADR 0006, limited to edits the model asks for. The harness never edits carried context on its own initiative; a Collapse the model asks for may hide Background-command notices inside its span.
+
+## Considered Options
+
+- **Keep ADR 0006 absolute; only prevent growth** (Context-pressure notice and smaller output): no cache misses, but the model cannot retire output it has already seen. The notice ships first anyway.
+- **FreeHand-style per-result replacement or transcript editing**: maximally flexible, but the model must keep every constraint itself and dropped items cannot be looked up by ID. A Collapse of a single turn covers the useful case.
+- **Model-triggered pi compaction** (`pi.compact(instructions)`): cheapest to build, but still lossy and harness-shaped. The model only picks the timing.
+- **A second native tool or an editable transcript file**: breaks the one-tool surface and moves span selection out of Python.
+
+## Consequences
+
+- A Collapse costs a prompt-cache miss from the first collapsed entry onward. Whether that pays off depends on the whole task, which is why the feature is off by default.
+- Turning the feature off stops new changes but does not undo committed Collapses: pi applies `context_edit` entries without the handler that wrote them, and un-collapse is out of scope. Only a session that never enabled the feature sends requests byte-identical to the requests sent before this feature existed. `original()` stays available while the branch carries a committed Collapse, so its header stays true.
+- A span is a contiguous run of completed assistant turns with their Cell results. It is checked against an allowlist: assistant turns that call only `ipython`, their Cell results unless they carry a State-loss notice, Background-command notices, and the headers of earlier Collapses. Anything else, such as a user message, a Python-state notice or the current turn, rejects it. Ends that fall inside a multi-Cell turn or inside an earlier Collapsed span widen to the whole turn or span. Replacing an assistant message drops its tool calls, so a span must hold whole call/result pairs.
+- The model writes the summary (at most about 2,000 characters). The header plus summary must be clearly shorter than the span as currently visible, not its originals, so a nested Collapse never grows the context. The host prefixes a header naming the span and how to read it back. Each assistant turn stages at most one Collapse; a later Cell in the same turn is rejected. A Cell that fails or is aborted discards it. A Collapse may contain an earlier one, and the spans are flattened.
+- Collapses are session entries. They survive Kernel replacement and resume, and follow pi's branch semantics. Cell tags are session-unique and monotonic. A tag already summarized by pi compaction cannot start or end a Collapse, but `original()` still reads it.
+- A one-off Context-pressure notice fires when estimated context tokens reach a configured absolute count, by default 100,000. It does not fire if that count is at or above pi's compaction trigger (`contextWindow - reserveTokens`, from pi's effective settings including per-model overrides; `contextWindow` when compaction is disabled), so users with small windows lower it themselves. Delivery is best-effort: a Cell that jumps past both counts lets pi compact before the model sees the notice. It re-arms after a compaction or a known estimate below the count.
+- Collapse has its own switch, so the notice can run alone. A per-Cell meter and `pi.context.list()` are separate config, off by default.
+- Faux-provider tests are enough to ship this as opt-in. Turning it on by default requires a real-model A/B (off / notice only / notice + Collapse) at real 32K and 64K context windows, at least three runs per task per arm. Notice + Collapse must complete more tasks than off, at no higher cost per completed task, counting failed runs' spend.

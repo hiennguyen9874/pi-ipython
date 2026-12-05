@@ -67,3 +67,19 @@ _Avoid_: State summary, kernel report
 **State-loss notice**:
 The message warning the model that earlier Python state is unavailable and that external effects may still exist.
 _Avoid_: Restart notice, kernel reset
+
+**Collapse**:
+The model replacing a **Collapsed span** with a summary it wrote, for later requests on the branch that carries it; the originals stay in session history and can still be read.
+_Avoid_: context edit (that is pi's per-entry mechanism), fold, prune, compaction (that is pi's)
+
+**Collapsed span**:
+A contiguous run of completed assistant turns and their **Cell** results that a **Collapse** replaced.
+_Avoid_: archived range, collapsed block
+
+**Cell tag**:
+The short label at the start of each **Cell** result that the model uses to name the ends of a **Collapsed span** and to read originals back.
+_Avoid_: entry ID (that is pi's), event tag
+
+**Context-pressure notice**:
+The one-off message telling the model that its context has grown past a configured size and what it can do to shrink it, including **Collapse** where that is available.
+_Avoid_: context meter, budget warning
