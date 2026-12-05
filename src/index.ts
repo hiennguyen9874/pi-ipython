@@ -22,6 +22,7 @@ import { contextHintLine, extendSystemPrompt, modelCallsSection, piToolsSection 
 import { preludeNames } from "./kernel/prelude.ts";
 import { BackgroundNotices, isCancelledBackgroundNotice } from "./session/background-notices.ts";
 import { CellTags } from "./session/cell-tags.ts";
+import { COMPACTED_CELLS_TYPE, compactedCellsNotice, compactedTags } from "./session/compacted-cells.ts";
 import {
 	anchorAfter,
 	anchorIndex,
@@ -57,7 +58,7 @@ import {
 } from "./session/context-pressure.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME, kernelBootstrapCode, STATE_LOST_NOTICE } from "./tool/ipython-tool.ts";
 
-export { STATE_LOST_NOTICE };
+export { COMPACTED_CELLS_TYPE, STATE_LOST_NOTICE };
 
 /**
  * pi-ipython extension entry. Loading it means exclusive mode: the model sees only the
@@ -73,42 +74,57 @@ export default function piIpython(pi: ExtensionAPI): void {
 	let modelContext: Pick<ExtensionContext, "model" | "modelRegistry"> | undefined;
 	/** The session's state directory: Command logs live in it, and it is deleted when the session shuts down. */
 	const stateDir = newStateDir();
-	/** A Python-state notice pi has not persisted yet; `sent` once a request has carried it. */
-	let pendingStateNotice: { content: string; id: string; timestamp: number; sent: boolean } | undefined;
+	/**
+	 * Notices sent after a compaction (Python-state and Compacted-Cells notices) that pi has not persisted yet, in send
+	 * order; `sent` once a request has carried one.
+	 */
+	let pendingNotices: PendingNotice[] = [];
 	/** Cause of a Kernel replacement the model has not been told about. */
 	let unannouncedStateLoss: string | undefined;
-	/** Python-state notices queued but never sent when their Kernel was replaced: dropped from context. */
-	const voidedStateNotices = new Set<string>();
-	/** The message each deferred notice followed in the request that first carried it. Saved at turn end, restored on start. */
+	/** Notices queued but never sent before they stopped being true (Kernel replaced): dropped from context. */
+	const voidedNotices = new Set<string>();
+	/**
+	 * The message each deferred notice (Python-state or Compacted-Cells) followed in the request that first carried it.
+	 * Saved at turn end, restored on start.
+	 */
 	const stateNoticeAnchors = new Map<string, NoticeAnchor>();
 	/** Notices whose anchor is not yet saved in the session. */
 	const unsavedAnchors = new Set<string>();
 	/**
-	 * Where Python-state notices sit in the model's view of this projection. Pi stores a deferred notice later than the
-	 * model saw it, so a span that holds one of `stateNoticeAnchors` before its end crosses the notice, and the stored
-	 * entries in `movedStateNotices` are not where the model sees them.
+	 * Where deferred notices sit in the model's view of this projection. Pi stores a deferred notice later than the
+	 * model saw it, so a span that holds one of `noticeAnchors` before its end crosses the notice, and the stored
+	 * entries in `movedNotices` are not where the model sees them.
 	 */
-	const stateNoticePlacement = (projection: readonly ProjectedSessionEntry[]) => {
+	const noticePlacement = (projection: readonly ProjectedSessionEntry[]) => {
 		const stored = new Map(projection.flatMap((p) => p.messages.flatMap((m) => {
-			const id = stateNoticeId(m);
-			return id ? [[id, p.sourceEntry.id] as const] : [];
+			const id = deferredNoticeId(m);
+			return id ? [[id, { entryId: p.sourceEntry.id, customType: (m as { customType: string }).customType }] as const] : [];
 		})));
-		const anchors = new Set<string>();
-		const movedStateNotices = new Set<string>();
+		const noticeAnchors = new Map<string, string>();
+		const movedNotices = new Set<string>();
 		for (const [id, { entryId }] of stateNoticeAnchors) {
-			const shown = stored.has(id) || (pendingStateNotice?.sent && pendingStateNotice.id === id);
-			const visible = shown && entryId !== undefined ? visibleAnchor(projection, entryId) : undefined;
+			const customType = stored.get(id)?.customType ?? pendingNotices.find((n) => n.sent && n.id === id)?.customType;
+			const visible = customType !== undefined && entryId !== undefined ? visibleAnchor(projection, entryId) : undefined;
 			if (!visible) continue;
-			anchors.add(visible.entryId);
+			// Notices after one compaction share an anchor; the first sent names it.
+			if (!noticeAnchors.has(visible.entryId)) noticeAnchors.set(visible.entryId, noticeDescription(customType!));
 			const at = stored.get(id);
-			if (at) movedStateNotices.add(at);
+			if (at) movedNotices.add(at.entryId);
 		}
-		return { stateNoticeAnchors: anchors, movedStateNotices };
+		return { noticeAnchors, movedNotices };
 	};
-	// A notice a request has carried stays (ADR 0006); the State-loss notice that follows corrects it.
-	const voidPendingStateNotice = () => {
-		if (pendingStateNotice && !pendingStateNotice.sent) voidedStateNotices.add(pendingStateNotice.id);
-		pendingStateNotice = undefined;
+	/** Drops queued notices that match `which` and no request carried yet; a notice a request carried stays (ADR 0006). */
+	const voidPendingNotices = (which: (notice: PendingNotice) => boolean) => {
+		for (const notice of pendingNotices.filter(which)) if (!notice.sent) voidedNotices.add(notice.id);
+		pendingNotices = pendingNotices.filter((notice) => !which(notice));
+	};
+	// The State-loss notice that follows a carried Python-state notice corrects it.
+	const voidPendingStateNotice = () => voidPendingNotices((notice) => notice.customType === PYTHON_STATE_TYPE);
+	/** Queues a notice sent after a compaction: persisted at once when idle, at turn end during a run. */
+	const sendDeferredNotice = (customType: PendingNotice["customType"], content: string) => {
+		const notice: PendingNotice = { customType, content, id: randomUUID(), timestamp: Date.now(), sent: false };
+		pendingNotices.push(notice);
+		pi.sendMessage({ customType, content, display: false, details: { noticeId: notice.id } }, { triggerTurn: false });
 	};
 	const onLost = (error: Error) => {
 		unannouncedStateLoss = error.message;
@@ -251,7 +267,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 						start, end, summary, branch, projection,
 						currentEntryId: turn.id,
 						toolName: IPYTHON_TOOL_NAME,
-						...stateNoticePlacement(projection),
+						...noticePlacement(projection),
 					});
 					stagedCollapses.set(turn.id, { toolCallId, assistantEntryId: turn.id, start, end, summary, fingerprint: span.fingerprint });
 					return Promise.resolve(collapseReceipt(span));
@@ -291,7 +307,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 	);
 
 	pi.on("session_start", (event, ctx) => {
-		pendingStateNotice = undefined;
+		pendingNotices = [];
 		stagedCollapses.clear();
 		contextPressure.rearm();
 		cellTags.reset();
@@ -422,7 +438,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 				projection,
 				currentEntryId: staged.assistantEntryId,
 				toolName: IPYTHON_TOOL_NAME,
-				...stateNoticePlacement(projection),
+				...noticePlacement(projection),
 			});
 			if (span.fingerprint === staged.fingerprint) return collapseDrafts(span);
 			reason = "the span changed after it was staged";
@@ -439,6 +455,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 	// Python state follows the Kernel, not the conversation: on a branch switch the user decides whether it still fits.
 	pi.on("session_tree", async (_event, ctx) => {
 		voidPendingStateNotice();
+		// pi stored it on the branch left behind (a switch waits for idle), where it stays true: it is not voided.
+		pendingNotices = pendingNotices.filter((notice) => notice.customType !== COMPACTED_CELLS_TYPE);
 		stagedCollapses.clear();
 		if (!kernel?.isRunning) return;
 		const choice = ctx.mode === "tui" && ctx.hasUI
@@ -455,9 +473,18 @@ export default function piIpython(pi: ExtensionAPI): void {
 			pi.sendMessage({ customType: BRANCH_NOTICE_TYPE, content: BRANCH_NOTICE, display: false }, { deliverAs: "nextTurn" });
 		}
 	});
-	// Compaction summarises the conversation, but the Kernel keeps its namespace: tell the model what survived.
-	pi.on("session_compact", async (event) => {
+	// Compaction summarises the conversation, but the Kernel keeps its namespace: tell the model what survived. Then name
+	// the Cells it summarized, which original() still reads, whether or not a Kernel runs.
+	pi.on("session_compact", async (event, ctx) => {
 		if (event.reason === "manual") notices.afterManualCompaction();
+		const { enabled, collapse } = config.contextManagement;
+		const tags = enabled && collapse
+			? compactedTags(ctx.sessionManager.getBranch(), IPYTHON_TOOL_NAME)
+			: [];
+		await sendPythonStateNotice();
+		if (tags.length > 0) sendDeferredNotice(COMPACTED_CELLS_TYPE, compactedCellsNotice(tags));
+	});
+	const sendPythonStateNotice = async () => {
 		const current = kernel;
 		if (!current?.isRunning) return;
 		// `pi`, `outline` (when its package is installed), and the prelude's names are re-created by the bootstrap,
@@ -468,56 +495,62 @@ export default function piIpython(pi: ExtensionAPI): void {
 		const names = listed?.filter((name) => !bootstrapNames.has(name)) ?? null;
 		// A failed listing still gets a notice, unless the Kernel stopped meanwhile.
 		if (names === null && !(kernel === current && current.isRunning)) return;
-		pendingStateNotice = { content: pythonStateNotice(names), id: randomUUID(), timestamp: Date.now(), sent: false };
-		// Persist immediately when idle; during a run pi defers this until turn-end.
-		pi.sendMessage(
-			{ customType: PYTHON_STATE_TYPE, content: pendingStateNotice.content, display: false, details: { noticeId: pendingStateNotice.id } },
-			{ triggerTurn: false },
-		);
-	});
+		sendDeferredNotice(PYTHON_STATE_TYPE, pythonStateNotice(names));
+	};
 	pi.on("session_compact_failed", (event) => {
 		if (event.reason === "manual") notices.afterManualCompaction();
 	});
 	pi.on("context", (event, ctx) => {
 		// A notice its Kernel did not outlive must not claim that Python state persisted.
 		const messages = event.messages.filter((m) =>
-			!isCancelledBackgroundNotice(m) && !voidedStateNotices.has(stateNoticeId(m) ?? ""));
+			!isCancelledBackgroundNotice(m) && !voidedNotices.has(deferredNoticeId(m) ?? ""));
 		let changed = messages.length !== event.messages.length;
 		let projection: readonly ProjectedSessionEntry[] | undefined;
 		const currentProjection = () => (projection ??= ctx.sessionManager.buildSessionProjection().entries);
+		// Make deferred notices visible to continuations and overflow retries without steering another turn. Notices a
+		// request carries first follow its last message; they share that anchor, in send order.
+		pendingNotices = pendingNotices.filter((notice) => !messages.some((m) => deferredNoticeId(m) === notice.id));
+		const anchor = pendingNotices.some((notice) => !stateNoticeAnchors.has(notice.id))
+			? anchorAfter(messages, currentProjection())
+			: undefined;
+		for (const notice of pendingNotices) {
+			notice.sent = true;
+			if (anchor && !stateNoticeAnchors.has(notice.id)) {
+				stateNoticeAnchors.set(notice.id, anchor);
+				unsavedAnchors.add(notice.id);
+			}
+			messages.push({
+				role: "custom" as const,
+				customType: notice.customType,
+				content: notice.content,
+				display: false,
+				details: { noticeId: notice.id },
+				timestamp: notice.timestamp,
+			});
+			changed = true;
+		}
 		// pi persists a deferred notice at turn end, after that turn's messages: put it back where requests carried it,
-		// or after what now stands in for that message once a Collapse omitted it.
+		// or after what now stands in for that message once a Collapse omitted it. Notices with the same anchor keep
+		// their order.
 		for (const [id, anchor] of stateNoticeAnchors) {
-			const at = messages.findIndex((m) => stateNoticeId(m) === id);
+			const at = messages.findIndex((m) => deferredNoticeId(m) === id);
 			if (at < 0) continue;
-			const after = anchorIndex(messages, anchor, currentProjection);
-			if (after < 0 || after + 1 >= at) continue;
+			let after = anchorIndex(messages, anchor, currentProjection);
+			if (after < 0) continue;
+			while (after + 1 < at && sharesAnchor(messages[after + 1]!, anchor)) after++;
+			if (after + 1 >= at) continue;
 			messages.splice(after + 1, 0, ...messages.splice(at, 1));
 			changed = true;
 		}
-		const notice = pendingStateNotice;
-		if (!notice || messages.some((m) => stateNoticeId(m) === notice.id)) {
-			pendingStateNotice = undefined;
-			return changed ? { messages } : undefined;
-		}
-		// Make the deferred notice visible to continuations and overflow retries without steering another turn.
-		notice.sent = true;
-		const anchor = stateNoticeAnchors.has(notice.id) ? undefined : anchorAfter(messages, currentProjection());
-		if (anchor) {
-			stateNoticeAnchors.set(notice.id, anchor);
-			unsavedAnchors.add(notice.id);
-		}
-		return { messages: [...messages, {
-			role: "custom" as const,
-			customType: PYTHON_STATE_TYPE,
-			content: notice.content,
-			display: false,
-			details: { noticeId: notice.id },
-			timestamp: notice.timestamp,
-		}] };
+		return changed ? { messages } : undefined;
 	});
+	/** Whether `m` is a deferred notice placed at `anchor`. */
+	const sharesAnchor = (m: Parameters<typeof deferredNoticeId>[0], anchor: NoticeAnchor) => {
+		const other = stateNoticeAnchors.get(deferredNoticeId(m) ?? "");
+		return other !== undefined && other.key === anchor.key && other.occurrence === anchor.occurrence;
+	};
 	pi.on("session_shutdown", async () => {
-		pendingStateNotice = undefined;
+		pendingNotices = [];
 		notices.drop();
 		await kernel?.shutdown();
 		kernel = undefined;
@@ -566,9 +599,26 @@ function pythonStateNotice(names: string[] | null): string {
 	return `${base}${filtered}${detail}${omittedText(names.length - listed.length)}`;
 }
 
-/** The id of the Python-state notice a message carries, if it is one. */
-function stateNoticeId(m: { role: string; customType?: string; details?: unknown }): string | undefined {
-	return m.role === "custom" && m.customType === PYTHON_STATE_TYPE ? (m.details as { noticeId?: string } | undefined)?.noticeId : undefined;
+/** A notice sent after a compaction that pi has not persisted yet. */
+interface PendingNotice {
+	customType: typeof PYTHON_STATE_TYPE | typeof COMPACTED_CELLS_TYPE;
+	content: string;
+	id: string;
+	timestamp: number;
+	/** Whether a request has carried it. */
+	sent: boolean;
+}
+
+/** The id of the deferred notice (Python-state or Compacted-Cells) a message carries, if it is one. */
+function deferredNoticeId(m: { role: string; customType?: string; details?: unknown }): string | undefined {
+	return m.role === "custom" && (m.customType === PYTHON_STATE_TYPE || m.customType === COMPACTED_CELLS_TYPE)
+		? (m.details as { noticeId?: string } | undefined)?.noticeId
+		: undefined;
+}
+
+/** What a deferred notice is, in Collapse errors. */
+function noticeDescription(customType: string): string {
+	return customType === COMPACTED_CELLS_TYPE ? "a Compacted-Cells notice" : "a Python-state notice";
 }
 
 const KEEP_KERNEL = "Keep Kernel";

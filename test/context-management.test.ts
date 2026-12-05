@@ -141,7 +141,8 @@ test("usage() reports unknown tokens right after compaction", async () => {
 });
 
 test("in a growing session the notice reaches the provider once, before auto-compaction", async () => {
-	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
+	// Above the roughly 2,000 tokens left after compaction, notices included, so the re-armed notice stays quiet.
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2100 }) });
 	autoCompact(h, 500); // trigger 4500
 	const requests = play(h, [...Array.from({ length: 6 }, () => bulky(500)), "a = 1", "b = 2"]);
 	await h.session.prompt("go");

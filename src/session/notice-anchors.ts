@@ -1,5 +1,6 @@
-// Python-state notices pi defers during a run are carried at the end of the next request, but pi stores them at turn end,
-// after that turn's messages. The `context` hook puts each one back after the message it followed (its anchor). A
+// Notices sent after a compaction (Python-state and Compacted-Cells notices) that pi defers during a run are carried at
+// the end of the next request, but pi stores them at turn end, after that turn's messages. The `context` hook puts each
+// one back after the message it followed (its anchor); notices of one compaction share an anchor and keep their order. A
 // Collapse can omit that message (ADR 0009); the notice then follows the nearest message still visible before it, which
 // is the Collapse header when the anchor was inside the span.
 

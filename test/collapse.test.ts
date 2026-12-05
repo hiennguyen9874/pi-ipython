@@ -530,6 +530,8 @@ const stopCompacting = (harness: Harness) => harness.session.settingsManager.app
 
 /** The index of the message in a request that carries the Python-state notice. */
 const stateNoticeAt = (messages: Message[]) => messages.findIndex((m) => JSON.stringify(m).includes("[python-state]"));
+/** The index of the message in a request that carries the Compacted-Cells notice. */
+const compactedNoticeAt = (messages: Message[]) => messages.findIndex((m) => JSON.stringify(m).includes("[compacted-cells]"));
 
 test("pi compaction after a Collapse summarizes the projection, and the Python-state notice lands after the last Cell", async () => {
 	h = await harness();
@@ -588,7 +590,9 @@ test("a deferred Python-state notice stays in place when the Cell it followed is
 	await h.session.prompt("go");
 	const results = entries(h).slice(before).flatMap((e) => e.type === "message" && e.message.role === "toolResult" ? [e.message] : []);
 	expect(visibleTags(carried)).toEqual([2]);
-	expect(stateNoticeAt(carried)).toBe(carried.length - 1);
+	// The Compacted-Cells notice for c1 follows the Python-state notice at the same anchor.
+	expect(stateNoticeAt(carried)).toBe(carried.length - 2);
+	expect(compactedNoticeAt(carried)).toBe(carried.length - 1);
 
 	// pi stored the notice after c3's turn, but the model saw it between c2 and c3: c2-c3 crosses it.
 	expect(untagged(results[3]!)).toBe("ContextError: The span c2-c3 holds a Python-state notice, which a Collapse may not summarize");
@@ -618,7 +622,8 @@ test("a deferred Python-state notice stays in place when the Cell it followed is
 		const at = stateNoticeAt(messages);
 		expect(messages.filter((m) => JSON.stringify(m).includes("[python-state]"))).toHaveLength(1);
 		expect(headers([messages[at - 1]!])[0]).toMatch(/^\[collapsed c2\]\n/);
-		expect(headers([messages[at + 1]!])[0]).toMatch(/^\[collapsed c3-c4\]\n/);
+		expect(compactedNoticeAt(messages)).toBe(at + 1);
+		expect(headers([messages[at + 2]!])[0]).toMatch(/^\[collapsed c3-c4\]\n/);
 	};
 	const { next: collapsed } = await run(h, "1");
 	placed(collapsed);

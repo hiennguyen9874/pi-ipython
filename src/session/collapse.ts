@@ -14,6 +14,9 @@ import { BACKGROUND_NOTICE_TYPE } from "./background-notices.ts";
 import { cellTagOf } from "./cell-tags.ts";
 import { COLLAPSE_COMMIT_TYPE, parseCellTag } from "./originals.ts";
 
+/** Custom type of the Compacted-Cells notice (sent by compacted-cells.ts). */
+export const COMPACTED_CELLS_TYPE = "ipython_compacted_cells";
+
 type AgentMessage = ProjectedSessionEntry["messages"][number];
 type AssistantContent = AssistantMessage["content"][number] | { type: "image" };
 
@@ -177,6 +180,7 @@ function describe(message: AgentMessage, toolName: string): string {
 			: `a result of another tool (${message.toolName})`;
 		case "custom":
 			if (message.customType === "ipython_state") return "a Python-state notice";
+			if (message.customType === COMPACTED_CELLS_TYPE) return "a Compacted-Cells notice";
 			if (message.customType === "ipython_state_lost") return "a State-loss notice";
 			return `a ${message.customType} message`;
 		case "compactionSummary": return "a compaction summary";
@@ -196,15 +200,18 @@ export interface CheckInput {
 	/** The assistant entry of the turn that stages the Collapse: no span may hold it. */
 	currentEntryId: string | undefined;
 	toolName: string;
-	/** Entries a Python-state notice follows in the model's view; pi may store the notice later (deferred notices). */
-	stateNoticeAnchors?: ReadonlySet<string>;
-	/** Stored Python-state notices the model sees at their anchor instead: only the anchor counts for them. */
-	movedStateNotices?: ReadonlySet<string>;
+	/**
+	 * Entries a notice sent after compaction follows in the model's view, with what that notice is ("a Python-state
+	 * notice"); pi may store the notice later (deferred notices).
+	 */
+	noticeAnchors?: ReadonlyMap<string, string>;
+	/** Stored notices the model sees at their anchor instead: only the anchor counts for them. */
+	movedNotices?: ReadonlySet<string>;
 }
 
 /** Checks a Collapse against the projection, widening its ends to whole turns and earlier spans. Throws CollapseError. */
 export function checkCollapse(
-	{ start, end, summary, branch, projection, currentEntryId, toolName, stateNoticeAnchors = new Set(), movedStateNotices = new Set() }: CheckInput,
+	{ start, end, summary, branch, projection, currentEntryId, toolName, noticeAnchors = new Map(), movedNotices = new Set() }: CheckInput,
 ): CheckedSpan {
 	if (summary.trim() === "") throw new CollapseError("The summary is empty: write what later turns need from the span");
 	if (summary.length > SUMMARY_MAX_CHARS) {
@@ -212,7 +219,7 @@ export function checkCollapse(
 	}
 
 	const records = collapseRecords(branch);
-	const shown = projection.filter((p) => !movedStateNotices.has(p.sourceEntry.id));
+	const shown = projection.filter((p) => !movedNotices.has(p.sourceEntry.id));
 	const all = units(shown, records, toolName, currentEntryId);
 	const visible = new Set(projection.map((p) => p.sourceEntry.id));
 	const locate = (n: number, which: "start" | "end") => {
@@ -244,8 +251,9 @@ export function checkCollapse(
 
 	// A notice that follows an entry before the span's last one sits inside the span as the model sees it.
 	const spanEntryIds = [...new Set(span.flatMap((u) => u.items.map((t) => t.entry.id)))];
-	if (spanEntryIds.slice(0, -1).some((id) => stateNoticeAnchors.has(id))) {
-		throw new CollapseError(`The span c${start}-c${end} holds a Python-state notice, which a Collapse may not summarize`);
+	const crossed = spanEntryIds.slice(0, -1).find((id) => noticeAnchors.has(id));
+	if (crossed !== undefined) {
+		throw new CollapseError(`The span c${start}-c${end} holds ${noticeAnchors.get(crossed)}, which a Collapse may not summarize`);
 	}
 
 	const spanUnits = span as SpanUnit[];

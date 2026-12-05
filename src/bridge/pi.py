@@ -278,9 +278,9 @@ class _Context:
         A span may hold only your finished turns that call ``ipython``, their Cell results, Background-command
         notices and earlier Collapse headers. Raises ContextError, staging nothing, for an unknown tag, a tag pi
         compaction already summarized, a start after the end, a span holding anything else (a user message, a
-        State-loss or Python-state notice, another tool's call, the current turn), a summary over about 2,000
-        characters, header plus summary longer than half of the span's text as now visible, or a second Collapse staged
-        in the same turn.
+        State-loss, Python-state or Compacted-Cells notice, another tool's call, the current turn), a summary over
+        about 2,000 characters, header plus summary longer than half of the span's text as now visible, or a second
+        Collapse staged in the same turn.
         """
         return await _context_call({
             "type": "pi.context.collapse",
