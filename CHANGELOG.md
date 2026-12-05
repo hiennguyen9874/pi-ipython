@@ -4,6 +4,8 @@
 
 ### Added
 
+- Opt-in `contextManagement` config (#110, part of #109): with `enabled`, the model gets a one-off Context-pressure notice when pi's context estimate reaches `noticeThreshold` tokens (default 100,000; never at or above pi's compaction trigger, re-armed after compaction or a known estimate below the count), and `await pi.context.usage()` reports the token estimate, context window, compaction trigger and threshold. The `ipython` description gets one hint line. `collapse`, `list` and `meter` are accepted but not used yet. Off by default; a session that never enabled it sends the same requests as before.
+
 - Experimental `outline(path)` (#69): add `tree-sitter-language-pack` to `python.packages` and every Kernel binds `outline`, which returns a source file's line count, imports, constants, types, classes with methods, and functions, with signatures and 1-based line ranges (one range for the whole imports block). In uv mode the system prompt tells the model to outline a large source file before reading only the lines it needs, and leaves the package out of its package list. Off unless the package is installed.
 
 ## [0.5.1] - 2026-11-29

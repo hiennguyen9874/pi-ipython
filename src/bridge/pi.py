@@ -16,7 +16,10 @@ from typing import Any
 
 from rlm import repl as _repl
 
-__all__ = ["ModelCallError", "ToolError", "ask", "classify", "describe", "describe_namespace", "search", "tool", "tools"]
+__all__ = [
+    "ContextError", "ModelCallError", "ToolError", "ask", "classify", "context", "describe", "describe_namespace",
+    "search", "tool", "tools",
+]
 
 
 class ToolError(RuntimeError):
@@ -35,6 +38,11 @@ class ModelCallError(RuntimeError):
     """A Model call failed: turned off, classifier unset, model or classifier not found or without credentials,
     per-Cell limit reached, provider error, aborted, or called after its Cell ended. Carries the provider's error text when there is one.
     """
+
+
+class ContextError(RuntimeError):
+    """A ``pi.context`` call failed: the feature is turned off (``contextManagement.enabled: false``) or the call
+    was made after its originating Cell ended."""
 
 
 async def ask(prompt: str, *, system: str | None = None, images: list | None = None) -> str:
@@ -217,3 +225,27 @@ async def _send(data: dict[str, Any], ended: Exception) -> dict[str, Any]:
     if context is None or context[0].is_set():
         raise ended
     return await _repl.host_request(data)
+
+
+class _Context:
+    """Your context: how full it is. Async only; every call raises ContextError when the feature is turned off."""
+
+    async def usage(self) -> dict[str, Any]:
+        """The context's size now, as ``{"tokens", "context_window", "compaction_trigger", "notice_threshold"}``.
+
+        ``tokens`` is pi's estimate of the context, or None while it is unknown (for example right after
+        compaction); the estimate does not yet count the running Cell's own output. ``compaction_trigger`` is the
+        token count above which pi compacts automatically, or None when auto-compaction is off.
+        ``notice_threshold`` is the count at which the one-off Context-pressure notice fires.
+        """
+        return await _context_call({"type": "pi.context.usage"})
+
+
+context = _Context()
+
+
+async def _context_call(data: dict[str, Any]) -> Any:
+    reply = await _send(data, ContextError("pi.context calls are only allowed while their originating Cell runs"))
+    if reply.get("status") == "ok":
+        return reply.get("result")
+    raise ContextError(str(reply.get("error") or f"{data['type']} failed"))

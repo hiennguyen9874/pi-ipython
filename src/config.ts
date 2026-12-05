@@ -43,7 +43,21 @@ export interface PiIpythonConfig {
 		maxOutputTokens: number;
 		thinking: ModelThinkingLevel;
 	};
+	/**
+	 * Opt-in context management (ADR 0009): a Context-pressure notice and `pi.context`. `noticeThreshold` is an absolute
+	 * token count. `collapse`, `list` and `meter` are not used yet; `list` needs `collapse`.
+	 */
+	contextManagement: {
+		enabled: boolean;
+		noticeThreshold: number;
+		collapse: boolean;
+		list: boolean;
+		meter: boolean;
+	};
 }
+
+/** Default `contextManagement.noticeThreshold`. */
+export const DEFAULT_NOTICE_THRESHOLD = 100_000;
 
 /** pi's sections that follow its `<rules>`, in render order: the default `systemPrompt.ipythonBefore`. */
 const DEFAULT_IPYTHON_BEFORE: readonly string[] = ["docs", "addendum", "project_context", "skills", "cwd"];
@@ -126,8 +140,13 @@ const FIELDS: Record<string, { valid: (v: unknown) => boolean; expected: string 
 		valid: (v) => THINKING_LEVELS.includes(v as ModelThinkingLevel),
 		expected: `one of ${THINKING_LEVELS.map((level) => JSON.stringify(level)).join(", ")}`,
 	},
+	"contextManagement.enabled": { valid: (v) => typeof v === "boolean", expected: "true or false" },
+	"contextManagement.noticeThreshold": { valid: isPositiveInt, expected: "a positive integer" },
+	"contextManagement.collapse": { valid: (v) => typeof v === "boolean", expected: "true or false" },
+	"contextManagement.list": { valid: (v) => typeof v === "boolean", expected: "true or false" },
+	"contextManagement.meter": { valid: (v) => typeof v === "boolean", expected: "true or false" },
 };
-const SECTIONS = new Set(["python", "output", "commandLog", "piTools", "prelude", "systemPrompt", "modelCalls"]);
+const SECTIONS = new Set(["python", "output", "commandLog", "piTools", "prelude", "systemPrompt", "modelCalls", "contextManagement"]);
 const IMPORT_EXPECTED = 'one "import …" or "from … import …" statement (absolute, without "*")';
 const PACKAGE_EXPECTED = 'a uv requirement string, not empty and not starting with "-"';
 
@@ -166,6 +185,9 @@ export function loadConfig(cwd: string, agentDir = getAgentDir(), projectTrusted
 	} else if (!projectTrusted && hasPackages(project)) {
 		warnings.push('Project "python.packages" is ignored because the project is not trusted');
 	}
+	const collapse = get("contextManagement.collapse", true);
+	const list = get("contextManagement.list", false);
+	if (list && !collapse) warnings.push('"contextManagement.list" is ignored because contextManagement.collapse is off');
 	return {
 		config: {
 			confirmEachCell: get("confirmEachCell", false),
@@ -187,6 +209,13 @@ export function loadConfig(cwd: string, agentDir = getAgentDir(), projectTrusted
 				maxPerCell: get("modelCalls.maxPerCell", 100),
 				maxOutputTokens: get("modelCalls.maxOutputTokens", 4096),
 				thinking: get<ModelThinkingLevel>("modelCalls.thinking", "off"),
+			},
+			contextManagement: {
+				enabled: get("contextManagement.enabled", false),
+				noticeThreshold: get("contextManagement.noticeThreshold", DEFAULT_NOTICE_THRESHOLD),
+				collapse,
+				list: list && collapse,
+				meter: get("contextManagement.meter", false),
 			},
 		},
 		errors,

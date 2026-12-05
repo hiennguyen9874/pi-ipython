@@ -302,7 +302,8 @@ These are the defaults:
 		"ipythonAfter": [],
 		"ipythonBefore": ["docs", "addendum", "project_context", "skills", "cwd"]
 	},
-	"modelCalls": { "enabled": false, "maxPerCell": 100, "maxOutputTokens": 4096, "thinking": "off" }
+	"modelCalls": { "enabled": false, "maxPerCell": 100, "maxOutputTokens": 4096, "thinking": "off" },
+	"contextManagement": { "enabled": false, "noticeThreshold": 100000, "collapse": true, "list": false, "meter": false }
 }
 ```
 
@@ -331,6 +332,19 @@ These are the defaults:
 | `modelCalls.maxPerCell` | `100` | Model calls allowed per Cell. The next call fails before pi-ipython sends it. Trusted projects only. |
 | `modelCalls.maxOutputTokens` | `4096` | Output-token cap for `pi.ask`. The model's own limit also applies. Trusted projects only. |
 | `modelCalls.thinking` | `"off"` | Thinking level for `pi.ask`: `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"max"`. Models without reasoning ignore it. Trusted projects only. |
+| `contextManagement.enabled` | `false` | Turns on the [Context-pressure notice](#context-management) and `pi.context.usage()`. With `false`, nothing new changes the context and every `pi.context` call raises an error. |
+| `contextManagement.noticeThreshold` | `100000` | Estimated context tokens at which the notice fires, as an absolute count. The default suits large windows: with pi's default 16,384-token reserve, a window below about 116K never reaches it, so lower the threshold for small windows. The notice never fires when the count is at or above pi's compaction trigger. |
+| `contextManagement.collapse` | `true` | Reserved for model-driven Collapse. Has no effect yet. Applies only with `contextManagement.enabled`. |
+| `contextManagement.list` | `false` | Reserved for `pi.context.list()`. Has no effect yet. Needs `contextManagement.collapse`; with `collapse` off, pi-ipython warns and ignores it. |
+| `contextManagement.meter` | `false` | Reserved for a per-Cell usage line. Has no effect yet. |
+
+### Context management
+
+Off by default. Set `contextManagement.enabled: true` to turn it on in global or project config (project values win). A session that never enabled it sends the same requests as before.
+
+- **Context-pressure notice.** When pi's estimate of the context reaches `contextManagement.noticeThreshold` tokens, the model gets one notice that tells it to keep data in Python state and print less. It never fires when the count is at or above pi's compaction trigger, which is `contextWindow - reserveTokens` from pi's effective settings (including per-model `reserveTokens` overrides), or the context window when compaction is off. It is skipped while the estimate is unknown, and fires again after a compaction or after a known estimate below the count. Delivery is best-effort: pi checks compaction after the turn ends and before the next request, so a single Cell that jumps past both counts is compacted before the model sees the notice.
+- **`await pi.context.usage()`** returns `{"tokens", "context_window", "compaction_trigger", "notice_threshold"}`. `tokens` is `None` while the estimate is unknown (for example right after compaction), and `compaction_trigger` is `None` when compaction is off. With the feature off, every `pi.context` call raises `pi.ContextError`.
+- The `ipython` description gets one hint line about `pi.context` while the feature is on.
 
 ### Background-command notices
 

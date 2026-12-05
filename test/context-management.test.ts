@@ -1,0 +1,281 @@
+import { type Context, type FauxResponseStep, fauxAssistantMessage, fauxToolCall, getCurrentTools, getSystemMessageText } from "@earendil-works/pi-ai";
+import type { ExtensionFactory, SessionEntry } from "@earendil-works/pi-coding-agent";
+import { createHash } from "node:crypto";
+import { afterEach, expect, test } from "vitest";
+import { loadConfig } from "../src/config.ts";
+import { CONTEXT_PRESSURE_TYPE } from "../src/session/context-pressure.ts";
+import { createHarness, type Harness, resultText, writeConfigs } from "./harness.ts";
+
+let h: Harness | undefined;
+afterEach(async () => {
+	await h?.dispose();
+	h = undefined;
+});
+
+// The system prompt and tools put the first request at about 1,300 tokens.
+const WINDOW = 5000;
+const SMALL_WINDOW = [{ id: "faux-1", contextWindow: WINDOW }];
+
+const enabled = (contextManagement: Record<string, unknown> = {}) => (dirs: { cwd: string; agentDir: string }) =>
+	writeConfigs(dirs, { contextManagement: { enabled: true, ...contextManagement } });
+
+/** Print about `tokens` tokens: the faux provider estimates one token per four characters. */
+const bulky = (tokens: number) => `print("x" * ${tokens * 4})`;
+
+interface Request {
+	system: string;
+	description: string;
+	/** The messages as sent: providers do not receive timestamps. */
+	messages: string;
+}
+
+/**
+ * Scripted model: the next Cell for each request that carries the `ipython` tool, then "done". Summary requests
+ * (no tools) get a summary; they are not recorded.
+ */
+function play(harness: Harness, codes: string[], summary = "Summary.") {
+	const requests: Request[] = [];
+	const remaining = [...codes];
+	const step: FauxResponseStep = (context: Context) => {
+		const tool = getCurrentTools(context.messages).find((t) => t.name === "ipython");
+		if (!tool) return fauxAssistantMessage(summary);
+		requests.push({
+			system: getSystemMessageText(context.messages.find((m) => m.role === "system")!).replaceAll(harness.cwd, "<cwd>"),
+			description: tool.description,
+			messages: JSON.stringify(context.messages.filter((m) => m.role !== "system"), (key, value) =>
+				["timestamp", "durationMs", "api"].includes(key) ? undefined : value).replace(/tool:\d+:\w+/g, "tool"),
+		});
+		const code = remaining.shift();
+		return code === undefined
+			? fauxAssistantMessage("done")
+			: fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" });
+	};
+	harness.setResponses(Array.from({ length: 80 }, () => step));
+	return requests;
+}
+
+/** What a request carried, compact enough to compare and report. */
+const digest = (requests: Request[]) => requests.map((r) => createHash("sha1").update(JSON.stringify(r)).digest("hex"));
+
+const notices = (harness: Harness): SessionEntry[] =>
+	harness.session.sessionManager.getBranch().filter((e) => e.type === "custom_message" && e.customType === CONTEXT_PRESSURE_TYPE);
+const compactions = (harness: Harness) => harness.session.sessionManager.getBranch().filter((e) => e.type === "compaction");
+const NOTICE = "[context-pressure]";
+
+/** Auto-compaction at `WINDOW - reserve` tokens; keeps almost nothing so a small session compacts. */
+function autoCompact(harness: Harness, reserve: number, extra: object = {}): void {
+	harness.session.settingsManager.applyOverrides({ compaction: { enabled: true, reserveTokens: reserve, keepRecentTokens: 1, ...extra } });
+}
+
+test("with the feature off, requests are unchanged and pi.context raises a feature-off error", async () => {
+	const session = ["a = 1", bulky(900), bulky(900), bulky(900)];
+	h = await createHarness({ fauxModels: SMALL_WINDOW });
+	const baseline = play(h, session);
+	await h.session.prompt("go");
+	await h.dispose();
+
+	// Explicitly off, with a threshold that would fire at once if the feature were on.
+	h = await createHarness({
+		fauxModels: SMALL_WINDOW,
+		setup: (dirs) => writeConfigs(dirs, { contextManagement: { enabled: false, noticeThreshold: 1 } }),
+	});
+	const off = play(h, session);
+	await h.session.prompt("go");
+	expect(digest(off)).toEqual(digest(baseline));
+	expect(JSON.stringify(off)).not.toContain(NOTICE);
+	expect(JSON.stringify(off)).not.toContain("pi.context");
+	expect(notices(h)).toEqual([]);
+
+	const [result] = await h.runCells("try:\n    await pi.context.usage()\nexcept pi.ContextError as e:\n    print(type(e).__name__, e)");
+	expect(resultText(result!)).toContain("ContextError");
+	expect(resultText(result!)).toContain("turned off");
+});
+
+test("usage() returns the estimate, the window, pi's compaction trigger and the notice threshold", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
+	const usage = "import json; print(json.dumps(await pi.context.usage()))";
+	// The harness disables compaction: no trigger.
+	const [first] = await h.runCells(usage);
+	expect(JSON.parse(resultText(first!))).toEqual({
+		tokens: expect.any(Number),
+		context_window: WINDOW,
+		compaction_trigger: null,
+		notice_threshold: 2000,
+	});
+	expect(JSON.parse(resultText(first!)).tokens).toBeGreaterThan(0);
+
+	autoCompact(h, 500);
+	const [second] = await h.runCells(usage);
+	expect(JSON.parse(resultText(second!)).compaction_trigger).toBe(WINDOW - 500);
+	autoCompact(h, 500, { modelOverrides: { "faux/faux-1": { reserveTokens: 1000 } } });
+	const [third] = await h.runCells(usage);
+	expect(JSON.parse(resultText(third!)).compaction_trigger).toBe(WINDOW - 1000);
+});
+
+// Zeroes assistant usage, so pi cannot estimate the context from a provider report after a compaction.
+const withoutUsage: ExtensionFactory = (pi) => {
+	pi.on("message_end", (event) => {
+		if (event.message.role !== "assistant") return;
+		return { message: { ...event.message, usage: { ...event.message.usage, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 } } };
+	});
+};
+
+test("usage() reports unknown tokens right after compaction", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, extensions: [withoutUsage], setup: enabled() });
+	await h.runCells(bulky(200));
+	h.session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
+	h.setResponses([fauxAssistantMessage("Summary."), fauxAssistantMessage("Prefix.")]);
+	await h.session.compact();
+	const [result] = await h.runCells("print((await pi.context.usage())['tokens'])");
+	expect(resultText(result!)).toBe("None");
+});
+
+test("in a growing session the notice reaches the provider once, before auto-compaction", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
+	autoCompact(h, 500); // trigger 4500
+	const requests = play(h, [...Array.from({ length: 6 }, () => bulky(500)), "a = 1", "b = 2"]);
+	await h.session.prompt("go");
+
+	const branch = h.session.sessionManager.getBranch();
+	const notice = notices(h);
+	expect(notice).toHaveLength(1);
+	expect(compactions(h)).toHaveLength(1);
+	expect(branch.indexOf(notice[0]!)).toBeLessThan(branch.indexOf(compactions(h)[0]!));
+	const first = requests.findIndex((r) => r.messages.includes(NOTICE));
+	expect(first).toBeGreaterThan(0);
+	// Keep data in Python state and print less: what the notice tells the model.
+	const text = (notice[0] as { content: string }).content;
+	expect(text).toContain("print only what you need");
+	expect(text).not.toMatch(/collapse/i);
+	// Before the notice, nothing had crossed the threshold: it names the estimate that did.
+	expect(requests[first - 1]!.messages).not.toContain(NOTICE);
+});
+
+test("the notice does not fire when the count is at or above pi's compaction trigger", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 4500 }) });
+	autoCompact(h, 500); // trigger 4500: the count equals it
+	play(h, Array.from({ length: 8 }, () => bulky(500)));
+	await h.session.prompt("go");
+	expect(notices(h)).toEqual([]);
+	expect(compactions(h).length).toBeGreaterThan(0);
+});
+
+test("a per-model reserveTokens override that lowers the trigger silences the notice", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2700 }) });
+	// The ordinary trigger, 4500, would leave room for the notice; this model's trigger is 2500, and the
+	// estimates are about 2,460 and then 2,980 tokens.
+	autoCompact(h, 500, { modelOverrides: { "faux/faux-1": { reserveTokens: WINDOW - 2500 } } });
+	play(h, Array.from({ length: 5 }, () => bulky(500)));
+	await h.session.prompt("go");
+	expect(notices(h)).toEqual([]);
+	expect(compactions(h).length).toBeGreaterThan(0);
+});
+
+test("with compaction disabled the notice only needs the count below the context window", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
+	play(h, [bulky(500), bulky(500), bulky(500), bulky(500)]);
+	await h.session.prompt("go");
+	expect(notices(h)).toHaveLength(1);
+
+	await h.dispose();
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: WINDOW }) });
+	play(h, [bulky(1500), bulky(1500), bulky(1500)]);
+	await h.session.prompt("go");
+	expect(notices(h)).toEqual([]);
+});
+
+test("a Cell that jumps past both the notice count and the compaction trigger is compacted before the model sees a notice", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
+	autoCompact(h, 500);
+	const requests = play(h, ["a = 1", bulky(4000), "b = 2"]);
+	await h.session.prompt("go");
+	// pi keeps the last big result, so it may compact once more; none of the requests carries a notice.
+	expect(compactions(h).length).toBeGreaterThan(0);
+	expect(requests.some((r) => r.messages.includes(NOTICE))).toBe(false);
+	expect(notices(h)).toEqual([]);
+});
+
+test("the notice fires again after a compaction even when the first known estimate is already above the count", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 1800 }) });
+	const requests = play(h, [bulky(300), bulky(300), bulky(100), bulky(100)]);
+	await h.session.prompt("go");
+	// One notice, and not a second while the estimate stays above the count.
+	expect(notices(h)).toHaveLength(1);
+
+	h.session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
+	h.setResponses([fauxAssistantMessage("S".repeat(4000)), fauxAssistantMessage("Prefix.")]);
+	await h.session.compact();
+	// The summary alone is above the count.
+	const after = play(h, ["c = 1", "d = 2"]);
+	await h.session.prompt("again");
+	expect(notices(h).length).toBe(2);
+	expect(after.filter((r) => r.messages.includes(NOTICE)).length).toBeGreaterThan(0);
+	expect(requests.length).toBeGreaterThan(0);
+});
+
+test("the notice fires again after a known estimate below the count, and not twice without one", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
+	play(h, [bulky(300), bulky(300), bulky(300), bulky(300), bulky(300)]);
+	await h.session.prompt("first");
+	expect(notices(h)).toHaveLength(1);
+
+	// Back to before the first prompt: the next estimates are small and known.
+	const start = h.session.sessionManager.getEntries().find((e) => e.type === "message" && e.message.role === "user")!;
+	await h.session.navigateTree(start.id);
+	play(h, ["a = 1"]);
+	await h.session.prompt("second");
+	expect(notices(h)).toEqual([]);
+	play(h, [bulky(300), bulky(300), bulky(300), bulky(300)]);
+	await h.session.prompt("third");
+	expect(notices(h)).toHaveLength(1);
+});
+
+test("the notice is skipped while the estimate is unknown", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, extensions: [withoutUsage], setup: enabled({ noticeThreshold: 200 }) });
+	play(h, [bulky(300)]);
+	await h.session.prompt("go");
+	expect(notices(h)).toHaveLength(1);
+	h.session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
+	h.setResponses([fauxAssistantMessage("S".repeat(4000)), fauxAssistantMessage("Prefix.")]);
+	await h.session.compact();
+	// Assistant usage is zeroed, so the estimate stays unknown after the compaction: nothing fires.
+	play(h, ["a = 1", "b = 2"]);
+	await h.session.prompt("again");
+	expect(notices(h)).toHaveLength(1);
+});
+
+test("the tool description gets one hint line only when the feature is on, and it stays fixed for the run", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
+	const on = play(h, ["a = 1", bulky(400), bulky(400), bulky(400)]);
+	await h.session.prompt("go");
+	expect(new Set(on.map((r) => r.description)).size).toBe(1);
+	expect(new Set(on.map((r) => r.system)).size).toBe(1);
+	expect(on[0]!.description.split("pi.context")).toHaveLength(3); // the hint line names it twice
+	expect(on[0]!.description).toContain("help(pi.context)");
+	expect(on[0]!.system).not.toContain("pi.context");
+	await h.dispose();
+
+	h = await createHarness({ fauxModels: SMALL_WINDOW });
+	const off = play(h, ["a = 1"]);
+	await h.session.prompt("go");
+	expect(off[0]!.description).not.toContain("pi.context");
+	expect(off[0]!.system).toBe(on[0]!.system);
+});
+
+test("contextManagement merges global then project, validates values, and ignores list without collapse", async () => {
+	h = await createHarness({
+		setup: (dirs) => writeConfigs(dirs,
+			{ contextManagement: { enabled: true, noticeThreshold: 5000, meter: true } },
+			{ contextManagement: { noticeThreshold: 7000, collapse: false, list: true } }),
+	});
+	const loaded = loadConfig(h.cwd, h.agentDir);
+	expect(loaded.config.contextManagement).toEqual({ enabled: true, noticeThreshold: 7000, collapse: false, list: false, meter: true });
+	expect(loaded.errors).toEqual([]);
+	expect(loaded.warnings).toEqual(['"contextManagement.list" is ignored because contextManagement.collapse is off']);
+
+	await h.dispose();
+	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { contextManagement: { enabled: "yes", noticeThreshold: 0, bogus: 1 } }) });
+	const bad = loadConfig(h.cwd, h.agentDir);
+	expect(bad.errors).toHaveLength(3);
+	expect(bad.config.contextManagement).toEqual({ enabled: false, noticeThreshold: 100_000, collapse: true, list: false, meter: false });
+});

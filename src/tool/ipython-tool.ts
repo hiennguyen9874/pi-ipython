@@ -144,6 +144,8 @@ export interface IpythonToolOptions {
 	startModelCalls?: (ctx: ExtensionToolContext, signal: AbortSignal | undefined, onChange: () => void) => CellModelCalls;
 	/** Guidance for available Model calls, or undefined when none are available. */
 	describeModelCalls?: () => string | undefined;
+	/** The hint line for `pi.context`, fixed for the run, or undefined when the feature is off. */
+	describeContext?: () => string | undefined;
 }
 
 /** The State-loss notice as a Cell's error result; a Cell that did not run says so. */
@@ -458,6 +460,7 @@ export function createIpythonTool({
 	describePiTools,
 	startModelCalls,
 	describeModelCalls,
+	describeContext,
 }: IpythonToolOptions): ToolDefinition<typeof ipythonSchema, IpythonToolDetails> {
 	const description =
 		"Run Python code in a persistent Python Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end, with the full text saved to a Spill file. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result.";
@@ -474,7 +477,7 @@ export function createIpythonTool({
 		// Other active tools are there only for Bridged calls: the model sees only ipython.
 		prepareLoadout: (loadout) => {
 			// The Model-call paragraph does not depend on callable Pi tools.
-			const guidance = [describeModelCalls?.(), describePiTools?.(loadout)].filter((text) => text !== undefined);
+			const guidance = [describeModelCalls?.(), describePiTools?.(loadout), describeContext?.()].filter((text) => text !== undefined);
 			return {
 				...(guidance.length === 0 ? {} : { descriptions: { [IPYTHON_TOOL_NAME]: [description, ...guidance].join("\n\n") } }),
 				hiddenDeclarations: loadout.declared.map((tool) => tool.name).filter((name) => name !== IPYTHON_TOOL_NAME),

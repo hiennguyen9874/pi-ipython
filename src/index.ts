@@ -11,9 +11,17 @@ import { ensureKernelPython, kernelPathEnv, resolveProjectPython, RUNTIME_SRC_DI
 import { KernelClient } from "./kernel/client.ts";
 import { hostJournalPath, reapDeadHosts } from "./kernel/orphans.ts";
 import { isOutlinePackage } from "./kernel/packages.ts";
-import { extendSystemPrompt, modelCallsSection, piToolsSection } from "./prompt/system-prompt.ts";
+import { CONTEXT_HINT_LINE, extendSystemPrompt, modelCallsSection, piToolsSection } from "./prompt/system-prompt.ts";
 import { preludeNames } from "./kernel/prelude.ts";
 import { BackgroundNotices, isCancelledBackgroundNotice } from "./session/background-notices.ts";
+import {
+	CONTEXT_OFF_ERROR,
+	CONTEXT_PRESSURE_TYPE,
+	ContextPressure,
+	contextPressureNotice,
+	contextSnapshot,
+	PI_CONTEXT_USAGE_REQUEST,
+} from "./session/context-pressure.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME, kernelBootstrapCode, STATE_LOST_NOTICE } from "./tool/ipython-tool.ts";
 
 export { STATE_LOST_NOTICE };
@@ -72,6 +80,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 	const hostHandlers = notices.hostHandlers;
 
 	const getOutputLimits = () => config.output;
+	/** When the one-off Context-pressure notice may fire again. */
+	const contextPressure = new ContextPressure();
 
 	const createKernel = (): KernelClient => {
 		const { source, version } = config.python;
@@ -134,6 +144,11 @@ export default function piIpython(pi: ExtensionAPI): void {
 				return cause;
 			},
 			answerHostRequest: (data, ctx, signal) => {
+				if (data.type === PI_CONTEXT_USAGE_REQUEST) {
+					const { enabled, noticeThreshold } = config.contextManagement;
+					if (!enabled) throw new Error(CONTEXT_OFF_ERROR);
+					return Promise.resolve(contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, noticeThreshold));
+				}
 				const bridged = forceExclusive();
 				const callable = new Set(ctx.tools.map((tool) => tool.name));
 				return answerHostRequest(data, bridged.filter((tool) => callable.has(tool.name)), ctx, signal, config.piTools.search);
@@ -145,6 +160,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 				const listed = config.piTools.list ? listPiTools(loadout, bridged) : undefined;
 				return [piToolsSection(config.piTools.search, config.parallelWorkPrompt), ...(listed ? [listed] : [])].join("\n\n");
 			},
+			describeContext: () => (config.contextManagement.enabled ? CONTEXT_HINT_LINE : undefined),
 			startModelCalls: (ctx, signal, onChange) => new CellModelCalls(() => config.modelCalls, ctx, signal, onChange),
 			describeModelCalls: () => {
 				const settings = config.modelCalls;
@@ -164,6 +180,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 
 	pi.on("session_start", (event, ctx) => {
 		pendingStateNotice = undefined;
+		contextPressure.rearm();
 		stateNoticeAnchors.clear();
 		// A new session's Kernel is fresh; any loss is announced below, before its first turn.
 		unannouncedStateLoss = undefined;
@@ -231,6 +248,20 @@ export default function piIpython(pi: ExtensionAPI): void {
 		}, { after: config.systemPrompt.ipythonAfter, before: config.systemPrompt.ipythonBefore });
 		return { systemPrompt, ...(message ? { message } : {}) };
 	});
+	// The Context-pressure notice rides on the turn boundary: new content only, appended after the turn's messages.
+	// Pi checks compaction after this handler, so a turn that jumps past the compaction trigger skips the notice.
+	pi.on("turn_end", (event, ctx) => {
+		const { enabled, noticeThreshold } = config.contextManagement;
+		if (!enabled || event.outcome !== "completed") return;
+		const snapshot = contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, noticeThreshold);
+		if (!contextPressure.shouldFire(snapshot)) return;
+		return {
+			entries: [
+				...event.entries,
+				{ type: "custom_message", customType: CONTEXT_PRESSURE_TYPE, content: contextPressureNotice(snapshot), display: false },
+			],
+		};
+	});
 	pi.on("agent_settled", (event) => notices.onSettled(event.aborted));
 	// Python state follows the Kernel, not the conversation: on a branch switch the user decides whether it still fits.
 	pi.on("session_tree", async (_event, ctx) => {
@@ -252,6 +283,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 	});
 	// Compaction summarises the conversation, but the Kernel keeps its namespace: tell the model what survived.
 	pi.on("session_compact", async (event) => {
+		contextPressure.rearm();
 		if (event.reason === "manual") notices.afterManualCompaction();
 		const current = kernel;
 		if (!current?.isRunning) return;

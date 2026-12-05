@@ -164,6 +164,13 @@ export function piToolsSection(search: boolean, parallelWorkPrompt = true): stri
 	].join("\n");
 }
 
+/**
+ * The one hint line for `pi.context`, in the `ipython` description while `contextManagement.enabled` is on. It is
+ * fixed for the run; the signatures are behind `help(pi.context)`.
+ */
+export const CONTEXT_HINT_LINE =
+	"- `await pi.context.usage()`: how full your context is (token estimate, window, compaction trigger, notice threshold); `help(pi.context)` has the details.";
+
 const PI_ASK_SIGNATURE_START = "- `await pi.ask(prompt: str, *, system: str | None = None";
 const PI_ASK_SIGNATURE_END = ") -> str`: one Model call; the model sees only what you pass and returns its answer text";
 const PI_ASK_USE_LINE = "  - Use it for semantic work code cannot do reliably, such as summarizing or extracting from text. Make each prompt self-contained: paste in the text to process, the criteria, and the output format. Check the answer against the task before using it.";
