@@ -1,5 +1,8 @@
-import { type Context, fauxAssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
+import { type Context, fauxAssistantMessage, fauxToolCall, getCurrentTools, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { afterEach, expect, test } from "vitest";
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { loadConfig } from "../src/config.ts";
+import { CONTEXT_PRESSURE_TYPE } from "../src/session/context-pressure.ts";
 import { createHarness, type Harness, resultText, runTurns, withoutUsage, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
@@ -67,7 +70,7 @@ test("a per-model reserveTokens override sets the compaction trigger the meter s
 });
 
 test("with the meter off, results are unchanged", async () => {
-	for (const setup of [config({}), config({ meter: false }), config({ enabled: false, meter: true })]) {
+	for (const setup of [config({ meter: false }), config({ enabled: false, meter: true })]) {
 		h = await createHarness({ fauxModels: SMALL_WINDOW, setup });
 		const { requests } = await runTurns(h, ["print('a')", "1/0"]);
 		for (const text of carried(requests.at(-1)!)) expect(text).not.toContain("[context ~");
@@ -119,5 +122,110 @@ test("a meter pi's settings cannot produce is left out, and the result keeps its
 	// Pi then rejects the settings itself when it checks compaction after the run; the stored result is what matters.
 	await expect(h.runCells("print('a')")).rejects.toThrow("Invalid compaction.reserveTokens setting");
 	const result = h.session.messages.findLast((m): m is ToolResultMessage => m.role === "toolResult");
+	expect(resultText(result!)).toBe("[c1]\na");
+});
+
+/** Print about `tokens` tokens: the faux provider estimates one token per four characters. */
+const bulky = (tokens: number) => `print("x" * ${tokens * 4})`;
+
+/** Auto-compaction at `WINDOW - reserve` tokens; keeps almost nothing so a small session compacts. */
+const autoCompact = (harness: Harness, reserve: number) =>
+	harness.session.settingsManager.applyOverrides({ compaction: { enabled: true, reserveTokens: reserve, keepRecentTokens: 1 } });
+
+/**
+ * One prompt with one Cell per turn that also answers pi's compaction summary requests (they carry no tools); returns
+ * the ipython results stored on the branch.
+ */
+async function runCompacting(harness: Harness, codes: string[]): Promise<ToolResultMessage[]> {
+	const remaining = [...codes];
+	harness.setResponses(Array.from({ length: 40 }, () => (context: Context) => {
+		if (!getCurrentTools(context.messages).some((t) => t.name === "ipython")) return fauxAssistantMessage("Summary.");
+		const code = remaining.shift();
+		return code === undefined ? fauxAssistantMessage("done") : fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" });
+	}));
+	await harness.session.prompt("go");
+	return harness.session.sessionManager.getEntries().flatMap((e) =>
+		e.type === "message" && e.message.role === "toolResult" ? [e.message] : []);
+}
+
+test("by default (\"auto\") the meter appears once the estimate reaches the notice threshold, and stops after a Collapse brings it below", async () => {
+	// The harness disables compaction: the default threshold is 0.75 of the window, 3750.
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({}) });
+	expect(loadConfig(h.cwd, h.agentDir).config.contextManagement.meter).toBe("auto");
+	const turns = ["print('a')", bulky(800), bulky(800), bulky(800), "print('e')",
+		`print(await pi.context.collapse("c2", "c4", "Printed bulky lines."))`, "print('f')", "print('g')"];
+	const { results, requests } = await runTurns(h, turns);
+	const lines = results.map((r) => meters(resultText(r)));
+	// Below the threshold: no line; at or past it: one line per result, with the unchanged wording.
+	expect(lines.map((m) => m.length)).toEqual([0, 0, 0, 0, 1, 1, 0, 0]);
+	for (const [meter] of lines.slice(4, 6)) {
+		expect(Number(meter![1])).toBeGreaterThanOrEqual(3750);
+		expect(meter![3]).toBe("3750");
+	}
+	expect(resultText(results[4]!)).toMatch(/^\[c5\]\ne\n\[context ~\d+\/5000 tokens, notice at 3750; latest available estimate, not counting this result\]$/);
+	// Earlier results are never rewritten: each request carries the earlier ones byte-identical, before and after the
+	// Collapse (whose span is replaced by its header).
+	const firstSeen = new Map<string, string>();
+	for (const context of requests) {
+		for (const text of carried(context)) {
+			const tag = /^\[c\d+\]/.exec(text)![0];
+			expect(text).toBe(firstSeen.get(tag) ?? text);
+			firstSeen.set(tag, text);
+		}
+	}
+	expect(carried(requests.at(-1)!).map((t) => /^\[c\d+\]/.exec(t)![0])).toEqual(["[c1]", "[c5]", "[c6]", "[c7]", "[c8]"]);
+});
+
+test("a Context-pressure notice held back because it would trip compaction still starts the \"auto\" meter", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ noticeThreshold: 2000 }) });
+	// Turn-end estimates run about 1,805, 2,323, 2,840: the second is past the count and under the trigger, 2,383, but
+	// not by the notice's own size, so the notice is held back.
+	autoCompact(h, WINDOW - 2383);
+	await runTurns(h, Array.from({ length: 3 }, () => bulky(500)));
+	const branch = h.session.sessionManager.getBranch();
+	const metered = branch.findIndex((e) => e.type === "message" && e.message.role === "toolResult" && meters(resultText(e.message)).length === 1);
+	const isNotice = (e: SessionEntry) => e.type === "custom_message" && e.customType === CONTEXT_PRESSURE_TYPE;
+	expect(metered).toBeGreaterThan(0);
+	expect(branch.slice(0, metered).some(isNotice)).toBe(false);
+	expect(meters(resultText((branch[metered] as { message: ToolResultMessage }).message))[0]![3]).toBe("2000");
+});
+
+test("with the notice threshold at or above the trigger, \"auto\" never shows the meter", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ noticeThreshold: 4500 }) });
+	autoCompact(h, 500); // trigger 4500: the count equals it
+	const results = await runCompacting(h, Array.from({ length: 8 }, () => bulky(500)));
+	expect(h.session.sessionManager.getBranch().some((e) => e.type === "compaction")).toBe(true);
+	for (const result of results) expect(meters(resultText(result))).toHaveLength(0);
+	await h.dispose();
+
+	// Without compaction the window is the limit.
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ noticeThreshold: WINDOW }) });
+	for (const result of await runCompacting(h, [bulky(1500), bulky(1500), bulky(1500)])) expect(meters(resultText(result))).toHaveLength(0);
+});
+
+test("\"auto\" shows no meter while the estimate is unknown", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, extensions: [withoutUsage], setup: config({ noticeThreshold: 1 }) });
+	const [before] = await h.runCells("print('x' * 800)");
+	expect(meters(resultText(before!))).toHaveLength(1);
+	h.session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
+	h.setResponses([fauxAssistantMessage("S".repeat(8000)), fauxAssistantMessage("Prefix.")]);
+	await h.session.compact();
+	const [after] = await h.runCells("print('after')");
+	expect(resultText(after!)).toMatch(/^\[c\d+\]\nafter$/);
+});
+
+test("an invalid meter value is a config warning and falls back to \"auto\"", async () => {
+	const reported: string[] = [];
+	h = await createHarness({
+		fauxModels: SMALL_WINDOW,
+		ui: { notify: (message) => reported.push(message) },
+		setup: (dirs) => writeConfigs(dirs, { contextManagement: { enabled: true, meter: true } }, { contextManagement: { meter: "always" } }),
+	});
+	const loaded = loadConfig(h.cwd, h.agentDir);
+	expect(loaded.errors).toEqual([]);
+	expect(loaded.warnings).toEqual([expect.stringContaining('"contextManagement.meter" must be')]);
+	expect(loaded.config.contextManagement.meter).toBe("auto");
+	expect(reported).toEqual([expect.stringContaining('"contextManagement.meter" must be')]);
+	const [result] = await h.runCells("print('a')");
 	expect(resultText(result!)).toBe("[c1]\na");
 });

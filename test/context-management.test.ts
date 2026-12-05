@@ -21,8 +21,8 @@ const SMALL_WINDOW = [{ id: "faux-1", contextWindow: WINDOW }];
 const enabled = (contextManagement: Record<string, unknown> = {}) => (dirs: { cwd: string; agentDir: string }) =>
 	writeConfigs(dirs, { contextManagement: { enabled: true, ...contextManagement } });
 
-/** A Cell's output without the Cell tag it starts with while Collapse is on. */
-const untagged = (result: ToolResultMessage) => resultText(result).replace(/^\[c\d+\]\n/, "");
+/** A Cell's output without the Cell tag it starts with while Collapse is on, or the per-Cell meter line it may end with. */
+const untagged = (result: ToolResultMessage) => resultText(result).replace(/^\[c\d+\]\n/, "").replace(/\n\[context ~[^\]\n]*\]$/, "");
 
 /** Print about `tokens` tokens: the faux provider estimates one token per four characters. */
 const bulky = (tokens: number) => `print("x" * ${tokens * 4})`;
@@ -437,7 +437,7 @@ test("contextManagement merges global then project, validates values, and ignore
 	const bad = loadConfig(h.cwd, h.agentDir);
 	expect(bad.errors).toHaveLength(2);
 	expect(bad.warnings).toEqual([expect.stringContaining('"contextManagement.noticeThreshold" must be')]);
-	expect(bad.config.contextManagement).toEqual({ enabled: false, noticeThreshold: 0.75, collapse: true, list: false, meter: false });
+	expect(bad.config.contextManagement).toEqual({ enabled: false, noticeThreshold: 0.75, collapse: true, list: false, meter: "auto" });
 });
 
 test("noticeThreshold takes a fraction or a positive integer; anything else is a config warning and the default 0.75 applies", async () => {

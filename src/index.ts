@@ -389,7 +389,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 		contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, config.contextManagement.noticeThreshold);
 	// Cell tags go on every finalized ipython result before pi stores it, including the errors pi makes without running
 	// the tool (invalid arguments, blocked or aborted before the Cell started). New content only (ADR 0009).
-	// The per-Cell meter ends the same results with the latest available estimate, which does not count the result itself.
+	// The per-Cell meter ends the same results with the latest available estimate, which does not count the result itself;
+	// in "auto" mode only while that estimate is at or past the notice threshold.
 	pi.on("message_end", (event, ctx) => {
 		const { enabled, collapse, meter } = config.contextManagement;
 		const { message } = event;
@@ -398,7 +399,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 		// A meter that cannot be computed (pi rejects the settings) is left out; it never costs the result its tag.
 		let line: string | undefined;
 		try {
-			line = meter ? meterLine(readContextSnapshot(ctx)) : undefined;
+			line = meter === false ? undefined : meterLine(readContextSnapshot(ctx), meter);
 		} catch {
 			line = undefined;
 		}

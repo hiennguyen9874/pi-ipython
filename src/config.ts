@@ -46,16 +46,20 @@ export interface PiIpythonConfig {
 	/**
 	 * Opt-in context management (ADR 0009): a Context-pressure notice and `pi.context`. `noticeThreshold` is a fraction
 	 * (`0 < x < 1`) of pi's compaction trigger, or an absolute token count (an integer `>= 1`). `meter` ends each Cell
-	 * result with a usage line; `list` needs `collapse`.
+	 * result with a usage line: always (`true`), never (`false`), or while the estimate is at or past that threshold
+	 * (`"auto"`); `list` needs `collapse`.
 	 */
 	contextManagement: {
 		enabled: boolean;
 		noticeThreshold: number;
 		collapse: boolean;
 		list: boolean;
-		meter: boolean;
+		meter: MeterMode;
 	};
 }
+
+/** `contextManagement.meter`: always, never, or while the estimate is at or past the notice threshold. */
+export type MeterMode = boolean | "auto";
 
 /** Default `contextManagement.noticeThreshold`: three quarters of pi's compaction trigger. */
 export const DEFAULT_NOTICE_THRESHOLD = 0.75;
@@ -150,7 +154,7 @@ const FIELDS: Record<string, { valid: (v: unknown) => boolean; expected: string;
 	},
 	"contextManagement.collapse": { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	"contextManagement.list": { valid: (v) => typeof v === "boolean", expected: "true or false" },
-	"contextManagement.meter": { valid: (v) => typeof v === "boolean", expected: "true or false" },
+	"contextManagement.meter": { valid: (v) => typeof v === "boolean" || v === "auto", expected: 'true, false or "auto"', warn: true },
 };
 const SECTIONS = new Set(["python", "output", "commandLog", "piTools", "prelude", "systemPrompt", "modelCalls", "contextManagement"]);
 const IMPORT_EXPECTED = 'one "import …" or "from … import …" statement (absolute, without "*")';
@@ -221,7 +225,7 @@ export function loadConfig(cwd: string, agentDir = getAgentDir(), projectTrusted
 				noticeThreshold: get("contextManagement.noticeThreshold", DEFAULT_NOTICE_THRESHOLD),
 				collapse,
 				list: list && collapse,
-				meter: get("contextManagement.meter", false),
+				meter: get<MeterMode>("contextManagement.meter", "auto"),
 			},
 		},
 		errors,
