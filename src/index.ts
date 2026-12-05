@@ -18,8 +18,8 @@ import {
 	CONTEXT_OFF_ERROR,
 	CONTEXT_PRESSURE_TYPE,
 	ContextPressure,
-	contextPressureNotice,
 	contextSnapshot,
+	latestCompactionId,
 	PI_CONTEXT_USAGE_REQUEST,
 } from "./session/context-pressure.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME, kernelBootstrapCode, STATE_LOST_NOTICE } from "./tool/ipython-tool.ts";
@@ -147,20 +147,27 @@ export default function piIpython(pi: ExtensionAPI): void {
 				if (data.type === PI_CONTEXT_USAGE_REQUEST) {
 					const { enabled, noticeThreshold } = config.contextManagement;
 					if (!enabled) throw new Error(CONTEXT_OFF_ERROR);
-					return Promise.resolve(contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, noticeThreshold));
+					const snapshot = contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, noticeThreshold);
+					contextPressure.observe(snapshot, latestCompactionId(ctx.sessionManager));
+					return Promise.resolve(snapshot);
 				}
 				const bridged = forceExclusive();
 				const callable = new Set(ctx.tools.map((tool) => tool.name));
 				return answerHostRequest(data, bridged.filter((tool) => callable.has(tool.name)), ctx, signal, config.piTools.search);
 			},
-			// The pi API while a Pi tool is callable, then the Listed Pi tools.
+			// The pi API: its tool calls while a Pi tool is callable and the `pi.context` hint line while context
+			// management is on, then the Listed Pi tools.
 			describePiTools: (loadout) => {
 				const bridged = new Set(bridgedTools(pi.getAllTools(), IPYTHON_TOOL_NAME).map((tool) => tool.name));
-				if (!loadout.callable.some((tool) => bridged.has(tool.name))) return undefined;
-				const listed = config.piTools.list ? listPiTools(loadout, bridged) : undefined;
-				return [piToolsSection(config.piTools.search, config.parallelWorkPrompt), ...(listed ? [listed] : [])].join("\n\n");
+				const callable = loadout.callable.some((tool) => bridged.has(tool.name));
+				const api = [
+					...(callable ? [piToolsSection(config.piTools.search, config.parallelWorkPrompt)] : []),
+					...(config.contextManagement.enabled ? [CONTEXT_HINT_LINE] : []),
+				].join("\n");
+				if (api === "") return undefined;
+				const listed = callable && config.piTools.list ? listPiTools(loadout, bridged) : undefined;
+				return [api, ...(listed ? [listed] : [])].join("\n\n");
 			},
-			describeContext: () => (config.contextManagement.enabled ? CONTEXT_HINT_LINE : undefined),
 			startModelCalls: (ctx, signal, onChange) => new CellModelCalls(() => config.modelCalls, ctx, signal, onChange),
 			describeModelCalls: () => {
 				const settings = config.modelCalls;
@@ -254,13 +261,9 @@ export default function piIpython(pi: ExtensionAPI): void {
 		const { enabled, noticeThreshold } = config.contextManagement;
 		if (!enabled || event.outcome !== "completed") return;
 		const snapshot = contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, noticeThreshold);
-		if (!contextPressure.shouldFire(snapshot)) return;
-		return {
-			entries: [
-				...event.entries,
-				{ type: "custom_message", customType: CONTEXT_PRESSURE_TYPE, content: contextPressureNotice(snapshot), display: false },
-			],
-		};
+		const content = contextPressure.noticeAtTurnEnd(snapshot, latestCompactionId(ctx.sessionManager));
+		if (content === undefined) return;
+		return { entries: [...event.entries, { type: "custom_message", customType: CONTEXT_PRESSURE_TYPE, content, display: false }] };
 	});
 	pi.on("agent_settled", (event) => notices.onSettled(event.aborted));
 	// Python state follows the Kernel, not the conversation: on a branch switch the user decides whether it still fits.
@@ -283,7 +286,6 @@ export default function piIpython(pi: ExtensionAPI): void {
 	});
 	// Compaction summarises the conversation, but the Kernel keeps its namespace: tell the model what survived.
 	pi.on("session_compact", async (event) => {
-		contextPressure.rearm();
 		if (event.reason === "manual") notices.afterManualCompaction();
 		const current = kernel;
 		if (!current?.isRunning) return;

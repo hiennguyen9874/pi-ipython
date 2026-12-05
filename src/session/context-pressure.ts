@@ -2,7 +2,13 @@
 // what `pi.context.usage()` reports. Pi's own compaction trigger is read from its effective settings, which
 // `getContextUsage()` does not report.
 
-import type { ContextUsage, ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+	type ContextUsage,
+	DEFAULT_COMPACTION_SETTINGS,
+	estimateTokens,
+	type ExtensionAPI,
+	type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 
 type Settings = ReturnType<ExtensionAPI["getSettings"]>;
 
@@ -10,14 +16,15 @@ export const CONTEXT_PRESSURE_TYPE = "ipython_context_pressure";
 export const PI_CONTEXT_USAGE_REQUEST = "pi.context.usage";
 export const CONTEXT_OFF_ERROR = "Context management is turned off (contextManagement.enabled: false)";
 
-/** pi's built-in `compaction.reserveTokens`, used when no setting says otherwise. */
-const DEFAULT_RESERVE_TOKENS = 16384;
-
-const isTokenCount = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+/** A `reserveTokens` setting as pi validates it: absent, or a non-negative safe integer. */
+function reserveSetting(value: unknown, name: string): number | undefined {
+	if (value === undefined || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) return value;
+	throw new Error(`Invalid ${name} setting: ${String(value)}. Expected a non-negative safe integer.`);
+}
 
 /**
  * The token count above which pi compacts automatically: `contextWindow - reserveTokens` with the model's own
- * override first, as pi resolves it. Null when compaction is disabled.
+ * override first, as pi resolves it. Null when compaction is disabled. Throws on a setting pi rejects too.
  */
 export function compactionTrigger(
 	settings: Settings,
@@ -25,10 +32,13 @@ export function compactionTrigger(
 	contextWindow: number,
 ): number | null {
 	const compaction = settings.compaction;
+	const ordinary = reserveSetting(compaction?.reserveTokens, "compaction.reserveTokens");
+	const key = model ? `${model.provider}/${model.id}` : undefined;
+	const override = key === undefined
+		? undefined
+		: reserveSetting(compaction?.modelOverrides?.[key]?.reserveTokens, `compaction.modelOverrides["${key}"].reserveTokens`);
 	if (compaction?.enabled === false) return null;
-	const override = model ? compaction?.modelOverrides?.[`${model.provider}/${model.id}`]?.reserveTokens : undefined;
-	const reserve = [override, compaction?.reserveTokens].find(isTokenCount) ?? DEFAULT_RESERVE_TOKENS;
-	return contextWindow - reserve;
+	return contextWindow - (override ?? ordinary ?? DEFAULT_COMPACTION_SETTINGS.reserveTokens);
 }
 
 export interface ContextSnapshot {
@@ -64,7 +74,7 @@ export function contextPressureNotice(snapshot: ContextSnapshot): string {
 		"[context-pressure]",
 		"",
 		`The conversation context is now about ${snapshot.tokens} tokens (notice threshold ${snapshot.notice_threshold}, context window ${snapshot.context_window}).${compaction}`,
-		"Keep bulky data in Python variables or files and print only what you need: slice, filter, count, or summarize in Python before printing.",
+		"From here on, keep new results in Python state and print less.",
 		"This notice arrives once and can come late; during Cells that may produce large output, check `await pi.context.usage()` yourself.",
 	].join("\n");
 }
@@ -72,28 +82,48 @@ export function contextPressureNotice(snapshot: ContextSnapshot): string {
 /** Decides when the one-off notice fires; it is armed at the start and after compaction or a known estimate below the count. */
 export class ContextPressure {
 	private armed = true;
+	/** The latest compaction entry on the branch when last observed. */
+	private compactionId: string | undefined;
 
-	/** Re-arm: a new session, or any compaction. */
+	/** Re-arm: a new session. */
 	rearm(): void {
 		this.armed = true;
 	}
 
 	/**
-	 * Whether the notice should go out now, given the estimate at a turn's end. It never fires when the count is at
-	 * or above pi's compaction trigger (or the context window without compaction), while the estimate is unknown, or
-	 * when the estimate is already above the trigger: pi compacts before the next request.
+	 * Re-arm on a known estimate below the count, or on any compaction since the last observation. Compaction is read
+	 * from the branch because a compaction an extension drafts at a turn boundary emits no `session_compact`.
 	 */
-	shouldFire(snapshot: ContextSnapshot): boolean {
-		const { tokens, context_window, compaction_trigger, notice_threshold } = snapshot;
-		if (tokens === null || context_window === null) return false;
-		if (tokens < notice_threshold) {
+	observe(snapshot: ContextSnapshot, latestCompactionId: string | undefined): void {
+		if (latestCompactionId !== this.compactionId) {
+			this.compactionId = latestCompactionId;
 			this.armed = true;
-			return false;
 		}
-		const ceiling = compaction_trigger ?? context_window;
-		if (notice_threshold >= ceiling || tokens > ceiling) return false;
-		if (!this.armed) return false;
+		if (snapshot.tokens !== null && snapshot.tokens < snapshot.notice_threshold) this.armed = true;
+	}
+
+	/**
+	 * The notice to append at a turn's end, if it should go out now. It never fires when the count is at or above
+	 * pi's compaction trigger (or the context window without compaction), or while the estimate is unknown. With
+	 * compaction on, it also skips a notice that would leave the context above the trigger: pi checks compaction
+	 * after the turn, counting the notice, and would compact before the model sees it.
+	 */
+	noticeAtTurnEnd(snapshot: ContextSnapshot, latestCompactionId: string | undefined): string | undefined {
+		this.observe(snapshot, latestCompactionId);
+		const { tokens, context_window, compaction_trigger, notice_threshold } = snapshot;
+		if (!this.armed || tokens === null || context_window === null || tokens < notice_threshold) return undefined;
+		if (notice_threshold >= (compaction_trigger ?? context_window)) return undefined;
+		const content = contextPressureNotice(snapshot);
+		if (compaction_trigger !== null && tokens + noticeTokens(content) > compaction_trigger) return undefined;
 		this.armed = false;
-		return true;
+		return content;
 	}
 }
+
+/** The notice's size as pi estimates it. */
+const noticeTokens = (content: string) =>
+	estimateTokens({ role: "custom", customType: CONTEXT_PRESSURE_TYPE, content, display: false, timestamp: 0 });
+
+/** The id of the latest compaction on the current branch, if any. */
+export const latestCompactionId = (sessionManager: ExtensionContext["sessionManager"]): string | undefined =>
+	sessionManager.getBranch().findLast((entry) => entry.type === "compaction")?.id;

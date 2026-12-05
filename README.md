@@ -342,9 +342,9 @@ These are the defaults:
 
 Off by default. Set `contextManagement.enabled: true` to turn it on in global or project config (project values win). A session that never enabled it sends the same requests as before.
 
-- **Context-pressure notice.** When pi's estimate of the context reaches `contextManagement.noticeThreshold` tokens, the model gets one notice that tells it to keep data in Python state and print less. It never fires when the count is at or above pi's compaction trigger, which is `contextWindow - reserveTokens` from pi's effective settings (including per-model `reserveTokens` overrides), or the context window when compaction is off. It is skipped while the estimate is unknown, and fires again after a compaction or after a known estimate below the count. Delivery is best-effort: pi checks compaction after the turn ends and before the next request, so a single Cell that jumps past both counts is compacted before the model sees the notice.
+- **Context-pressure notice.** When pi's estimate of the context reaches `contextManagement.noticeThreshold` tokens, the model gets one notice that tells it to keep data in Python state and print less. It never fires when the count is at or above pi's compaction trigger, which is `contextWindow - reserveTokens` from pi's effective settings (including per-model `reserveTokens` overrides), or the context window when compaction is off. It is skipped while the estimate is unknown, and fires again after a compaction or after a known estimate below the count. Delivery is best-effort: pi checks compaction after the turn ends and before the next request, so a single Cell that jumps past both counts is compacted before the model sees the notice, and a notice that would itself push the context past the trigger is not sent.
 - **`await pi.context.usage()`** returns `{"tokens", "context_window", "compaction_trigger", "notice_threshold"}`. `tokens` is `None` while the estimate is unknown (for example right after compaction), and `compaction_trigger` is `None` when compaction is off. With the feature off, every `pi.context` call raises `pi.ContextError`.
-- The `ipython` description gets one hint line about `pi.context` while the feature is on.
+- The `pi` API part of the `ipython` description gets one hint line about `pi.context` while the feature is on.
 
 ### Background-command notices
 

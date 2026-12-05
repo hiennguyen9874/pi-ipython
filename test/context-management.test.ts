@@ -1,8 +1,10 @@
 import { type Context, type FauxResponseStep, fauxAssistantMessage, fauxToolCall, getCurrentTools, getSystemMessageText } from "@earendil-works/pi-ai";
 import type { ExtensionFactory, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
+import { Type } from "typebox";
 import { afterEach, expect, test } from "vitest";
 import { loadConfig } from "../src/config.ts";
+import { CONTEXT_HINT_LINE } from "../src/prompt/system-prompt.ts";
 import { CONTEXT_PRESSURE_TYPE } from "../src/session/context-pressure.ts";
 import { createHarness, type Harness, resultText, writeConfigs } from "./harness.ts";
 
@@ -27,6 +29,8 @@ interface Request {
 	description: string;
 	/** The messages as sent: providers do not receive timestamps. */
 	messages: string;
+	/** Compaction entries on the branch when the request went out. */
+	compactions: number;
 }
 
 /**
@@ -44,6 +48,7 @@ function play(harness: Harness, codes: string[], summary = "Summary.") {
 			description: tool.description,
 			messages: JSON.stringify(context.messages.filter((m) => m.role !== "system"), (key, value) =>
 				["timestamp", "durationMs", "api"].includes(key) ? undefined : value).replace(/tool:\d+:\w+/g, "tool"),
+			compactions: compactions(harness).length,
 		});
 		const code = remaining.shift();
 		return code === undefined
@@ -61,6 +66,16 @@ const notices = (harness: Harness): SessionEntry[] =>
 	harness.session.sessionManager.getBranch().filter((e) => e.type === "custom_message" && e.customType === CONTEXT_PRESSURE_TYPE);
 const compactions = (harness: Harness) => harness.session.sessionManager.getBranch().filter((e) => e.type === "compaction");
 const NOTICE = "[context-pressure]";
+
+/** Each notice reached the provider before pi compacted the context it was appended to. */
+function expectDeliveredBeforeCompaction(harness: Harness, requests: Request[]): void {
+	const branch = harness.session.sessionManager.getBranch();
+	for (const notice of notices(harness)) {
+		const before = branch.slice(0, branch.indexOf(notice)).filter((e) => e.type === "compaction").length;
+		const text = JSON.stringify((notice as { content: string }).content).slice(1, -1);
+		expect(requests.some((r) => r.compactions === before && r.messages.includes(text))).toBe(true);
+	}
+}
 
 /** Auto-compaction at `WINDOW - reserve` tokens; keeps almost nothing so a small session compacts. */
 function autoCompact(harness: Harness, reserve: number, extra: object = {}): void {
@@ -141,11 +156,12 @@ test("in a growing session the notice reaches the provider once, before auto-com
 	expect(notice).toHaveLength(1);
 	expect(compactions(h)).toHaveLength(1);
 	expect(branch.indexOf(notice[0]!)).toBeLessThan(branch.indexOf(compactions(h)[0]!));
+	expectDeliveredBeforeCompaction(h, requests);
 	const first = requests.findIndex((r) => r.messages.includes(NOTICE));
 	expect(first).toBeGreaterThan(0);
 	// Keep data in Python state and print less: what the notice tells the model.
 	const text = (notice[0] as { content: string }).content;
-	expect(text).toContain("print only what you need");
+	expect(text).toContain("keep new results in Python state and print less");
 	expect(text).not.toMatch(/collapse/i);
 	// Before the notice, nothing had crossed the threshold: it names the estimate that did.
 	expect(requests[first - 1]!.messages).not.toContain(NOTICE);
@@ -158,6 +174,20 @@ test("the notice does not fire when the count is at or above pi's compaction tri
 	await h.session.prompt("go");
 	expect(notices(h)).toEqual([]);
 	expect(compactions(h).length).toBeGreaterThan(0);
+});
+
+test("a notice that would itself push the context past the compaction trigger is held back", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
+	// Turn-end estimates run about 1,805, 2,323, 2,840: the second is over the count and under the trigger,
+	// 2,383, but not by the notice's own size.
+	autoCompact(h, WINDOW - 2383);
+	const requests = play(h, Array.from({ length: 5 }, () => bulky(500)));
+	await h.session.prompt("go");
+	expect(compactions(h).length).toBeGreaterThan(0);
+	const branch = h.session.sessionManager.getBranch();
+	const firstCompaction = branch.indexOf(compactions(h)[0]!);
+	expect(notices(h).every((n) => branch.indexOf(n) > firstCompaction)).toBe(true);
+	expectDeliveredBeforeCompaction(h, requests);
 });
 
 test("a per-model reserveTokens override that lowers the trigger silences the notice", async () => {
@@ -182,6 +212,13 @@ test("with compaction disabled the notice only needs the count below the context
 	play(h, [bulky(1500), bulky(1500), bulky(1500)]);
 	await h.session.prompt("go");
 	expect(notices(h)).toEqual([]);
+
+	// Without a trigger, a Cell that jumps past the window still gets the notice.
+	await h.dispose();
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
+	play(h, ["a = 1", bulky(5000)]);
+	await h.session.prompt("go");
+	expect(notices(h)).toHaveLength(1);
 });
 
 test("a Cell that jumps past both the notice count and the compaction trigger is compacted before the model sees a notice", async () => {
@@ -230,6 +267,45 @@ test("the notice fires again after a known estimate below the count, and not twi
 	expect(notices(h)).toHaveLength(1);
 });
 
+test("a known estimate below the count seen by usage() re-arms the notice", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
+	play(h, [bulky(300), bulky(300), bulky(300), bulky(300), bulky(300)]);
+	await h.session.prompt("first");
+	expect(notices(h)).toHaveLength(1);
+
+	// Back to the start, then one Cell that reads a small estimate and jumps past the count before its turn ends.
+	const start = h.session.sessionManager.getEntries().find((e) => e.type === "message" && e.message.role === "user")!;
+	await h.session.navigateTree(start.id);
+	play(h, [`assert (await pi.context.usage())["tokens"] < 2000\n${bulky(1500)}`]);
+	await h.session.prompt("second");
+	expect(notices(h)).toHaveLength(1);
+});
+
+// Drafts a compaction at the turn boundary once `armed` is set: pi appends it without emitting `session_compact`.
+let draftCompaction = false;
+const boundaryCompactor: ExtensionFactory = (pi) => {
+	pi.on("turn_end", (event) => {
+		if (!draftCompaction) return;
+		draftCompaction = false;
+		return { entries: [...event.entries, { type: "compaction", summary: "S".repeat(9000), firstKeptEntryId: null }] };
+	});
+};
+
+test("a compaction another extension drafts at a turn boundary re-arms the notice", async () => {
+	draftCompaction = false;
+	h = await createHarness({ fauxModels: SMALL_WINDOW, extensions: [boundaryCompactor], setup: enabled({ noticeThreshold: 1800 }) });
+	play(h, [bulky(300), bulky(300), bulky(100), bulky(100)]);
+	await h.session.prompt("go");
+	expect(notices(h)).toHaveLength(1);
+
+	draftCompaction = true;
+	// The summary alone keeps the estimate above the count.
+	play(h, ["a = 1", "b = 2", "c = 3"]);
+	await h.session.prompt("again");
+	expect(compactions(h)).toHaveLength(1);
+	expect(notices(h)).toHaveLength(2);
+});
+
 test("the notice is skipped while the estimate is unknown", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, extensions: [withoutUsage], setup: enabled({ noticeThreshold: 200 }) });
 	play(h, [bulky(300)]);
@@ -260,6 +336,26 @@ test("the tool description gets one hint line only when the feature is on, and i
 	await h.session.prompt("go");
 	expect(off[0]!.description).not.toContain("pi.context");
 	expect(off[0]!.system).toBe(on[0]!.system);
+});
+
+test("with a Pi tool callable, the hint line is part of the pi API section", async () => {
+	const codemodeTool: ExtensionFactory = (pi) => pi.registerTool({
+		name: "late",
+		label: "late",
+		description: "A Pi tool.",
+		exposure: "codemode",
+		parameters: Type.Object({}),
+		execute: async () => ({ content: [], details: {} }),
+	});
+	h = await createHarness({ extensions: [codemodeTool], setup: enabled() });
+	const requests = play(h, ["a = 1"]);
+	await h.session.prompt("go");
+	const { description } = requests[0]!;
+	const start = description.indexOf("- `pi`:");
+	expect(start).toBeGreaterThan(0);
+	const end = description.indexOf("\n\n", start);
+	expect(description.slice(start, end < 0 ? undefined : end)).toContain(CONTEXT_HINT_LINE);
+	expect(description.split(CONTEXT_HINT_LINE)).toHaveLength(2);
 });
 
 test("contextManagement merges global then project, validates values, and ignores list without collapse", async () => {
