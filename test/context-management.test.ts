@@ -1,4 +1,4 @@
-import { type Context, type FauxResponseStep, fauxAssistantMessage, fauxToolCall, getCurrentTools, getSystemMessageText } from "@earendil-works/pi-ai";
+import { type Context, type FauxResponseStep, fauxAssistantMessage, fauxToolCall, getCurrentTools, getSystemMessageText, type ToolResultMessage } from "@earendil-works/pi-ai";
 import type { ExtensionFactory, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { Type } from "typebox";
@@ -20,6 +20,9 @@ const SMALL_WINDOW = [{ id: "faux-1", contextWindow: WINDOW }];
 
 const enabled = (contextManagement: Record<string, unknown> = {}) => (dirs: { cwd: string; agentDir: string }) =>
 	writeConfigs(dirs, { contextManagement: { enabled: true, ...contextManagement } });
+
+/** A Cell's output without the Cell tag it starts with while Collapse is on. */
+const untagged = (result: ToolResultMessage) => resultText(result).replace(/^\[c\d+\]\n/, "");
 
 /** Print about `tokens` tokens: the faux provider estimates one token per four characters. */
 const bulky = (tokens: number) => `print("x" * ${tokens * 4})`;
@@ -111,20 +114,20 @@ test("usage() returns the estimate, the window, pi's compaction trigger and the 
 	const usage = "import json; print(json.dumps(await pi.context.usage()))";
 	// The harness disables compaction: no trigger.
 	const [first] = await h.runCells(usage);
-	expect(JSON.parse(resultText(first!))).toEqual({
+	expect(JSON.parse(untagged(first!))).toEqual({
 		tokens: expect.any(Number),
 		context_window: WINDOW,
 		compaction_trigger: null,
 		notice_threshold: 2000,
 	});
-	expect(JSON.parse(resultText(first!)).tokens).toBeGreaterThan(0);
+	expect(JSON.parse(untagged(first!)).tokens).toBeGreaterThan(0);
 
 	autoCompact(h, 500);
 	const [second] = await h.runCells(usage);
-	expect(JSON.parse(resultText(second!)).compaction_trigger).toBe(WINDOW - 500);
+	expect(JSON.parse(untagged(second!)).compaction_trigger).toBe(WINDOW - 500);
 	autoCompact(h, 500, { modelOverrides: { "faux/faux-1": { reserveTokens: 1000 } } });
 	const [third] = await h.runCells(usage);
-	expect(JSON.parse(resultText(third!)).compaction_trigger).toBe(WINDOW - 1000);
+	expect(JSON.parse(untagged(third!)).compaction_trigger).toBe(WINDOW - 1000);
 });
 
 // Zeroes assistant usage, so pi cannot estimate the context from a provider report after a compaction.
@@ -142,7 +145,7 @@ test("usage() reports unknown tokens right after compaction", async () => {
 	h.setResponses([fauxAssistantMessage("Summary."), fauxAssistantMessage("Prefix.")]);
 	await h.session.compact();
 	const [result] = await h.runCells("print((await pi.context.usage())['tokens'])");
-	expect(resultText(result!)).toBe("None");
+	expect(untagged(result!)).toBe("None");
 });
 
 test("in a growing session the notice reaches the provider once, before auto-compaction", async () => {

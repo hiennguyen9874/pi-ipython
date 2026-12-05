@@ -122,6 +122,8 @@ export interface IpythonToolDetails extends Omit<CellResult, "output"> {
 	stateLost?: boolean;
 	stateLossCause?: string;
 	stateLossCellRan?: boolean;
+	/** The Cell tag the result starts with, while Collapse is on. */
+	cellTag?: string;
 }
 
 export interface IpythonToolOptions {
@@ -144,6 +146,11 @@ export interface IpythonToolOptions {
 	startModelCalls?: (ctx: ExtensionToolContext, signal: AbortSignal | undefined, onChange: () => void) => CellModelCalls;
 	/** Guidance for available Model calls, or undefined when none are available. */
 	describeModelCalls?: () => string | undefined;
+	/**
+	 * The Cell tag to start this result with, or undefined for none. Called once per finished Cell, whatever its
+	 * outcome, so tags follow the order in which results are returned.
+	 */
+	nextCellTag?: (ctx: ExtensionToolContext) => string | undefined;
 }
 
 /** The State-loss notice as a Cell's error result; a Cell that did not run says so. */
@@ -458,6 +465,7 @@ export function createIpythonTool({
 	describePiTools,
 	startModelCalls,
 	describeModelCalls,
+	nextCellTag,
 }: IpythonToolOptions): ToolDefinition<typeof ipythonSchema, IpythonToolDetails> {
 	const description =
 		"Run Python code in a persistent Python Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end, with the full text saved to a Spill file. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result.";
@@ -482,7 +490,7 @@ export function createIpythonTool({
 		},
 		renderCall: renderCellCall,
 		renderResult: renderCellResult,
-		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+		execute: withCellTags(nextCellTag, async (_toolCallId, params, signal, onUpdate, ctx) => {
 			// Never run a Cell written against Python state that is already gone (ADR 0003).
 			const lostCause = takeStateLoss();
 			if (lostCause !== undefined) return stateLostResult(lostCause);
@@ -561,6 +569,33 @@ export function createIpythonTool({
 				details: { ...result, fullOutputPath: composed.fullOutputPath, outputWarning: composed.outputWarning, outputLimits },
 				isError: r.status !== "ok",
 			});
-		},
+		}),
+	};
+}
+
+type IpythonExecute = ToolDefinition<typeof ipythonSchema, IpythonToolDetails>["execute"];
+
+/**
+ * Starts every outcome of `execute` with the Cell tag: a result, a failure, an abort, an approval rejection, and a
+ * State-loss result. Earlier text follows the tag unchanged.
+ */
+function withCellTags(nextCellTag: IpythonToolOptions["nextCellTag"], execute: IpythonExecute): IpythonExecute {
+	if (!nextCellTag) return execute;
+	return async (toolCallId, params, signal, onUpdate, ctx) => {
+		let result: Awaited<ReturnType<IpythonExecute>>;
+		try {
+			result = await execute(toolCallId, params, signal, onUpdate, ctx);
+		} catch (error) {
+			const tag = nextCellTag(ctx);
+			if (tag === undefined) throw error;
+			throw new Error(`${tag}\n${error instanceof Error ? error.message : String(error)}`);
+		}
+		const tag = nextCellTag(ctx);
+		if (tag === undefined) return result;
+		const [first, ...rest] = result.content;
+		const content: (TextContent | ImageContent)[] = first?.type === "text"
+			? [{ ...first, text: `${tag}\n${first.text}` }, ...rest]
+			: [{ type: "text", text: tag }, ...result.content];
+		return { ...result, content, details: { ...result.details, cellTag: tag } };
 	};
 }

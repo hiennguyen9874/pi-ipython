@@ -14,6 +14,7 @@ import { isOutlinePackage } from "./kernel/packages.ts";
 import { CONTEXT_HINT_LINE, extendSystemPrompt, modelCallsSection, piToolsSection } from "./prompt/system-prompt.ts";
 import { preludeNames } from "./kernel/prelude.ts";
 import { BackgroundNotices, isCancelledBackgroundNotice } from "./session/background-notices.ts";
+import { CellTags } from "./session/cell-tags.ts";
 import {
 	CONTEXT_OFF_ERROR,
 	CONTEXT_PRESSURE_TYPE,
@@ -82,6 +83,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 	const getOutputLimits = () => config.output;
 	/** When the one-off Context-pressure notice may fire again. */
 	const contextPressure = new ContextPressure();
+	/** Hands out Cell tags while Collapse is on. */
+	const cellTags = new CellTags();
 
 	const createKernel = (): KernelClient => {
 		const { source, version } = config.python;
@@ -168,6 +171,10 @@ export default function piIpython(pi: ExtensionAPI): void {
 				const listed = callable && config.piTools.list ? listPiTools(loadout, bridged) : undefined;
 				return [api, ...(listed ? [listed] : [])].join("\n\n");
 			},
+			nextCellTag: (ctx) => {
+				const { enabled, collapse } = config.contextManagement;
+				return enabled && collapse ? cellTags.next(ctx.sessionManager.getEntries(), IPYTHON_TOOL_NAME) : undefined;
+			},
 			startModelCalls: (ctx, signal, onChange) => new CellModelCalls(() => config.modelCalls, ctx, signal, onChange),
 			describeModelCalls: () => {
 				const settings = config.modelCalls;
@@ -188,6 +195,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 	pi.on("session_start", (event, ctx) => {
 		pendingStateNotice = undefined;
 		contextPressure.rearm();
+		cellTags.reset();
 		stateNoticeAnchors.clear();
 		// A new session's Kernel is fresh; any loss is announced below, before its first turn.
 		unannouncedStateLoss = undefined;

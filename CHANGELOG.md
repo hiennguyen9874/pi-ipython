@@ -4,6 +4,8 @@
 
 ### Added
 
+- Cell tags (#111, part of #109): with `contextManagement.enabled` and `collapse` on, every `ipython` result (successful, failed, aborted, rejected by approval, or State-loss) starts with a tag such as `[c12]` on its own line. Tags are monotonic and unique across all branches of the session, derived from session entries so numbering continues after Kernel replacement and resume. With either switch off, results are unchanged.
+
 - Opt-in `contextManagement` config (#110, part of #109): with `enabled`, the model gets a one-off Context-pressure notice when pi's context estimate reaches `noticeThreshold` tokens (default 100,000; never at or above pi's compaction trigger, held back when the notice itself would push the context past that trigger, and re-armed after any compaction, including one another extension drafts at a turn boundary, or a known estimate below the count, including one `usage()` reads), and `await pi.context.usage()` reports the token estimate, context window, compaction trigger and threshold. The `pi` API part of the `ipython` description gets one hint line. `collapse`, `list` and `meter` are accepted but not used yet. Off by default; a session that never enabled it sends the same requests as before.
 
 - Experimental `outline(path)` (#69): add `tree-sitter-language-pack` to `python.packages` and every Kernel binds `outline`, which returns a source file's line count, imports, constants, types, classes with methods, and functions, with signatures and 1-based line ranges (one range for the whole imports block). In uv mode the system prompt tells the model to outline a large source file before reading only the lines it needs, and leaves the package out of its package list. Off unless the package is installed.
