@@ -1,6 +1,17 @@
 # Publishing
 
-Use this runbook to release `pi-ipython` or diagnose a failed release. The [workflow](../../.github/workflows/npm.yml) defines the gates; the [README](../../README.md#automated-npm-releases) holds the one-time GitHub environment and npm Trusted Publishing settings.
+Use this runbook to release `pi-ipython` or diagnose a failed release. The [workflow](../../.github/workflows/npm.yml) defines the gates. Pull requests and pushes to `master` only build. A pushed `vX.Y.Z` tag publishes the tarball and creates a GitHub Release from the matching `CHANGELOG.md` section.
+
+## One-time setup
+
+1. If `pi-ipython` doesn't exist on npm yet, have an npm owner publish the first version with `npm publish --access public`. The package settings exist only after the first publish.
+2. In the npm package settings, add a [trusted publisher](https://docs.npmjs.com/trusted-publishers/). Select **GitHub Actions**, and set owner `hiennguyen9874`, repository `pi-ipython`, workflow filename `npm.yml`, and environment `npm`.
+3. Under **Allowed actions**, turn on `npm publish`. Allowing only `npm stage publish` is not enough.
+4. Create an environment named `npm` in the GitHub repository.
+
+The workflow uses OIDC and doesn't need an `NPM_TOKEN` secret.
+
+To inspect the packaged files before a release, run `npm pack --dry-run`.
 
 ## Release
 
@@ -11,5 +22,5 @@ Use this runbook to release `pi-ipython` or diagnose a failed release. The [work
 ## Recover
 
 - **Build failed:** inspect `gh run view RUN_ID --log-failed`. If the tagged commit needs a fix, prepare a fresh version and tag; keep pushed release tags immutable.
-- **npm authentication failed:** compare the Trusted Publishing settings with the README, including the `npm` environment, workflow filename, and permission for direct `npm publish`. Use OIDC, not an `NPM_TOKEN`.
+- **npm authentication failed:** compare the Trusted Publishing settings with [One-time setup](#one-time-setup), including the `npm` environment, workflow filename, and permission for direct `npm publish`. Use OIDC, not an `NPM_TOKEN`.
 - **npm already accepted the version:** wait for registry propagation or verify the exact version before retrying anything. Published versions cannot be overwritten. If only the GitHub Release failed, rerun failed jobs (`gh run rerun RUN_ID --failed`) rather than rerunning the whole workflow.
