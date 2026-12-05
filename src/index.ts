@@ -11,10 +11,11 @@ import { ensureKernelPython, kernelPathEnv, resolveProjectPython, RUNTIME_SRC_DI
 import { KernelClient } from "./kernel/client.ts";
 import { hostJournalPath, reapDeadHosts } from "./kernel/orphans.ts";
 import { isOutlinePackage } from "./kernel/packages.ts";
-import { CONTEXT_HINT_LINE, extendSystemPrompt, modelCallsSection, piToolsSection } from "./prompt/system-prompt.ts";
+import { contextHintLine, extendSystemPrompt, modelCallsSection, piToolsSection } from "./prompt/system-prompt.ts";
 import { preludeNames } from "./kernel/prelude.ts";
 import { BackgroundNotices, isCancelledBackgroundNotice } from "./session/background-notices.ts";
 import { CellTags } from "./session/cell-tags.ts";
+import { COLLAPSE_OFF_ERROR, hasCommittedCollapse, parseCellTag, PI_CONTEXT_ORIGINAL_REQUEST, readOriginal } from "./session/originals.ts";
 import {
 	CONTEXT_OFF_ERROR,
 	CONTEXT_PRESSURE_TYPE,
@@ -154,6 +155,15 @@ export default function piIpython(pi: ExtensionAPI): void {
 					contextPressure.observe(snapshot, latestCompactionId(ctx.sessionManager));
 					return Promise.resolve(snapshot);
 				}
+				if (data.type === PI_CONTEXT_ORIGINAL_REQUEST) {
+					const { enabled, collapse } = config.contextManagement;
+					const branch = ctx.sessionManager.getBranch();
+					// Collapse headers name original(): it outlives the switches while the branch carries a Collapse.
+					if (!(enabled && collapse) && !hasCommittedCollapse(branch)) throw new Error(enabled ? COLLAPSE_OFF_ERROR : CONTEXT_OFF_ERROR);
+					const n = parseCellTag(data.tag);
+					if (n === undefined) throw new Error(`Invalid Cell tag ${JSON.stringify(data.tag)}: expected a tag such as "c12"`);
+					return Promise.resolve(readOriginal(branch, n, IPYTHON_TOOL_NAME));
+				}
 				const bridged = forceExclusive();
 				const callable = new Set(ctx.tools.map((tool) => tool.name));
 				return answerHostRequest(data, bridged.filter((tool) => callable.has(tool.name)), ctx, signal, config.piTools.search);
@@ -165,7 +175,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 				const callable = loadout.callable.some((tool) => bridged.has(tool.name));
 				const api = [
 					...(callable ? [piToolsSection(config.piTools.search, config.parallelWorkPrompt)] : []),
-					...(config.contextManagement.enabled ? [CONTEXT_HINT_LINE] : []),
+					...(config.contextManagement.enabled ? [contextHintLine(config.contextManagement.collapse)] : []),
 				].join("\n");
 				if (api === "") return undefined;
 				const listed = callable && config.piTools.list ? listPiTools(loadout, bridged) : undefined;

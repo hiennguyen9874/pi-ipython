@@ -165,11 +165,15 @@ export function piToolsSection(search: boolean, parallelWorkPrompt = true): stri
 }
 
 /**
- * The one hint line for `pi.context`, in the `ipython` description while `contextManagement.enabled` is on. It is
- * fixed for the run; the signatures are behind `help(pi.context)`.
+ * The one hint line for `pi.context`, in the `ipython` description while `contextManagement.enabled` is on: with
+ * `collapse` on, it also names `original()`. It is fixed for the run; the signatures are behind `help(pi.context)`.
  */
 export const CONTEXT_HINT_LINE =
 	"- `await pi.context.usage()`: how full your context is (token estimate, window, compaction trigger, notice threshold); `help(pi.context)` has the details.";
+export const CONTEXT_COLLAPSE_HINT_LINE =
+	"- `await pi.context.usage()`: how full your context is; `await pi.context.original(\"c12\")`: the original code and result of the Cell tagged `[c12]`; `help(pi.context)` has the details.";
+
+export const contextHintLine = (collapse: boolean): string => collapse ? CONTEXT_COLLAPSE_HINT_LINE : CONTEXT_HINT_LINE;
 
 const PI_ASK_SIGNATURE_START = "- `await pi.ask(prompt: str, *, system: str | None = None";
 const PI_ASK_SIGNATURE_END = ") -> str`: one Model call; the model sees only what you pass and returns its answer text";

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { Type } from "typebox";
 import { afterEach, expect, test } from "vitest";
 import { loadConfig } from "../src/config.ts";
-import { CONTEXT_HINT_LINE } from "../src/prompt/system-prompt.ts";
+import { CONTEXT_COLLAPSE_HINT_LINE, CONTEXT_HINT_LINE } from "../src/prompt/system-prompt.ts";
 import { CONTEXT_PRESSURE_TYPE } from "../src/session/context-pressure.ts";
 import { createHarness, type Harness, resultText, writeConfigs } from "./harness.ts";
 
@@ -329,7 +329,8 @@ test("the tool description gets one hint line only when the feature is on, and i
 	await h.session.prompt("go");
 	expect(new Set(on.map((r) => r.description)).size).toBe(1);
 	expect(new Set(on.map((r) => r.system)).size).toBe(1);
-	expect(on[0]!.description.split("pi.context")).toHaveLength(3); // the hint line names it twice
+	expect(on[0]!.description.split(CONTEXT_COLLAPSE_HINT_LINE)).toHaveLength(2);
+	expect(on[0]!.description.split("pi.context")).toHaveLength(4); // the hint line names it three times
 	expect(on[0]!.description).toContain("help(pi.context)");
 	expect(on[0]!.system).not.toContain("pi.context");
 	await h.dispose();
@@ -357,8 +358,16 @@ test("with a Pi tool callable, the hint line is part of the pi API section", asy
 	const start = description.indexOf("- `pi`:");
 	expect(start).toBeGreaterThan(0);
 	const end = description.indexOf("\n\n", start);
-	expect(description.slice(start, end < 0 ? undefined : end)).toContain(CONTEXT_HINT_LINE);
-	expect(description.split(CONTEXT_HINT_LINE)).toHaveLength(2);
+	expect(description.slice(start, end < 0 ? undefined : end)).toContain(CONTEXT_COLLAPSE_HINT_LINE);
+	expect(description.split(CONTEXT_COLLAPSE_HINT_LINE)).toHaveLength(2);
+});
+
+test("with collapse off, the hint line names only usage()", async () => {
+	h = await createHarness({ setup: enabled({ collapse: false }) });
+	const requests = play(h, ["a = 1"]);
+	await h.session.prompt("go");
+	expect(requests[0]!.description.split(CONTEXT_HINT_LINE)).toHaveLength(2);
+	expect(requests[0]!.description).not.toContain("original(");
 });
 
 test("contextManagement merges global then project, validates values, and ignores list without collapse", async () => {

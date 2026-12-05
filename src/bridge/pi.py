@@ -41,8 +41,8 @@ class ModelCallError(RuntimeError):
 
 
 class ContextError(RuntimeError):
-    """A ``pi.context`` call failed: the feature is turned off (``contextManagement.enabled: false``) or the call
-    was made after its originating Cell ended."""
+    """A ``pi.context`` call failed: the feature is turned off (``contextManagement.enabled: false``, or
+    ``collapse: false`` for ``original``), an unknown Cell tag, or the call was made after its originating Cell ended."""
 
 
 async def ask(prompt: str, *, system: str | None = None, images: list | None = None) -> str:
@@ -228,7 +228,8 @@ async def _send(data: dict[str, Any], ended: Exception) -> dict[str, Any]:
 
 
 class _Context:
-    """Your context: how full it is. Async only; every call raises ContextError when the feature is turned off."""
+    """Your context: how full it is, and the originals of tagged Cells. Async only; every call raises ContextError
+    when the feature is turned off, except ``original`` while the branch carries a committed Collapse."""
 
     async def usage(self) -> dict[str, Any]:
         """The context's size now, as ``{"tokens", "context_window", "compaction_trigger", "notice_threshold"}``.
@@ -239,6 +240,18 @@ class _Context:
         ``notice_threshold`` is the count at which the one-off Context-pressure notice fires.
         """
         return await _context_call({"type": "pi.context.usage"})
+
+    async def original(self, tag: str | int) -> str:
+        """The original code and result text of the Cell tagged ``tag`` (``"c12"``, ``"[c12]"`` or ``12``), as one str.
+
+        Read from the session history of the current branch, including Cells that compaction or a Collapse has
+        summarized; tags from other branches are unknown. Image blocks are reported, not re-sent. Read-only: your
+        context does not change. Printing it follows the normal output limits and Spill files. Raises ContextError
+        for an unknown tag, and when Collapse is turned off unless the branch carries a committed Collapse.
+        """
+        if isinstance(tag, bool) or not isinstance(tag, (str, int)):
+            raise TypeError(f"tag must be a str such as 'c12' or an int, got {type(tag).__name__}")
+        return await _context_call({"type": "pi.context.original", "tag": tag})
 
 
 context = _Context()
