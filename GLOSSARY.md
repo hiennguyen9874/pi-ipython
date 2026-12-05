@@ -60,6 +60,10 @@ _Avoid_: sub-call, LLM call, subagent, Bridged call (that is a Pi tool's)
 A third-party Python package installed for the Kernel from config (a default or a configured one). A package the model installs during a session is not a Kernel package and can be lost.
 _Avoid_: dependency, extra, pip package
 
+**Outline**:
+A compact view of a source file's structure (imports, types, functions, and their line ranges) that the model reads before reading only the parts it needs.
+_Avoid_: skeleton, index, symbol map
+
 **Python state**:
 The user-defined names (variables, functions, imports) living in the Kernel's namespace between Cells.
 _Avoid_: Kernel memory, variables, notebook state
