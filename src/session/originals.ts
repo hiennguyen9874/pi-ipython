@@ -4,30 +4,29 @@
 // the feature is turned off while the branch carries a committed Collapse.
 
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import { cellTagOf } from "./cell-tags.ts";
 
 export const PI_CONTEXT_ORIGINAL_REQUEST = "pi.context.original";
 export const COLLAPSE_OFF_ERROR = "Collapse is turned off (contextManagement.collapse: false)";
 
-/** How every Collapse header starts; a committed Collapse is a `context_edit` whose replacement starts with it. */
-export const COLLAPSE_HEADER_PREFIX = "[collapsed ";
+/**
+ * The custom entry a Collapse commit appends next to its `context_edit` entries. It marks the edits as pi-ipython's:
+ * pi's own recovery and other extensions write `context_edit` entries too, so an edit alone proves nothing.
+ */
+export const COLLAPSE_COMMIT_TYPE = "ipython_collapse";
 
 /** The Cell tag number a request names: `12`, `"c12"` or `"[c12]"`; undefined for anything else. */
 export function parseCellTag(tag: unknown): number | undefined {
 	if (typeof tag === "number") return Number.isSafeInteger(tag) && tag > 0 ? tag : undefined;
 	if (typeof tag !== "string") return undefined;
-	const match = /^\s*\[?c([1-9]\d*)\]?\s*$/.exec(tag);
-	const n = match ? Number(match[1]) : NaN;
+	const match = /^\s*(?:c([1-9]\d*)|\[c([1-9]\d*)\])\s*$/.exec(tag);
+	const n = match ? Number(match[1] ?? match[2]) : NaN;
 	return Number.isSafeInteger(n) ? n : undefined;
 }
 
 /** Whether the active branch carries a committed Collapse. */
 export function hasCommittedCollapse(branch: readonly SessionEntry[]): boolean {
-	return branch.some((entry) => {
-		if (entry.type !== "context_edit" || entry.replacement === null) return false;
-		const { content } = entry.replacement;
-		const first = typeof content === "string" ? content : content.find((block) => block.type === "text")?.text;
-		return typeof first === "string" && first.startsWith(COLLAPSE_HEADER_PREFIX);
-	});
+	return branch.some((entry) => entry.type === "custom" && entry.customType === COLLAPSE_COMMIT_TYPE);
 }
 
 /**
@@ -37,7 +36,7 @@ export function hasCommittedCollapse(branch: readonly SessionEntry[]): boolean {
 export function readOriginal(branch: readonly SessionEntry[], n: number, toolName: string): string {
 	const label = `c${n}`;
 	const at = branch.findIndex((entry) => entry.type === "message" && entry.message.role === "toolResult" &&
-		entry.message.toolName === toolName && (entry.message.details as { cellTag?: unknown } | undefined)?.cellTag === n);
+		entry.message.toolName === toolName && cellTagOf(entry.message) === n);
 	if (at < 0) throw new Error(`Unknown Cell tag ${label}: no Cell on the current branch has it`);
 	const result = (branch[at] as Extract<SessionEntry, { type: "message" }>).message;
 	if (result.role !== "toolResult") throw new Error(`Unknown Cell tag ${label}`);

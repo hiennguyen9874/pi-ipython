@@ -7,7 +7,7 @@ import type { ImageContent, TextContent, ToolResultMessage } from "@earendil-wor
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
 /** The tag number a result's details carry, if any. */
-function cellTagOf(message: ToolResultMessage): number | undefined {
+export function cellTagOf(message: ToolResultMessage): number | undefined {
 	const n = (message.details as { cellTag?: unknown } | undefined)?.cellTag;
 	return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }

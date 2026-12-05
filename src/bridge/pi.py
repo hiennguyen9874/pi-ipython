@@ -247,11 +247,11 @@ class _Context:
         Read from the session history of the current branch, including Cells that compaction or a Collapse has
         summarized; tags from other branches are unknown. Image blocks are reported, not re-sent. Read-only: your
         context does not change. Printing it follows the normal output limits and Spill files. Raises ContextError
-        for an unknown tag, and when Collapse is turned off unless the branch carries a committed Collapse.
+        for an unknown or malformed tag, and when Collapse is turned off unless the branch carries a committed Collapse.
         """
-        if isinstance(tag, bool) or not isinstance(tag, (str, int)):
-            raise TypeError(f"tag must be a str such as 'c12' or an int, got {type(tag).__name__}")
-        return await _context_call({"type": "pi.context.original", "tag": tag})
+        # The host checks the switches before the tag; repr() keeps any argument JSON-serializable for that.
+        sent = tag if isinstance(tag, (str, int)) and not isinstance(tag, bool) else repr(tag)
+        return await _context_call({"type": "pi.context.original", "tag": sent})
 
 
 context = _Context()

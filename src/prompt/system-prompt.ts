@@ -164,14 +164,17 @@ export function piToolsSection(search: boolean, parallelWorkPrompt = true): stri
 	].join("\n");
 }
 
+const CONTEXT_USAGE_HINT = "- `await pi.context.usage()`: how full your context is";
+const CONTEXT_HELP_HINT = "`help(pi.context)` has the details.";
+
 /**
  * The one hint line for `pi.context`, in the `ipython` description while `contextManagement.enabled` is on: with
  * `collapse` on, it also names `original()`. It is fixed for the run; the signatures are behind `help(pi.context)`.
  */
 export const CONTEXT_HINT_LINE =
-	"- `await pi.context.usage()`: how full your context is (token estimate, window, compaction trigger, notice threshold); `help(pi.context)` has the details.";
+	`${CONTEXT_USAGE_HINT} (token estimate, window, compaction trigger, notice threshold); ${CONTEXT_HELP_HINT}`;
 export const CONTEXT_COLLAPSE_HINT_LINE =
-	"- `await pi.context.usage()`: how full your context is; `await pi.context.original(\"c12\")`: the original code and result of the Cell tagged `[c12]`; `help(pi.context)` has the details.";
+	`${CONTEXT_USAGE_HINT}; \`await pi.context.original("c12")\`: the original code and result of the Cell tagged \`[c12]\`; ${CONTEXT_HELP_HINT}`;
 
 export const contextHintLine = (collapse: boolean): string => collapse ? CONTEXT_COLLAPSE_HINT_LINE : CONTEXT_HINT_LINE;
 

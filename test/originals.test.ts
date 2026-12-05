@@ -1,7 +1,7 @@
 import { fauxAssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test } from "vitest";
-import { COLLAPSE_HEADER_PREFIX } from "../src/session/originals.ts";
+import { COLLAPSE_COMMIT_TYPE } from "../src/session/originals.ts";
 import { createHarness, type Harness, resultText, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
@@ -50,6 +50,8 @@ test("original() reads Cells pi compaction has summarized on the active branch",
 	await h.runCells("1");
 	const branch = h.session.sessionManager.getBranch();
 	expect(branch.some((e) => e.type === "compaction")).toBe(true);
+	const visible = JSON.stringify(h.session.sessionManager.buildSessionContext().messages);
+	expect(visible).not.toContain("before compaction");
 	expect(await original(h, '"c1"')).toContain("[c1 original result]\nbefore compaction");
 });
 
@@ -63,8 +65,10 @@ test("tags only on another branch, and tags never handed out, are unknown", asyn
 	expect(await original(h, '"c3"')).toContain("[c3 original code]");
 	expect(await original(h, '"c99"')).toBe("ContextError: Unknown Cell tag c99: no Cell on the current branch has it");
 	expect(await original(h, '"x1"')).toBe('ContextError: Invalid Cell tag "x1": expected a tag such as "c12"');
-	const [wrongType] = await h.runCells("await pi.context.original(None)");
-	expect(untagged(wrongType!)).toMatch(/TypeError: tag must be a str such as 'c12' or an int, got NoneType$/);
+	expect(await original(h, '"[c1"')).toBe('ContextError: Invalid Cell tag "[c1": expected a tag such as "c12"');
+	expect(await original(h, '"c1]"')).toBe('ContextError: Invalid Cell tag "c1]": expected a tag such as "c12"');
+	expect(await original(h, "None")).toBe('ContextError: Invalid Cell tag "None": expected a tag such as "c12"');
+	expect(await original(h, "True")).toBe('ContextError: Invalid Cell tag "True": expected a tag such as "c12"');
 });
 
 test("a printed original larger than the output limits is cut with a Spill file", async () => {
@@ -106,6 +110,8 @@ test("with the feature or collapse off, original() raises; it keeps working whil
 	h = await createHarness({ setup: config({ enabled: false }) });
 	await h.runCells("'one'");
 	expect(await original(h, '"c1"')).toBe("ContextError: Context management is turned off (contextManagement.enabled: false)");
+	// The switch is reported before any complaint about the tag.
+	expect(await original(h, "None")).toBe("ContextError: Context management is turned off (contextManagement.enabled: false)");
 	await h.dispose();
 
 	h = await createHarness({ setup: config({ enabled: true, collapse: false }) });
@@ -113,15 +119,22 @@ test("with the feature or collapse off, original() raises; it keeps working whil
 	expect(await original(h, '"c1"')).toBe("ContextError: Collapse is turned off (contextManagement.collapse: false)");
 	await h.dispose();
 
-	// A session that committed a Collapse, resumed with the feature off.
+	// A context_edit that is not pi-ipython's Collapse, even one that reads like a Collapse header, does not unlock it.
+	// A committed Collapse (edits plus its commit marker) does. #113 should switch this to a real Collapse.
 	h = await createHarness({ setup: config() });
 	await h.runCells("'collapsed away'", "'kept'");
 	const sm = h.session.sessionManager;
 	const assistants = sm.getBranch().filter((e) => e.type === "message" && e.message.role === "assistant");
-	sm.appendContextEdit(assistants[0]!.id, { content: `${COLLAPSE_HEADER_PREFIX}c1] Summary.` });
-	const entries = h.fileEntries();
-	await h.dispose();
-	h = await createHarness({ setup: config({ enabled: false }), entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
+	sm.appendContextEdit(assistants[0]!.id, { content: "[collapsed c1] Summary." });
+	const resume = async (entries: ReturnType<Harness["fileEntries"]>) => {
+		await h!.dispose();
+		h = await createHarness({ setup: config({ enabled: false }), entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
+	};
+	await resume(h.fileEntries());
+	expect(await original(h, '"c1"')).toBe("ContextError: Context management is turned off (contextManagement.enabled: false)");
+
+	h.session.sessionManager.appendCustomEntry(COLLAPSE_COMMIT_TYPE);
+	await resume(h.fileEntries());
 	const [read] = await h.runCells(printOriginal('"c1"'));
 	expect(resultText(read!)).toBe("[c1 original code]\n'collapsed away'\n[c1 original result]\n'collapsed away'");
 });
