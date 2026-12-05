@@ -51,7 +51,9 @@ import {
 	ContextPressure,
 	contextSnapshot,
 	latestCompactionId,
+	meterLine,
 	PI_CONTEXT_USAGE_REQUEST,
+	withMeter,
 } from "./session/context-pressure.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME, kernelBootstrapCode, STATE_LOST_NOTICE } from "./tool/ipython-tool.ts";
 
@@ -364,11 +366,15 @@ export default function piIpython(pi: ExtensionAPI): void {
 	});
 	// Cell tags go on every finalized ipython result before pi stores it, including the errors pi makes without running
 	// the tool (invalid arguments, blocked or aborted before the Cell started). New content only (ADR 0009).
+	// The per-Cell meter ends the same results with the latest available estimate, which does not count the result itself.
 	pi.on("message_end", (event, ctx) => {
-		const { enabled, collapse } = config.contextManagement;
+		const { enabled, collapse, meter, noticeThreshold } = config.contextManagement;
 		const { message } = event;
-		if (!enabled || !collapse || message.role !== "toolResult" || message.toolName !== IPYTHON_TOOL_NAME) return;
-		return { message: cellTags.tag(message, ctx.sessionManager.getEntries()) };
+		if (!enabled || message.role !== "toolResult" || message.toolName !== IPYTHON_TOOL_NAME) return;
+		let result = collapse ? cellTags.tag(message, ctx.sessionManager.getEntries()) : message;
+		const line = meter ? meterLine(contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, noticeThreshold)) : undefined;
+		if (line !== undefined) result = withMeter(result, line);
+		return result === message ? undefined : { message: result };
 	});
 	// The Context-pressure notice rides on the turn boundary: new content only, appended after the turn's messages.
 	// Pi checks compaction after this handler, so a turn that jumps past the compaction trigger skips the notice.

@@ -2,6 +2,7 @@
 // what `pi.context.usage()` reports. Pi's own compaction trigger is read from its effective settings, which
 // `getContextUsage()` does not report.
 
+import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import {
 	type ContextUsage,
 	DEFAULT_COMPACTION_SETTINGS,
@@ -63,6 +64,26 @@ export function contextSnapshot(
 		compaction_trigger: usage ? compactionTrigger(settings, model, usage.contextWindow) : null,
 		notice_threshold: noticeThreshold,
 	};
+}
+
+/**
+ * The per-Cell meter line (`contextManagement.meter`), or undefined while the estimate is unknown. It reports pi's
+ * latest available estimate, which does not yet count the result it ends.
+ */
+export function meterLine(snapshot: ContextSnapshot): string | undefined {
+	const { tokens, context_window, compaction_trigger } = snapshot;
+	if (tokens === null || context_window === null) return undefined;
+	const compaction = compaction_trigger === null ? "" : `, compaction at ${compaction_trigger}`;
+	return `[context ~${tokens}/${context_window} tokens${compaction}; latest available estimate, not counting this result]`;
+}
+
+/** `message` with `line` on its own line after its content: new content only. */
+export function withMeter(message: ToolResultMessage, line: string): ToolResultMessage {
+	const content = [...message.content];
+	const last = content.at(-1);
+	if (last?.type === "text") content[content.length - 1] = { ...last, text: last.text === "" || last.text.endsWith("\n") ? `${last.text}${line}` : `${last.text}\n${line}` };
+	else content.push({ type: "text", text: content.length === 0 ? line : `\n${line}` });
+	return { ...message, content };
 }
 
 /** The notice text: what happened and what to do about it; how to Collapse only while Collapse is on. */

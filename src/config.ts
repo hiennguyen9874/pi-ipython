@@ -45,7 +45,7 @@ export interface PiIpythonConfig {
 	};
 	/**
 	 * Opt-in context management (ADR 0009): a Context-pressure notice and `pi.context`. `noticeThreshold` is an absolute
-	 * token count. `meter` is not used yet; `list` needs `collapse`.
+	 * token count. `meter` ends each Cell result with a usage line; `list` needs `collapse`.
 	 */
 	contextManagement: {
 		enabled: boolean;
