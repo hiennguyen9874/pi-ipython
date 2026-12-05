@@ -352,6 +352,7 @@ Off by default. Set `contextManagement.enabled: true` to turn it on in global or
   - If the turn-end check fails, for example because another extension changed the span at the same turn boundary, the model gets a short `[collapse-failed]` notice instead of an edit. pi compaction after a Collapse summarizes what requests carry: the header and summary, not the originals.
   - `collapse()` also raises `pi.ContextError`, staging nothing, for an unknown tag, a tag pi compaction already summarized, a start after the end, a summary over about 2,000 characters, header plus summary longer than half of the span's text as currently visible (measured after earlier Collapses; images do not count), and a second Collapse in the same assistant turn, including from a parallel Cell.
   - A Cell that fails or is aborted discards the Collapse it staged.
+  - Committed Collapses follow pi's branches: navigating `/tree` to a point before a Collapse shows the originals again, and navigating back shows the summary. They are session entries, so they survive resume and Kernel replacement. They also survive turning the feature off: pi applies them without pi-ipython, Cells get no tags and nothing new is collapsed, and `original()` still reads the collapsed Cells back. A nested Collapse's header names every Cell it covers, and `original()` reads any of them, also after pi compaction has summarized the header.
 
 ### Background-command notices
 
