@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
@@ -34,7 +35,8 @@ def process(data: list) -> dict:
     return {}
 `;
 
-test("with tree-sitter-language-pack installed, outline() lists a file's structure and the prompt says to use it", async () => {
+// The errors Cell uses mkfifo.
+test.skipIf(process.platform === "win32")("with tree-sitter-language-pack installed, outline() lists a file's structure and the prompt says to use it", async () => {
 	h = await createHarness({
 		setup: (dirs) => {
 			writeConfigs(dirs, { python: { defaultPackages: false, packages: ["tree-sitter-language-pack"] } });
@@ -42,13 +44,15 @@ test("with tree-sitter-language-pack installed, outline() lists a file's structu
 			writeFileSync(join(dirs.cwd, "pkg", "repo.py"), SOURCE);
 			writeFileSync(join(dirs.cwd, "pkg", "broken.py"), "def ok(a):\n    return a\n\ndef broken(:\n    pass\n");
 			writeFileSync(join(dirs.cwd, "pkg", "notes.unknownext"), "hello\n");
+			writeFileSync(join(dirs.cwd, "pkg", "big.py"), "x = 1\n".repeat(400_000));
+			execFileSync("mkfifo", [join(dirs.cwd, "pkg", "pipe.py")]);
 		},
 	});
 	const [outlined, broken, errors] = await h.runCells(
 		"print(outline('pkg/repo.py'))",
 		"print(outline(Path('pkg/broken.py')))",
 		[
-			"for p in ['pkg', 'pkg/notes.unknownext']:",
+			"for p in ['pkg', 'pkg/notes.unknownext', 'pkg/big.py', 'pkg/pipe.py']:",
 			"    try:",
 			"        outline(p)",
 			"    except Exception as e:",
@@ -74,8 +78,10 @@ test("with tree-sitter-language-pack installed, outline() lists a file's structu
 	expect(brokenText).toContain("5 lines\nnote: the file has syntax errors (first at line 4); entries may be missing or wrong.\n");
 	expect(brokenText).toContain("  def ok(a) [1-2]\n");
 	expect(resultText(errors!)).toBe([
-		"IsADirectoryError outline() takes a file, not a directory: pkg",
+		"IsADirectoryError outline() takes a file, not a directory: pkg. Pass one of its source files.",
 		"ValueError outline() does not support pkg/notes.unknownext: unknown language. Read the file instead.",
+		"ValueError pkg/big.py is too large to outline (over 2097152 bytes); read the lines you need instead.",
+		"ValueError outline() takes a regular file: pkg/pipe.py",
 	].join("\n"));
 
 	const prompt = await systemPrompt(h);
@@ -90,5 +96,23 @@ test("without tree-sitter-language-pack, outline is unbound and the prompt does 
 	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { python: { defaultPackages: false } }) });
 	const [r] = await h.runCells("'outline' in globals()");
 	expect(resultText(r!)).toBe("False");
+	expect(await systemPrompt(h)).not.toContain("outline");
+});
+
+test.skipIf(process.platform === "win32")("with python.source project and the package in the project venv, outline is bound but the prompt does not mention it", async () => {
+	h = await createHarness({
+		setup: (dirs) => {
+			const venv = join(dirs.cwd, ".venv");
+			execFileSync("uv", ["venv", "--quiet", "--python", "3.13", venv]);
+			const site = execFileSync(join(venv, "bin", "python"), ["-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"], {
+				encoding: "utf8",
+			}).trim();
+			// Binding needs only the import to succeed.
+			writeFileSync(join(site, "tree_sitter_language_pack.py"), "");
+			writeConfigs(dirs, { python: { source: "project" } });
+		},
+	});
+	const [r] = await h.runCells("callable(outline)");
+	expect(resultText(r!)).toBe("True");
 	expect(await systemPrompt(h)).not.toContain("outline");
 });

@@ -134,7 +134,7 @@ The uv environment comes with these packages: requests, httpx, pyyaml, tomli, py
 
 ### Outline (experimental)
 
-`outline(path)` returns a source file's structure as text: its line count, imports, constants, types, classes with their methods, and functions, each with a signature and a 1-based `[a-b]` line range. The model reads the outline first, then reads only the lines it needs. This is an experiment: it ships on by default only if it measurably saves tokens without lowering task success ([#63](https://github.com/hiennguyen9874/pi-ipython/issues/63)).
+`outline(path)` returns a source file's structure as text: its line count, imports, constants, types, classes with their methods, and functions, with signatures and 1-based `[a-b]` line ranges (one range for the whole imports block). The model reads the outline first, then reads only the lines it needs. This is an experiment: it ships on by default only if it measurably saves tokens without lowering task success ([#63](https://github.com/hiennguyen9874/pi-ipython/issues/63)).
 
 To try it, add the package to your config:
 
@@ -143,7 +143,7 @@ To try it, add the package to your config:
 ```
 
 - Every Kernel binds `outline` when `tree-sitter-language-pack` imports, including with `python.source: "project"` if the project venv has it. The system prompt mentions `outline` only in uv mode, and leaves the package out of its package list.
-- It supports the languages the package detects from the file path. Each language's parser downloads on first use (up to 10 seconds) into `~/.cache/tree-sitter-language-pack/`. An unknown language, a failed download, a directory, or a file over 2 MB raises an error that tells the model to read the file instead.
+- It supports the languages the package detects from the file path. Each language's parser downloads on first use (up to 10 seconds) into `~/.cache/tree-sitter-language-pack/`. An unknown language, a failed download, or a file over 2 MB raises an error that tells the model to read the file instead. A directory or other non-regular file (such as a FIFO) raises an error too.
 - A file with syntax errors still gets an outline of what parsed, with a note saying so.
 - What appears depends on the parser: for example, Python module constants and Go types are not listed, and Markdown has no outline.
 

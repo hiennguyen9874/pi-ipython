@@ -10,7 +10,7 @@
 
 import { formatSkillsForPrompt, type Skill } from "@earendil-works/pi-coding-agent";
 import { MAX_MODEL_CALLS_IN_FLIGHT } from "../bridge/model-calls.ts";
-import { DEFAULT_PACKAGE_PRELUDE, OUTLINE_PACKAGE, PRE_IMPORTED_PACKAGE_LABELS } from "../kernel/packages.ts";
+import { DEFAULT_PACKAGE_PRELUDE, isOutlinePackage, PRE_IMPORTED_PACKAGE_LABELS } from "../kernel/packages.ts";
 import { DEFAULT_PRELUDE, preludeNames } from "../kernel/prelude.ts";
 import { SECTION_TAG_NAME } from "./section-tag.ts";
 
@@ -116,11 +116,6 @@ function packagesLine(labels: readonly string[], listedImports: boolean): string
 	if (others.length === 0) return `- Add a Kernel package with ${install}`;
 	const heading = others.length < labels.length ? "Other Kernel packages" : "Installed Kernel packages";
 	return `- ${heading}: ${others.join(", ")}. Add one with ${install}`;
-}
-
-/** Whether a Kernel package label names the Outline package. */
-function isOutlinePackage(label: string): boolean {
-	return label.toLowerCase().replace(/[-_.]+/g, "-") === OUTLINE_PACKAGE;
 }
 
 export interface IpythonPromptOptions {

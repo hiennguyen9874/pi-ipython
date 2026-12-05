@@ -10,6 +10,7 @@ import { effectivePackages, effectivePrelude, hasDefaultPackages, loadConfig, ty
 import { ensureKernelPython, kernelPathEnv, resolveProjectPython, RUNTIME_SRC_DIR } from "./kernel/bootstrap.ts";
 import { KernelClient } from "./kernel/client.ts";
 import { hostJournalPath, reapDeadHosts } from "./kernel/orphans.ts";
+import { isOutlinePackage } from "./kernel/packages.ts";
 import { extendSystemPrompt, modelCallsSection, piToolsSection } from "./prompt/system-prompt.ts";
 import { preludeNames } from "./kernel/prelude.ts";
 import { BackgroundNotices, isCancelledBackgroundNotice } from "./session/background-notices.ts";
@@ -254,8 +255,10 @@ export default function piIpython(pi: ExtensionAPI): void {
 		if (event.reason === "manual") notices.afterManualCompaction();
 		const current = kernel;
 		if (!current?.isRunning) return;
-		// `pi`, `outline`, and the prelude's names are re-created by the bootstrap, like `bash`, which the runtime already leaves out.
-		const bootstrapNames = new Set(["pi", "outline", ...preludeNames(prelude())]);
+		// `pi`, `outline` (when its package is installed), and the prelude's names are re-created by the bootstrap,
+		// like `bash`, which the runtime already leaves out. Otherwise a user's own `outline` is state like any other.
+		const outlineBound = (await warmPackageLabels)?.some(isOutlinePackage) ?? false;
+		const bootstrapNames = new Set(["pi", ...(outlineBound ? ["outline"] : []), ...preludeNames(prelude())]);
 		const listed = await current.listNames(AbortSignal.timeout(STATE_LISTING_TIMEOUT_MS));
 		const names = listed?.filter((name) => !bootstrapNames.has(name)) ?? null;
 		// A failed listing still gets a notice, unless the Kernel stopped meanwhile.

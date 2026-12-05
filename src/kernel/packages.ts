@@ -51,6 +51,11 @@ function normalizeName(name: string): string {
 	return name.toLowerCase().replace(/[-_.]+/g, "-");
 }
 
+/** Whether a Kernel package label names the Outline package. */
+export function isOutlinePackage(label: string): boolean {
+	return normalizeName(label) === OUTLINE_PACKAGE;
+}
+
 /** Label requested distributions that actually installed, without exposing requirement URLs or paths. */
 export function installedPackageLabels(requirements: readonly string[], inventory: { name: string; direct: boolean }[]): string[] {
 	const installed = new Map(inventory.filter(({ name }) => /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/i.test(name))

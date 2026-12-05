@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from typing import Any
 
 import tree_sitter_language_pack as _tslp
@@ -41,13 +42,15 @@ def outline(path: str | os.PathLike[str]) -> str:
     """Return the Outline of a source file: line count, then imports, constants, types, and
     functions with signatures and 1-based inclusive ``[a-b]`` line ranges."""
     path = os.fspath(path)
-    if os.path.isdir(path):
-        raise IsADirectoryError(f"outline() takes a file, not a directory: {path}")
-    size = os.path.getsize(path)
-    if size > MAX_FILE_BYTES:
-        raise ValueError(
-            f"{path} is too large to outline ({size} bytes, max {MAX_FILE_BYTES}); read the lines you need instead."
-        )
+    info = os.stat(path)
+    mode = info.st_mode
+    if stat.S_ISDIR(mode):
+        raise IsADirectoryError(f"outline() takes a file, not a directory: {path}. Pass one of its source files.")
+    # A FIFO or device would block or never end the read.
+    if not stat.S_ISREG(mode):
+        raise ValueError(f"outline() takes a regular file: {path}")
+    if info.st_size > MAX_FILE_BYTES:
+        raise _too_large(path)
     language = _tslp.detect_language_from_path(path)
     if not language:
         raise ValueError(f"outline() does not support {path}: unknown language. Read the file instead.")
@@ -58,13 +61,20 @@ def outline(path: str | os.PathLike[str]) -> str:
             f"outline() could not load the {language} parser ({type(error).__name__}: {error}). Read the file instead."
         ) from None
     with open(path, "rb") as file:
-        data = file.read()
+        # Bounded: the file may have grown since the stat.
+        data = file.read(MAX_FILE_BYTES + 1)
+    if len(data) > MAX_FILE_BYTES:
+        raise _too_large(path)
     source = data.decode("utf-8", errors="replace")
     result = _tslp.process(
         source,
         _tslp.ProcessConfig(language=language, structure=True, imports=True, exports=False, symbols=True, diagnostics=True),
     )
     return _render(source.encode("utf-8"), _line_count(source), result)
+
+
+def _too_large(path: str) -> ValueError:
+    return ValueError(f"{path} is too large to outline (over {MAX_FILE_BYTES} bytes); read the lines you need instead.")
 
 
 def _line_count(source: str) -> int:
