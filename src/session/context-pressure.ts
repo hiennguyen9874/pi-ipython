@@ -63,24 +63,27 @@ export function contextSnapshot(
 	noticeThreshold: number,
 ): ContextSnapshot {
 	const compaction_trigger = usage ? compactionTrigger(settings, model, usage.contextWindow) : null;
-	const base = compaction_trigger ?? usage?.contextWindow;
+	// A fraction applies to the compaction trigger, or to the window when compaction is off.
+	const fractionOf = compaction_trigger ?? usage?.contextWindow;
 	return {
 		tokens: usage?.tokens ?? null,
 		context_window: usage?.contextWindow ?? null,
 		compaction_trigger,
-		notice_threshold: noticeThreshold >= 1 ? noticeThreshold : base === undefined ? null : Math.floor(noticeThreshold * base),
+		notice_threshold: noticeThreshold >= 1 ? noticeThreshold : fractionOf === undefined ? null : Math.floor(noticeThreshold * fractionOf),
 	};
 }
 
 /**
  * The per-Cell meter line (`contextManagement.meter`), or undefined while the estimate is unknown. It reports pi's
- * latest available estimate, which does not yet count the result it ends.
+ * latest available estimate, which does not yet count the result it ends, and the effective notice threshold while it
+ * is known and below the compaction trigger (the window without compaction), where the notice can fire.
  */
 export function meterLine(snapshot: ContextSnapshot): string | undefined {
-	const { tokens, context_window, compaction_trigger } = snapshot;
+	const { tokens, context_window, compaction_trigger, notice_threshold } = snapshot;
 	if (tokens === null || context_window === null) return undefined;
+	const notice = notice_threshold !== null && notice_threshold < (compaction_trigger ?? context_window) ? `, notice at ${notice_threshold}` : "";
 	const compaction = compaction_trigger === null ? "" : `, compaction at ${compaction_trigger}`;
-	return `[context ~${tokens}/${context_window} tokens${compaction}; latest available estimate, not counting this result]`;
+	return `[context ~${tokens}/${context_window} tokens${notice}${compaction}; latest available estimate, not counting this result]`;
 }
 
 /** `message` with `line` on its own line after its content: new content only. */

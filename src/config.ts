@@ -107,7 +107,8 @@ const MODEL_REF = { valid: (v: unknown) => typeof v === "string" && /^[^/\s]+\/\
 const SECTION_NAMES_EXPECTED = 'an array of section tag names like "rules" (lowercase letters, digits, "_" or "-")';
 
 /** Every supported key (dotted path), with its validator and a description of valid values. */
-const FIELDS: Record<string, { valid: (v: unknown) => boolean; expected: string }> = {
+/** `warn`: an invalid value is a warning, not an error, and the key falls back to its default. */
+const FIELDS: Record<string, { valid: (v: unknown) => boolean; expected: string; warn?: true }> = {
 	confirmEachCell: { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	backgroundNotices: { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	parallelWorkPrompt: { valid: (v) => typeof v === "boolean", expected: "true or false" },
@@ -145,6 +146,7 @@ const FIELDS: Record<string, { valid: (v: unknown) => boolean; expected: string 
 	"contextManagement.noticeThreshold": {
 		valid: (v) => isPositiveInt(v) || (typeof v === "number" && v > 0 && v < 1),
 		expected: "a fraction between 0 and 1, or a positive integer token count",
+		warn: true,
 	},
 	"contextManagement.collapse": { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	"contextManagement.list": { valid: (v) => typeof v === "boolean", expected: "true or false" },
@@ -171,9 +173,9 @@ export function loadConfig(cwd: string, agentDir = getAgentDir(), projectTrusted
 	const values = new Map<string, unknown>();
 	const paths = configPaths(cwd, agentDir);
 	const global = readJsonObject(paths.global, errors);
-	if (global) collect(global, paths.global, values, errors, true);
+	if (global) collect(global, paths.global, values, errors, warnings, true);
 	const project = readJsonObject(paths.project, errors);
-	if (project) collect(project, paths.project, values, errors, projectTrusted);
+	if (project) collect(project, paths.project, values, errors, warnings, projectTrusted);
 	const hasPackages = (raw: Record<string, unknown> | undefined) =>
 		isPlainObject(raw?.python) && Object.hasOwn(raw.python, "packages");
 	// Model calls spend the user's credentials, so an untrusted project cannot configure them.
@@ -250,14 +252,25 @@ function readJsonObject(file: string, errors: string[]): Record<string, unknown>
 }
 
 /** `trusted` is false for an untrusted project: its `python.packages` and `modelCalls` are skipped unread. */
-function collect(raw: Record<string, unknown>, file: string, values: Map<string, unknown>, errors: string[], trusted: boolean): void {
+function collect(
+	raw: Record<string, unknown>,
+	file: string,
+	values: Map<string, unknown>,
+	errors: string[],
+	warnings: string[],
+	trusted: boolean,
+): void {
 	const check = (key: string, value: unknown) => {
 		if (key === "python.packages" && !trusted) return;
 		const field = Object.hasOwn(FIELDS, key) ? FIELDS[key] : undefined;
 		if (!field) errors.push(`${file}: unknown key "${key}"`);
 		else if (!field.valid(value)) {
 			const shown = JSON.stringify(value);
-			errors.push(`${file}: "${key}" must be ${field.expected}, got ${key === "python.packages" ? redactPackageUrls(shown) : shown}`);
+			const message = `${file}: "${key}" must be ${field.expected}, got ${key === "python.packages" ? redactPackageUrls(shown) : shown}`;
+			if (field.warn) {
+				warnings.push(`${message}; using the default`);
+				values.delete(key);
+			} else errors.push(message);
 			if (key === PROMPT_AFTER || key === PROMPT_BEFORE) values.set(key, INVALID_PLACEMENT);
 		} else if (key === "prelude.imports" || key === "python.packages") {
 			const validate = key === "prelude.imports" ? validImports : validPackages;

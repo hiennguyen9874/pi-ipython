@@ -4,7 +4,7 @@
 
 ### Changed
 
-- `contextManagement.noticeThreshold` (#123, part of #109) also accepts a fraction `0 < x < 1` of pi's compaction trigger (`contextWindow - reserveTokens` from pi's effective settings, per-model overrides included; the context window when compaction is off), and its default changes from the absolute 100,000 to `0.75`, so the Context-pressure notice now fires on windows below about 116K too. An integer `>= 1` is still an absolute token count. `pi.context.usage()` reports the effective threshold in tokens as `notice_threshold` (`None` while a fractional threshold's window is unknown, and the notice is skipped then). Any other value is reported and falls back to the default.
+- `contextManagement.noticeThreshold` (#123, part of #109) also accepts a fraction `0 < x < 1` of pi's compaction trigger (`contextWindow - reserveTokens` from pi's effective settings, per-model overrides included; the context window when compaction is off), and its default changes from the absolute 100,000 to `0.75`, so the Context-pressure notice (still best-effort) now fires on windows below about 116K too, as long as the window is larger than `reserveTokens`. A fraction is rounded down to whole tokens. An integer `>= 1` is still an absolute token count. `pi.context.usage()` reports the effective threshold in tokens as `notice_threshold` (`None` while a fractional threshold's window is unknown, and the notice is skipped then), and the per-Cell meter shows it as `notice at N` while the notice can fire. Any other value is a config warning (not an error) and falls back to the default.
 
 ### Added
 

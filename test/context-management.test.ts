@@ -172,7 +172,12 @@ test("by default the notice fires at 0.75 of the compaction trigger on a small w
 	const requests = play(h, session);
 	await h.session.prompt("go");
 	expect(notices(h)).toHaveLength(1);
-	expect((notices(h)[0] as { content: string }).content).toContain("notice threshold 22500,");
+	const content = (notices(h)[0] as { content: string }).content;
+	expect(content).toContain("notice threshold 22500,");
+	// It fires on the first turn at or past the threshold: one bulky Cell (about 2,500 tokens) past it at most.
+	const tokens = Number(/about (\d+) tokens/.exec(content)![1]);
+	expect(tokens).toBeGreaterThanOrEqual(22_500);
+	expect(tokens).toBeLessThan(22_500 + 3000);
 	expectDeliveredBeforeCompaction(h, requests);
 	const [result] = await h.runCells("print((await pi.context.usage())['notice_threshold'])");
 	expect(untagged(result!)).toBe("22500");
@@ -430,23 +435,36 @@ test("contextManagement merges global then project, validates values, and ignore
 	await h.dispose();
 	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { contextManagement: { enabled: "yes", noticeThreshold: 0, bogus: 1 } }) });
 	const bad = loadConfig(h.cwd, h.agentDir);
-	expect(bad.errors).toHaveLength(3);
+	expect(bad.errors).toHaveLength(2);
+	expect(bad.warnings).toEqual([expect.stringContaining('"contextManagement.noticeThreshold" must be')]);
 	expect(bad.config.contextManagement).toEqual({ enabled: false, noticeThreshold: 0.75, collapse: true, list: false, meter: false });
+});
 
-	// A fraction strictly between 0 and 1, or a positive integer; anything else falls back to the default.
-	for (const valid of [0.5, 1, 2000]) {
+test("noticeThreshold takes a fraction or a positive integer; anything else is a config warning and the default 0.75 applies", async () => {
+	// The harness disables compaction, so a fraction applies to the window.
+	const cases: [global: unknown, project: unknown, threshold: number, warned: boolean][] = [
+		[0.5, undefined, WINDOW / 2, false],
+		[1, undefined, 1, false],
+		[2000, undefined, 2000, false],
+		...[-0.5, -100, 1.5, "0.5", null].map((invalid): [unknown, unknown, number, boolean] => [invalid, undefined, WINDOW * 0.75, true]),
+		// An invalid project value falls back to the default, not to the global value.
+		[2000, 0, WINDOW * 0.75, true],
+	];
+	for (const [global, project, threshold, warned] of cases) {
+		const reported: { message: string; type?: string }[] = [];
+		h = await createHarness({
+			fauxModels: SMALL_WINDOW,
+			ui: { notify: (message, type) => reported.push({ message, type }) },
+			setup: (dirs) => writeConfigs(dirs,
+				{ contextManagement: { enabled: true, noticeThreshold: global } },
+				...(project === undefined ? [] : [{ contextManagement: { noticeThreshold: project } }])),
+		});
+		const [result] = await h.runCells("print((await pi.context.usage())['notice_threshold'])");
+		expect(untagged(result!)).toBe(String(threshold));
+		expect(reported).toEqual(warned
+			? [{ message: expect.stringMatching(/"contextManagement\.noticeThreshold" must be .*; using the default$/), type: "warning" }]
+			: []);
 		await h.dispose();
-		h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { contextManagement: { noticeThreshold: valid } }) });
-		const loaded = loadConfig(h.cwd, h.agentDir);
-		expect(loaded.errors).toEqual([]);
-		expect(loaded.config.contextManagement.noticeThreshold).toBe(valid);
-	}
-	for (const invalid of [-0.5, -100, 1.5, "0.5", null]) {
-		await h.dispose();
-		h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { contextManagement: { noticeThreshold: invalid } }) });
-		const loaded = loadConfig(h.cwd, h.agentDir);
-		expect(loaded.errors).toHaveLength(1);
-		expect(loaded.errors[0]).toContain("contextManagement.noticeThreshold");
-		expect(loaded.config.contextManagement.noticeThreshold).toBe(0.75);
+		h = undefined;
 	}
 });

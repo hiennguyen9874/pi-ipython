@@ -14,7 +14,7 @@ const SMALL_WINDOW = [{ id: "faux-1", contextWindow: WINDOW }];
 const config = (contextManagement: Record<string, unknown>) => (dirs: { cwd: string; agentDir: string }) =>
 	writeConfigs(dirs, { contextManagement: { enabled: true, ...contextManagement } });
 
-const METER = /\[context ~(\d+)\/(\d+) tokens(?:, compaction at (\d+))?; latest available estimate, not counting this result\]/g;
+const METER = /\[context ~(\d+)\/(\d+) tokens(?:, notice at (\d+))?(?:, compaction at (\d+))?; latest available estimate, not counting this result\]/g;
 
 /** The meter lines in a Cell result. */
 const meters = (text: string) => [...text.matchAll(METER)];
@@ -32,7 +32,7 @@ test("with the meter on, each Cell result the provider sees ends with one usage 
 	for (const text of last) {
 		expect(meters(text)).toHaveLength(1);
 		// The tag starts the result and the meter ends it, on its own line.
-		expect(text).toMatch(/^\[c\d+\]\n[\s\S]*\n\[context ~\d+\/5000 tokens, compaction at 4000; latest available estimate, not counting this result\]$/);
+		expect(text).toMatch(/^\[c\d+\]\n[\s\S]*\n\[context ~\d+\/5000 tokens, notice at 3000, compaction at 4000; latest available estimate, not counting this result\]$/);
 	}
 	expect(last[0]).toMatch(/^\[c1\]\na\n\[context ~/);
 	// Each result's meter is the estimate before that result: it grows across turns.
@@ -49,8 +49,9 @@ test("the meter shows the estimate usage() reads in the same Cell: it does not c
 	const text = resultText(result!);
 	const [meter] = meters(text);
 	expect(meter![1]).toBe(text.split("\n")[1]);
-	// No compaction trigger while compaction is disabled.
-	expect(meter![3]).toBeUndefined();
+	// No compaction trigger while compaction is disabled; the default 0.75 then applies to the window.
+	expect(meter![4]).toBeUndefined();
+	expect(meter![3]).toBe(String(WINDOW * 0.75));
 	expect(meter![2]).toBe(String(WINDOW));
 });
 
@@ -60,7 +61,9 @@ test("a per-model reserveTokens override sets the compaction trigger the meter s
 		compaction: { enabled: true, reserveTokens: 1000, modelOverrides: { "faux/faux-1": { reserveTokens: 1500 } } },
 	});
 	const [result] = await h.runCells("print(1)");
-	expect(meters(resultText(result!))[0]![3]).toBe("3500");
+	const [meter] = meters(resultText(result!));
+	expect(meter![4]).toBe("3500");
+	expect(meter![3]).toBe(String(Math.floor(3500 * 0.75)));
 });
 
 test("with the meter off, results are unchanged", async () => {
@@ -79,7 +82,7 @@ test("with the meter off, results are unchanged", async () => {
 test("with collapse off the meter still runs, on results without a Cell tag, failed ones included", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ meter: true, collapse: false }) });
 	const [ok, failed] = await h.runCells("print('a')", "1/0");
-	expect(resultText(ok!)).toMatch(/^a\n\[context ~\d+\/5000 tokens; latest available estimate, not counting this result\]$/);
+	expect(resultText(ok!)).toMatch(/^a\n\[context ~\d+\/5000 tokens, notice at 3750; latest available estimate, not counting this result\]$/);
 	expect(failed!.isError).toBe(true);
 	expect(meters(resultText(failed!))).toHaveLength(1);
 	expect(resultText(failed!)).toMatch(/\[context ~[^\]]+\]$/);
