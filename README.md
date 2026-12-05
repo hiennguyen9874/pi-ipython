@@ -284,7 +284,7 @@ Project values override global values key by key, with these exceptions:
 - pi-ipython combines the global and project lists for `prelude.imports` and `python.packages`. It uses project `python.packages` from trusted projects only.
 - pi-ipython applies project `modelCalls.*` keys only when pi trusts the project. Otherwise it ignores them and warns you.
 
-pi-ipython reports bad values and unknown keys with the file and the key, and skips the invalid entry. If an invalid `systemPrompt` value wins the merge, both placement settings fall back to their defaults.
+pi-ipython reports bad values and unknown keys with the file and the key, and skips the invalid entry. An invalid `contextManagement.noticeThreshold` or `contextManagement.meter` is only a warning, and the default applies even over a valid global value. If an invalid `systemPrompt` value wins the merge, both placement settings fall back to their defaults.
 
 These are the defaults:
 

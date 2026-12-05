@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "../src/config.ts";
 import { CONTEXT_PRESSURE_TYPE } from "../src/session/context-pressure.ts";
-import { createHarness, type Harness, resultText, runTurns, withoutUsage, writeConfigs } from "./harness.ts";
+import { autoCompact, bulky, createHarness, type Harness, resultText, runTurns, withoutUsage, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -125,12 +125,11 @@ test("a meter pi's settings cannot produce is left out, and the result keeps its
 	expect(resultText(result!)).toBe("[c1]\na");
 });
 
-/** Print about `tokens` tokens: the faux provider estimates one token per four characters. */
-const bulky = (tokens: number) => `print("x" * ${tokens * 4})`;
+/** A Cell that prints pi's estimate as `usage()` reads it (the one its meter would show), then about `tokens` more. */
+const probe = (tokens = 0) => `print((await pi.context.usage())['tokens'])\n${bulky(tokens)}`;
 
-/** Auto-compaction at `WINDOW - reserve` tokens; keeps almost nothing so a small session compacts. */
-const autoCompact = (harness: Harness, reserve: number) =>
-	harness.session.settingsManager.applyOverrides({ compaction: { enabled: true, reserveTokens: reserve, keepRecentTokens: 1 } });
+/** The estimate a `probe` Cell printed. */
+const probed = (result: ToolResultMessage) => Number(resultText(result).replace(/^\[c\d+\]\n/, "").split("\n")[0]);
 
 /**
  * One prompt with one Cell per turn that also answers pi's compaction summary requests (they carry no tools); returns
@@ -154,7 +153,9 @@ test("by default (\"auto\") the meter appears once the estimate reaches the noti
 	expect(loadConfig(h.cwd, h.agentDir).config.contextManagement.meter).toBe("auto");
 	const turns = ["print('a')", bulky(800), bulky(800), bulky(800), "print('e')",
 		`print(await pi.context.collapse("c2", "c4", "Printed bulky lines."))`, "print('f')", "print('g')"];
-	const { results, requests } = await runTurns(h, turns);
+	// What each request carried, serialized when it was sent: a later in-place edit cannot hide a rewrite.
+	const sent: string[][] = [];
+	const { results, requests } = await runTurns(h, turns, (context) => sent.push(carried(context)));
 	const lines = results.map((r) => meters(resultText(r)));
 	// Below the threshold: no line; at or past it: one line per result, with the unchanged wording.
 	expect(lines.map((m) => m.length)).toEqual([0, 0, 0, 0, 1, 1, 0, 0]);
@@ -166,14 +167,15 @@ test("by default (\"auto\") the meter appears once the estimate reaches the noti
 	// Earlier results are never rewritten: each request carries the earlier ones byte-identical, before and after the
 	// Collapse (whose span is replaced by its header).
 	const firstSeen = new Map<string, string>();
-	for (const context of requests) {
-		for (const text of carried(context)) {
+	for (const texts of sent) {
+		for (const text of texts) {
 			const tag = /^\[c\d+\]/.exec(text)![0];
 			expect(text).toBe(firstSeen.get(tag) ?? text);
 			firstSeen.set(tag, text);
 		}
 	}
-	expect(carried(requests.at(-1)!).map((t) => /^\[c\d+\]/.exec(t)![0])).toEqual(["[c1]", "[c5]", "[c6]", "[c7]", "[c8]"]);
+	expect(sent.at(-1)!).toEqual(carried(requests.at(-1)!));
+	expect(sent.at(-1)!.map((t) => /^\[c\d+\]/.exec(t)![0])).toEqual(["[c1]", "[c5]", "[c6]", "[c7]", "[c8]"]);
 });
 
 test("a Context-pressure notice held back because it would trip compaction still starts the \"auto\" meter", async () => {
@@ -187,20 +189,47 @@ test("a Context-pressure notice held back because it would trip compaction still
 	const isNotice = (e: SessionEntry) => e.type === "custom_message" && e.customType === CONTEXT_PRESSURE_TYPE;
 	expect(metered).toBeGreaterThan(0);
 	expect(branch.slice(0, metered).some(isNotice)).toBe(false);
-	expect(meters(resultText((branch[metered] as { message: ToolResultMessage }).message))[0]![3]).toBe("2000");
+	const [meter] = meters(resultText((branch[metered] as { message: ToolResultMessage }).message));
+	expect(meter![3]).toBe("2000");
+	// The estimate was at or past the count and below the trigger, so the notice was due: only its own size held it back.
+	expect(Number(meter![1])).toBeGreaterThanOrEqual(2000);
+	expect(Number(meter![1])).toBeLessThan(2383);
 });
 
 test("with the notice threshold at or above the trigger, \"auto\" never shows the meter", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ noticeThreshold: 4500 }) });
 	autoCompact(h, 500); // trigger 4500: the count equals it
-	const results = await runCompacting(h, Array.from({ length: 8 }, () => bulky(500)));
+	const results = await runCompacting(h, Array.from({ length: 8 }, () => probe(500)));
 	expect(h.session.sessionManager.getBranch().some((e) => e.type === "compaction")).toBe(true);
+	// A Cell ended with the estimate at or past the threshold, and still got no line.
+	expect(Math.max(...results.map(probed))).toBeGreaterThanOrEqual(4500);
 	for (const result of results) expect(meters(resultText(result))).toHaveLength(0);
 	await h.dispose();
 
 	// Without compaction the window is the limit.
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ noticeThreshold: WINDOW }) });
-	for (const result of await runCompacting(h, [bulky(1500), bulky(1500), bulky(1500)])) expect(meters(resultText(result))).toHaveLength(0);
+	const uncompacted = await runCompacting(h, Array.from({ length: 4 }, () => probe(1500)));
+	expect(Math.max(...uncompacted.map(probed))).toBeGreaterThanOrEqual(WINDOW);
+	for (const result of uncompacted) expect(meters(resultText(result))).toHaveLength(0);
+});
+
+test("\"auto\" stops after a compaction brings a known estimate below the threshold", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ noticeThreshold: 3000 }) });
+	autoCompact(h, 1000); // trigger 4000
+	const results = await runCompacting(h, [bulky(900), bulky(900), bulky(1200), probe(), probe()]);
+	expect(h.session.sessionManager.getBranch().some((e) => e.type === "compaction")).toBe(true);
+	expect(results.map((r) => meters(resultText(r)).length)).toEqual([0, 0, 1, 0, 0]);
+	// After the compaction the estimate is known, and below the threshold.
+	for (const result of results.slice(3)) expect(probed(result)).toBeLessThan(3000);
+});
+
+test("with collapse off, \"auto\" adds the meter to untagged results once the estimate reaches the threshold", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ collapse: false }) });
+	const { requests } = await runTurns(h, ["print('a')", bulky(800), bulky(800), bulky(800), "print('e')"]);
+	const last = carried(requests.at(-1)!);
+	expect(last.map((text) => meters(text).length)).toEqual([0, 0, 0, 0, 1]);
+	expect(last[0]).toBe("a");
+	expect(last[4]).toMatch(/^e\n\[context ~\d+\/5000 tokens, notice at 3750; latest available estimate, not counting this result\]$/);
 });
 
 test("\"auto\" shows no meter while the estimate is unknown", async () => {

@@ -95,6 +95,14 @@ export function resultText(message: ToolResultMessage): string {
 }
 
 /** Zeroes assistant usage, so pi cannot estimate the context from a provider report after a compaction. */
+/** Print about `tokens` tokens: the faux provider estimates one token per four characters. */
+export const bulky = (tokens: number) => `print("x" * ${tokens * 4})`;
+
+/** Auto-compaction at the window minus `reserve` tokens; keeps almost nothing so a small session compacts. */
+export function autoCompact(harness: Harness, reserve: number, extra: object = {}): void {
+	harness.session.settingsManager.applyOverrides({ compaction: { enabled: true, reserveTokens: reserve, keepRecentTokens: 1, ...extra } });
+}
+
 export const withoutUsage: ExtensionFactory = (pi) => {
 	pi.on("message_end", (event) => {
 		if (event.message.role !== "assistant") return;

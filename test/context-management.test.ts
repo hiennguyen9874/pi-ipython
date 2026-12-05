@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { CONTEXT_COLLAPSE_HINT_LINE, CONTEXT_HINT_LINE } from "../src/prompt/system-prompt.ts";
 import { CONTEXT_PRESSURE_TYPE } from "../src/session/context-pressure.ts";
-import { createHarness, type Harness, resultText, withoutUsage, writeConfigs } from "./harness.ts";
+import { autoCompact, bulky, createHarness, type Harness, resultText, withoutUsage, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -23,9 +23,6 @@ const enabled = (contextManagement: Record<string, unknown> = {}) => (dirs: { cw
 
 /** A Cell's output without the Cell tag it starts with while Collapse is on, or the per-Cell meter line it may end with. */
 const untagged = (result: ToolResultMessage) => resultText(result).replace(/^\[c\d+\]\n/, "").replace(/\n\[context ~[^\]\n]*\]$/, "");
-
-/** Print about `tokens` tokens: the faux provider estimates one token per four characters. */
-const bulky = (tokens: number) => `print("x" * ${tokens * 4})`;
 
 interface Request {
 	system: string;
@@ -78,11 +75,6 @@ function expectDeliveredBeforeCompaction(harness: Harness, requests: Request[]):
 		const text = JSON.stringify((notice as { content: string }).content).slice(1, -1);
 		expect(requests.some((r) => r.compactions === before && r.messages.includes(text))).toBe(true);
 	}
-}
-
-/** Auto-compaction at `WINDOW - reserve` tokens; keeps almost nothing so a small session compacts. */
-function autoCompact(harness: Harness, reserve: number, extra: object = {}): void {
-	harness.session.settingsManager.applyOverrides({ compaction: { enabled: true, reserveTokens: reserve, keepRecentTokens: 1, ...extra } });
 }
 
 test("with the feature off, requests are unchanged and pi.context raises a feature-off error", async () => {

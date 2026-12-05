@@ -73,6 +73,10 @@ export function contextSnapshot(
 	};
 }
 
+/** The effective notice threshold while it is known and below pi's compaction trigger (the window without compaction): the notice can fire. */
+const firingThreshold = ({ context_window, compaction_trigger, notice_threshold }: ContextSnapshot): number | undefined =>
+	context_window !== null && notice_threshold !== null && notice_threshold < (compaction_trigger ?? context_window) ? notice_threshold : undefined;
+
 /**
  * The per-Cell meter line (`contextManagement.meter`), or undefined while the estimate is unknown. It reports pi's
  * latest available estimate, which does not yet count the result it ends, and the effective notice threshold while it
@@ -80,11 +84,11 @@ export function contextSnapshot(
  * the line only while the estimate is at or past that threshold, whether or not the notice went out.
  */
 export function meterLine(snapshot: ContextSnapshot, mode: true | "auto" = true): string | undefined {
-	const { tokens, context_window, compaction_trigger, notice_threshold } = snapshot;
+	const { tokens, context_window, compaction_trigger } = snapshot;
 	if (tokens === null || context_window === null) return undefined;
-	const canNotice = notice_threshold !== null && notice_threshold < (compaction_trigger ?? context_window);
-	if (mode === "auto" && !(canNotice && tokens >= notice_threshold)) return undefined;
-	const notice = canNotice ? `, notice at ${notice_threshold}` : "";
+	const threshold = firingThreshold(snapshot);
+	if (mode === "auto" && (threshold === undefined || tokens < threshold)) return undefined;
+	const notice = threshold === undefined ? "" : `, notice at ${threshold}`;
 	const compaction = compaction_trigger === null ? "" : `, compaction at ${compaction_trigger}`;
 	return `[context ~${tokens}/${context_window} tokens${notice}${compaction}; latest available estimate, not counting this result]`;
 }
@@ -149,9 +153,9 @@ export class ContextPressure {
 	 */
 	noticeAtTurnEnd(snapshot: ContextSnapshot, latestCompactionId: string | undefined, collapse = false): string | undefined {
 		this.observe(snapshot, latestCompactionId);
-		const { tokens, context_window, compaction_trigger, notice_threshold } = snapshot;
-		if (!this.armed || tokens === null || context_window === null || notice_threshold === null || tokens < notice_threshold) return undefined;
-		if (notice_threshold >= (compaction_trigger ?? context_window)) return undefined;
+		const { tokens, compaction_trigger } = snapshot;
+		const threshold = firingThreshold(snapshot);
+		if (!this.armed || tokens === null || threshold === undefined || tokens < threshold) return undefined;
 		const content = contextPressureNotice(snapshot, collapse);
 		if (compaction_trigger !== null && tokens + noticeTokens(content) > compaction_trigger) return undefined;
 		this.armed = false;
