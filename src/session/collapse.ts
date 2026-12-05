@@ -1,0 +1,294 @@
+// Collapse (ADR 0009): the model replaces a Collapsed span, a contiguous run of its own completed turns and their Cell
+// results, with a summary it wrote. A Cell only stages it (`pi.context.collapse`); pi checks it again at `turn_end` and
+// commits it as per-entry `context_edit` entries: the span's first assistant entry gets a host header plus the summary,
+// every other entry is omitted. Raw session entries are never modified, so `original()` still reads them.
+
+import {
+	estimateTokens,
+	type ProjectedSessionEntry,
+	type SessionBoundaryDraft,
+	type SessionEntry,
+} from "@earendil-works/pi-coding-agent";
+import type { ToolResultMessage } from "@earendil-works/pi-ai";
+import { cellTagOf } from "./cell-tags.ts";
+import { COLLAPSE_COMMIT_TYPE, parseCellTag } from "./originals.ts";
+
+type AgentMessage = ProjectedSessionEntry["messages"][number];
+
+export const PI_CONTEXT_COLLAPSE_REQUEST = "pi.context.collapse";
+/** The Background-command notice's custom type: the only non-Cell message a span may hold. */
+const BACKGROUND_NOTICE_TYPE = "ipython_bash_done";
+/** About 2,000 characters, counted as JavaScript string length. */
+export const SUMMARY_MAX_CHARS = 2_000;
+/** Header plus summary may take at most this share of the span as currently visible. */
+const MAX_VISIBLE_SHARE = 0.5;
+/** Custom type of the notice that a staged Collapse failed its turn-end check. */
+export const COLLAPSE_FAILED_TYPE = "ipython_collapse_failed";
+
+/** What the commit marker (`COLLAPSE_COMMIT_TYPE`) stores: enough to recognize the header among visible entries. */
+export interface CollapseRecord {
+	/** The entry whose content the header replaced. */
+	headerEntryId: string;
+	/** Every Cell tag the span covers, ascending; nested spans are flattened into it. */
+	tags: number[];
+	/** The header plus summary, as committed. */
+	text: string;
+}
+
+/** One model-visible message of the projection with the raw entry it came from. */
+interface Item {
+	entry: SessionEntry;
+	message: AgentMessage;
+}
+
+/** What a span is made of: a finished turn, an earlier Collapsed span (its header), or something no span may hold. */
+type Unit =
+	| { kind: "turn" | "collapsed"; items: Item[]; tags: number[] }
+	| { kind: "blocked"; items: Item[]; reason: string };
+type SpanUnit = Extract<Unit, { kind: "turn" | "collapsed" }>;
+
+/** A span that passed every check: what the commit appends, and what the receipt reports. */
+export interface CheckedSpan {
+	tags: number[];
+	/** Raw entry ids of the visible items in the span, in order; the first is an assistant entry. */
+	entryIds: string[];
+	/** Why the ends moved, in the receipt's words. */
+	widened: string[];
+	text: string;
+}
+
+export class CollapseError extends Error {}
+
+/** `c3-c5, c9`: tags with runs folded. */
+export function formatTags(tags: readonly number[]): string {
+	const runs: string[] = [];
+	for (let i = 0; i < tags.length; i++) {
+		let j = i;
+		while (j + 1 < tags.length && tags[j + 1] === tags[j]! + 1) j++;
+		runs.push(i === j ? `c${tags[i]}` : `c${tags[i]}-c${tags[j]}`);
+		i = j;
+	}
+	return runs.join(", ");
+}
+
+/** The host header the summary follows: which Cells it replaced and how to read one back. */
+export function collapseHeader(tags: readonly number[]): string {
+	const named = formatTags(tags);
+	const first = tags[0]!;
+	return [
+		`[collapsed ${named}]`,
+		`You collapsed ${tags.length === 1 ? "Cell" : "Cells"} ${named} into the summary below. Their originals stay in the session: \`await pi.context.original("c${first}")\` returns one.`,
+	].join("\n");
+}
+
+/** Committed Collapses on the branch, by header entry; a later commit on the same entry wins. */
+function collapseRecords(branch: readonly SessionEntry[]): Map<string, CollapseRecord> {
+	const records = new Map<string, CollapseRecord>();
+	for (const entry of branch) {
+		if (entry.type !== "custom" || entry.customType !== COLLAPSE_COMMIT_TYPE) continue;
+		const data = entry.data as Partial<CollapseRecord> | undefined;
+		if (typeof data?.headerEntryId !== "string" || !Array.isArray(data.tags) || typeof data.text !== "string") continue;
+		records.set(data.headerEntryId, data as CollapseRecord);
+	}
+	return records;
+}
+
+/** The record of the Collapse whose header this visible item is, if it is one. */
+function headerRecord(item: Item, records: Map<string, CollapseRecord>): CollapseRecord | undefined {
+	const record = records.get(item.entry.id);
+	if (!record || item.message.role !== "assistant") return undefined;
+	const [block, ...rest] = item.message.content;
+	return rest.length === 0 && block?.type === "text" && block.text === record.text ? record : undefined;
+}
+
+const isResult = (m: AgentMessage): m is ToolResultMessage => m.role === "toolResult";
+
+/**
+ * The visible projection in units: an assistant turn (its message and the results of its calls) or an earlier
+ * Collapsed span (its header). Anything else is a unit of its own that no span may hold, with the reason.
+ */
+function units(projection: readonly ProjectedSessionEntry[], records: Map<string, CollapseRecord>, toolName: string): Unit[] {
+	const items: Item[] = projection.flatMap(({ sourceEntry, messages }) => messages.map((message) => ({ entry: sourceEntry, message })));
+	const out: Unit[] = [];
+	for (let i = 0; i < items.length; i++) {
+		const item = items[i]!;
+		const { message } = item;
+		const record = headerRecord(item, records);
+		if (record) {
+			out.push({ kind: "collapsed", items: [item], tags: record.tags });
+			continue;
+		}
+		if (message.role === "assistant") {
+			const calls = message.content.flatMap((block) => block.type === "toolCall" ? [block] : []);
+			const other = calls.find((call) => call.name !== toolName);
+			const ids = new Set(calls.map((call) => call.id));
+			const turn = [item];
+			while (i + 1 < items.length) {
+				const next = items[i + 1]!.message;
+				if (!isResult(next) || !ids.has(next.toolCallId)) break;
+				turn.push(items[++i]!);
+			}
+			if (other) {
+				out.push({ kind: "blocked", items: turn, reason: `a call to another tool (${other.name})` });
+				continue;
+			}
+			const lost = turn.find((t) => isResult(t.message) && (t.message.details as { stateLost?: boolean } | undefined)?.stateLost);
+			if (lost) {
+				out.push({ kind: "blocked", items: turn, reason: `a State-loss notice (in ${tagName(lost.message as ToolResultMessage)})` });
+				continue;
+			}
+			const tags = turn.flatMap((t) => isResult(t.message) ? (cellTagOf(t.message) ?? []) : []);
+			out.push({ kind: "turn", items: turn, tags });
+			continue;
+		}
+		if (message.role === "custom" && message.customType === BACKGROUND_NOTICE_TYPE) {
+			out.push({ kind: "turn", items: [item], tags: [] });
+			continue;
+		}
+		out.push({ kind: "blocked", items: [item], reason: describe(message, toolName) });
+	}
+	return out;
+}
+
+function tagName(result: ToolResultMessage): string {
+	const n = cellTagOf(result);
+	return n === undefined ? "an untagged Cell result" : `c${n}`;
+}
+
+/** What a message no span may hold is, for the error. */
+function describe(message: AgentMessage, toolName: string): string {
+	switch (message.role) {
+		case "user": return "a user message";
+		case "toolResult": return message.toolName === toolName
+			? `a Cell result without its call (${tagName(message)})`
+			: `a result of another tool (${message.toolName})`;
+		case "custom":
+			if (message.customType === "ipython_state") return "a Python-state notice";
+			if (message.customType === "ipython_state_lost") return "a State-loss notice";
+			return `a ${message.customType} message`;
+		case "compactionSummary": return "a compaction summary";
+		case "branchSummary": return "a branch summary";
+		default: return `a ${message.role} message`;
+	}
+}
+
+export interface CheckInput {
+	start: number;
+	end: number;
+	summary: string;
+	/** The raw entries on the active branch, root to leaf. */
+	branch: readonly SessionEntry[];
+	/** The projection as it stands (with any boundary drafts so far). */
+	projection: readonly ProjectedSessionEntry[];
+	/** The assistant entry of the turn that stages the Collapse: no span may hold it. */
+	currentEntryId: string | undefined;
+	toolName: string;
+}
+
+/** Checks a Collapse against the projection, widening its ends to whole turns and earlier spans. Throws CollapseError. */
+export function checkCollapse({ start, end, summary, branch, projection, currentEntryId, toolName }: CheckInput): CheckedSpan {
+	if (summary.trim() === "") throw new CollapseError("The summary is empty: write what later turns need from the span");
+	if (summary.length > SUMMARY_MAX_CHARS) {
+		throw new CollapseError(`The summary is ${summary.length} characters; keep it to about ${SUMMARY_MAX_CHARS}`);
+	}
+
+	const records = collapseRecords(branch);
+	const all = units(projection, records, toolName);
+	const visible = new Set(projection.map((p) => p.sourceEntry.id));
+	const locate = (n: number, which: "start" | "end") => {
+		const at = all.findIndex((u) => u.kind !== "blocked" && u.tags.includes(n));
+		if (at >= 0) return at;
+		const blocked = all.find((u) => u.kind === "blocked" && u.items.some((t) => isResult(t.message) && cellTagOf(t.message) === n));
+		if (blocked?.kind === "blocked") throw new CollapseError(`The ${which} tag c${n} is in a turn no Collapse may hold: ${blocked.reason}`);
+		const raw = branch.find((e) => e.type === "message" && e.message.role === "toolResult" && e.message.toolName === toolName &&
+			cellTagOf(e.message) === n);
+		if (!raw) throw new CollapseError(`Unknown Cell tag c${n}: no Cell on the current branch has it`);
+		if (!visible.has(raw.id)) {
+			throw new CollapseError(`Cell c${n} was already summarized by pi compaction, so it cannot start or end a Collapse; original("c${n}") still reads it`);
+		}
+		throw new CollapseError(`Cell c${n} is not in the visible context, so it cannot start or end a Collapse`);
+	};
+	const first = locate(start, "start");
+	const last = locate(end, "end");
+	if (start > end) throw new CollapseError(`The start tag c${start} comes after the end tag c${end}`);
+	if (first > last) throw new CollapseError(`The start tag c${start} comes after the end tag c${end} in the context`);
+
+	const span = all.slice(first, last + 1);
+	const blocked = span.find((u) => u.kind === "blocked");
+	if (blocked?.kind === "blocked") {
+		throw new CollapseError(`The span c${start}-c${end} holds ${blocked.reason}, which a Collapse may not summarize`);
+	}
+	if (span.some((u) => u.items.some((t) => t.entry.id === currentEntryId))) {
+		throw new CollapseError(`The span c${start}-c${end} reaches the current turn: collapse only turns that have finished`);
+	}
+
+	const spanUnits = span as SpanUnit[];
+	const widened: string[] = [];
+	const widen = (unit: SpanUnit, n: number, which: "start" | "end") => {
+		const edge = which === "start" ? unit.tags[0] : unit.tags.at(-1);
+		if (edge === n) return;
+		widened.push(unit.kind === "collapsed"
+			? `the ${which} c${n} is inside the earlier Collapsed span ${formatTags(unit.tags)}, so the whole span is included`
+			: `the ${which} c${n} is inside a turn with Cells ${formatTags(unit.tags)}, so the whole turn is included`);
+	};
+	widen(spanUnits[0]!, start, "start");
+	widen(spanUnits.at(-1)!, end, "end");
+
+	const tags = [...new Set(spanUnits.flatMap((u) => u.tags))].sort((a, b) => a - b);
+	const text = `${collapseHeader(tags)}\n\n${summary}`;
+	const items = spanUnits.flatMap((u) => u.items);
+	const spanTokens = items.reduce((sum, t) => sum + estimateTokens(t.message), 0);
+	const header = items[0]!;
+	const replacementTokens = estimateTokens({ ...header.message, content: [{ type: "text", text }] } as AgentMessage);
+	if (replacementTokens > spanTokens * MAX_VISIBLE_SHARE) {
+		throw new CollapseError(
+			`Header plus summary (about ${replacementTokens} tokens) must be at most half of the span ${formatTags(tags)} as currently visible (about ${spanTokens} tokens): shorten the summary or collapse a longer span`,
+		);
+	}
+	return { tags, entryIds: items.map((t) => t.entry.id), widened, text };
+}
+
+/** What `collapse()` returns to the Cell. */
+export function collapseReceipt(span: CheckedSpan): string {
+	const widened = span.widened.length > 0 ? ` Widened: ${span.widened.join("; ")}.` : "";
+	return `Collapse of ${formatTags(span.tags)} staged. It applies from the next request; your current context is unchanged.${widened}`;
+}
+
+/** The entries a commit appends: the header replacement, an omission for every other visible entry, and the marker. */
+export function collapseDrafts(span: CheckedSpan): SessionBoundaryDraft[] {
+	const [headerEntryId, ...rest] = [...new Set(span.entryIds)];
+	const record: CollapseRecord = { headerEntryId: headerEntryId!, tags: span.tags, text: span.text };
+	return [
+		{ type: "context_edit", targetId: headerEntryId!, replacement: { content: [{ type: "text", text: span.text }] } },
+		...rest.map((targetId): SessionBoundaryDraft => ({ type: "context_edit", targetId, replacement: null })),
+		{ type: "custom", customType: COLLAPSE_COMMIT_TYPE, data: record },
+	];
+}
+
+/** A Collapse a Cell staged, waiting for its turn to end. */
+export interface StagedCollapse {
+	/** The staging Cell's tool call. */
+	toolCallId: string;
+	/** The assistant entry of the turn that staged it. */
+	assistantEntryId: string;
+	start: number;
+	end: number;
+	summary: string;
+	/** The span as staged: the commit must cover exactly these entries. */
+	entryIds: string[];
+}
+
+/** Parses a `pi.context.collapse` request's tags; throws CollapseError. */
+export function parseCollapseTags(data: Record<string, unknown>): { start: number; end: number; summary: string } {
+	const start = parseCellTag(data.start);
+	if (start === undefined) throw new CollapseError(`Invalid Cell tag ${JSON.stringify(data.start)}: expected a tag such as "c12"`);
+	const end = parseCellTag(data.end);
+	if (end === undefined) throw new CollapseError(`Invalid Cell tag ${JSON.stringify(data.end)}: expected a tag such as "c12"`);
+	if (typeof data.summary !== "string") throw new CollapseError("The summary must be a str");
+	return { start, end, summary: data.summary };
+}
+
+/** The short notice that a staged Collapse failed its turn-end check and was not applied. */
+export function collapseFailedNotice(staged: Pick<StagedCollapse, "start" | "end">, reason: string): string {
+	return `[collapse-failed]\n\nYour Collapse of c${staged.start}-c${staged.end} was not applied: ${reason}. The context still carries the span; stage it again if you still want it.`;
+}

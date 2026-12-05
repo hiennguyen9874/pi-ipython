@@ -1,7 +1,6 @@
 import { fauxAssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test } from "vitest";
-import { COLLAPSE_COMMIT_TYPE } from "../src/session/originals.ts";
 import { createHarness, type Harness, resultText, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
@@ -120,21 +119,25 @@ test("with the feature or collapse off, original() raises; it keeps working whil
 	await h.dispose();
 
 	// A context_edit that is not pi-ipython's Collapse, even one that reads like a Collapse header, does not unlock it.
-	// A committed Collapse (edits plus its commit marker) does. #113 should switch this to a real Collapse.
 	h = await createHarness({ setup: config() });
 	await h.runCells("'collapsed away'", "'kept'");
 	const sm = h.session.sessionManager;
 	const assistants = sm.getBranch().filter((e) => e.type === "message" && e.message.role === "assistant");
 	sm.appendContextEdit(assistants[0]!.id, { content: "[collapsed c1] Summary." });
-	const resume = async (entries: ReturnType<Harness["fileEntries"]>) => {
+	const resume = async (entries: ReturnType<Harness["fileEntries"]>, contextManagement = { enabled: false }) => {
 		await h!.dispose();
-		h = await createHarness({ setup: config({ enabled: false }), entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
+		h = await createHarness({ setup: config(contextManagement), entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
 	};
 	await resume(h.fileEntries());
 	expect(await original(h, '"c1"')).toBe("ContextError: Context management is turned off (contextManagement.enabled: false)");
+	await h.dispose();
 
-	h.session.sessionManager.appendCustomEntry(COLLAPSE_COMMIT_TYPE);
+	// A committed Collapse does.
+	h = await createHarness({ setup: config() });
+	await h.runCells("print('collapsed away ' * 100)", "'kept'");
+	const [receipt] = await h.runCells("print(await pi.context.collapse('c1', 'c1', 'Printed a line.'))");
+	expect(untagged(receipt!)).toMatch(/^Collapse of c1 staged\./);
 	await resume(h.fileEntries());
 	const [read] = await h.runCells(printOriginal('"c1"'));
-	expect(resultText(read!)).toBe("[c1 original code]\n'collapsed away'\n[c1 original result]\n'collapsed away'");
+	expect(resultText(read!)).toMatch(/^\[c1 original code\]\nprint\('collapsed away ' \* 100\)\n\[c1 original result\]\n(collapsed away ){100}$/);
 });

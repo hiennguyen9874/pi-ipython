@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { type ExtensionAPI, type ExtensionContext, getAgentDir, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import {
+	type ExtensionAPI,
+	type ExtensionContext,
+	getAgentDir,
+	type SessionBoundaryDraft,
+	type SessionEntry,
+} from "@earendil-works/pi-coding-agent";
 import { listPiTools } from "./bridge/pi-tool-listing.ts";
 import { CellModelCalls, resolveClassifier, resolveModelCallModel } from "./bridge/model-calls.ts";
 import { answerHostRequest, bridgedTools } from "./bridge/pi-tools.ts";
@@ -16,6 +22,17 @@ import { preludeNames } from "./kernel/prelude.ts";
 import { BackgroundNotices, isCancelledBackgroundNotice } from "./session/background-notices.ts";
 import { CellTags } from "./session/cell-tags.ts";
 import { COLLAPSE_OFF_ERROR, hasCommittedCollapse, parseCellTag, PI_CONTEXT_ORIGINAL_REQUEST, readOriginal } from "./session/originals.ts";
+import {
+	checkCollapse,
+	COLLAPSE_FAILED_TYPE,
+	collapseDrafts,
+	collapseFailedNotice,
+	collapseReceipt,
+	CollapseError,
+	parseCollapseTags,
+	PI_CONTEXT_COLLAPSE_REQUEST,
+	type StagedCollapse,
+} from "./session/collapse.ts";
 import {
 	CONTEXT_OFF_ERROR,
 	CONTEXT_PRESSURE_TYPE,
@@ -86,6 +103,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 	const contextPressure = new ContextPressure();
 	/** Hands out Cell tags while Collapse is on. */
 	const cellTags = new CellTags();
+	/** Collapses staged by Cells, keyed by the assistant entry of their turn: at most one per turn, committed at its end. */
+	const stagedCollapses = new Map<string, StagedCollapse>();
 
 	const createKernel = (): KernelClient => {
 		const { source, version } = config.python;
@@ -147,7 +166,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 				unannouncedStateLoss = undefined;
 				return cause;
 			},
-			answerHostRequest: (data, ctx, signal) => {
+			answerHostRequest: (data, ctx, signal, toolCallId) => {
 				if (data.type === PI_CONTEXT_USAGE_REQUEST) {
 					const { enabled, noticeThreshold } = config.contextManagement;
 					if (!enabled) throw new Error(CONTEXT_OFF_ERROR);
@@ -163,6 +182,30 @@ export default function piIpython(pi: ExtensionAPI): void {
 					const n = parseCellTag(data.tag);
 					if (n === undefined) throw new Error(`Invalid Cell tag ${JSON.stringify(data.tag)}: expected a tag such as "c12"`);
 					return Promise.resolve(readOriginal(branch, n, IPYTHON_TOOL_NAME));
+				}
+				if (data.type === PI_CONTEXT_COLLAPSE_REQUEST) {
+					const { enabled, collapse } = config.contextManagement;
+					if (!(enabled && collapse)) throw new Error(enabled ? COLLAPSE_OFF_ERROR : CONTEXT_OFF_ERROR);
+					const { start, end, summary } = parseCollapseTags(data);
+					const branch = ctx.sessionManager.getBranch();
+					const turn = branch.findLast((entry) => entry.type === "message" && entry.message.role === "assistant" &&
+						entry.message.content.some((block) => block.type === "toolCall" && block.id === toolCallId));
+					if (!turn) throw new CollapseError("Collapse is only available from a Cell the model called");
+					// Parallel Cells of one turn run one after another, so the first to stage wins deterministically.
+					const earlier = stagedCollapses.get(turn.id);
+					if (earlier) {
+						throw new CollapseError(
+							`A Collapse of c${earlier.start}-c${earlier.end} is already staged in this turn; stage at most one per turn`,
+						);
+					}
+					const span = checkCollapse({
+						start, end, summary, branch,
+						projection: ctx.sessionManager.buildSessionProjection().entries,
+						currentEntryId: turn.id,
+						toolName: IPYTHON_TOOL_NAME,
+					});
+					stagedCollapses.set(turn.id, { toolCallId, assistantEntryId: turn.id, start, end, summary, entryIds: span.entryIds });
+					return Promise.resolve(collapseReceipt(span));
 				}
 				const bridged = forceExclusive();
 				const callable = new Set(ctx.tools.map((tool) => tool.name));
@@ -200,6 +243,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 
 	pi.on("session_start", (event, ctx) => {
 		pendingStateNotice = undefined;
+		stagedCollapses.clear();
 		contextPressure.rearm();
 		cellTags.reset();
 		stateNoticeAnchors.clear();
@@ -274,23 +318,61 @@ export default function piIpython(pi: ExtensionAPI): void {
 	pi.on("message_end", (event, ctx) => {
 		const { enabled, collapse } = config.contextManagement;
 		const { message } = event;
+		// A Cell that fails or is aborted discards the Collapse it staged.
+		if (message.role === "toolResult" && message.isError) {
+			for (const [id, staged] of stagedCollapses) if (staged.toolCallId === message.toolCallId) stagedCollapses.delete(id);
+		}
 		if (!enabled || !collapse || message.role !== "toolResult" || message.toolName !== IPYTHON_TOOL_NAME) return;
 		return { message: cellTags.tag(message, ctx.sessionManager.getEntries()) };
 	});
 	// The Context-pressure notice rides on the turn boundary: new content only, appended after the turn's messages.
 	// Pi checks compaction after this handler, so a turn that jumps past the compaction trigger skips the notice.
 	pi.on("turn_end", (event, ctx) => {
-		const { enabled, noticeThreshold } = config.contextManagement;
+		const staged = stagedCollapses.get(event.messageEntryId);
+		// Staged state never outlives its turn.
+		stagedCollapses.clear();
+		const { enabled, collapse, noticeThreshold } = config.contextManagement;
 		if (!enabled || event.outcome !== "completed") return;
+		const entries = [...event.entries];
+		const result = staged && event.toolResults.find((r) => r.toolCallId === staged.toolCallId);
+		// A Collapse is checked again against the projection as it now stands, earlier handlers' drafts included.
+		if (staged && result && !result.isError && collapse) entries.push(...commitCollapse(staged, event.context.contextEntries, ctx));
 		const snapshot = contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, noticeThreshold);
-		const content = contextPressure.noticeAtTurnEnd(snapshot, latestCompactionId(ctx.sessionManager));
-		if (content === undefined) return;
-		return { entries: [...event.entries, { type: "custom_message", customType: CONTEXT_PRESSURE_TYPE, content, display: false }] };
+		const content = contextPressure.noticeAtTurnEnd(snapshot, latestCompactionId(ctx.sessionManager), collapse);
+		if (content !== undefined) entries.push({ type: "custom_message", customType: CONTEXT_PRESSURE_TYPE, content, display: false });
+		return entries.length === event.entries.length ? undefined : { entries };
 	});
-	pi.on("agent_settled", (event) => notices.onSettled(event.aborted));
+	/** The entries that commit a staged Collapse, or a short failure notice when it no longer holds. */
+	const commitCollapse = (
+		staged: StagedCollapse,
+		projection: Parameters<typeof checkCollapse>[0]["projection"],
+		ctx: ExtensionContext,
+	): SessionBoundaryDraft[] => {
+		let reason: string;
+		try {
+			const span = checkCollapse({
+				...staged,
+				branch: ctx.sessionManager.getBranch(),
+				projection,
+				currentEntryId: staged.assistantEntryId,
+				toolName: IPYTHON_TOOL_NAME,
+			});
+			if (span.entryIds.join() === staged.entryIds.join()) return collapseDrafts(span);
+			reason = "the span changed after it was staged";
+		} catch (error) {
+			if (!(error instanceof CollapseError)) throw error;
+			reason = error.message;
+		}
+		return [{ type: "custom_message", customType: COLLAPSE_FAILED_TYPE, content: collapseFailedNotice(staged, reason), display: false }];
+	};
+	pi.on("agent_settled", (event) => {
+		stagedCollapses.clear();
+		notices.onSettled(event.aborted);
+	});
 	// Python state follows the Kernel, not the conversation: on a branch switch the user decides whether it still fits.
 	pi.on("session_tree", async (_event, ctx) => {
 		voidPendingStateNotice();
+		stagedCollapses.clear();
 		if (!kernel?.isRunning) return;
 		const choice = ctx.mode === "tui" && ctx.hasUI
 			? await ctx.ui.select("Branch switched. Python state may not match this branch.", [KEEP_KERNEL, RESTART_KERNEL])

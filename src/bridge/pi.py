@@ -42,7 +42,8 @@ class ModelCallError(RuntimeError):
 
 class ContextError(RuntimeError):
     """A ``pi.context`` call failed: the feature is turned off (``contextManagement.enabled: false``, or
-    ``collapse: false`` for ``original``), an unknown Cell tag, or the call was made after its originating Cell ended."""
+    ``collapse: false`` for ``collapse`` and ``original``), an unknown Cell tag, a Collapse that does not qualify, or
+    the call was made after its originating Cell ended."""
 
 
 async def ask(prompt: str, *, system: str | None = None, images: list | None = None) -> str:
@@ -228,8 +229,9 @@ async def _send(data: dict[str, Any], ended: Exception) -> dict[str, Any]:
 
 
 class _Context:
-    """Your context: how full it is, and the originals of tagged Cells. Async only; every call raises ContextError
-    when the feature is turned off, except ``original`` while the branch carries a committed Collapse."""
+    """Your context: how full it is, collapsing finished Cells into a summary, and reading their originals back.
+    Async only; every call raises ContextError when the feature is turned off, except ``original`` while the branch
+    carries a committed Collapse."""
 
     async def usage(self) -> dict[str, Any]:
         """The context's size now, as ``{"tokens", "context_window", "compaction_trigger", "notice_threshold"}``.
@@ -252,6 +254,32 @@ class _Context:
         # The host checks the switches before the tag; repr() keeps any argument JSON-serializable for that.
         sent = tag if isinstance(tag, (str, int)) and not isinstance(tag, bool) else repr(tag)
         return await _context_call({"type": "pi.context.original", "tag": sent})
+
+    async def collapse(self, start_tag: str | int, end_tag: str | int, summary: str) -> str:
+        """Stage a Collapse: from the next request on, the turns of the Cells ``start_tag`` through ``end_tag``
+        (``"c3"``, ``"[c3]"`` or ``3``) are replaced by a header naming their tags plus your ``summary``.
+
+        It applies only once this turn ends, and only if this Cell succeeds; your current context is unchanged.
+        Returns a receipt naming the span actually used: an end inside a turn with several Cells widens to the
+        whole turn, and an end inside an earlier Collapsed span widens to that whole span (the spans are flattened).
+        The originals stay in the session; ``original(tag)`` reads one back. Python state is unaffected.
+
+        A span may hold only your finished turns that call ``ipython``, their Cell results, Background-command
+        notices and earlier Collapse headers. Raises ContextError, staging nothing, for an unknown tag, a tag pi
+        compaction already summarized, a start after the end, a span holding anything else (a user message, a
+        State-loss or Python-state notice, another tool's call, the current turn), a summary over about 2,000
+        characters, header plus summary larger than half of the span as now visible, or a second Collapse staged
+        in the same turn.
+        """
+        def sent(tag: Any) -> Any:
+            return tag if isinstance(tag, (str, int)) and not isinstance(tag, bool) else repr(tag)
+
+        return await _context_call({
+            "type": "pi.context.collapse",
+            "start": sent(start_tag),
+            "end": sent(end_tag),
+            "summary": summary if isinstance(summary, str) else None,
+        })
 
 
 context = _Context()

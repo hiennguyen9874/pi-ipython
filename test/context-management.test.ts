@@ -165,7 +165,8 @@ test("in a growing session the notice reaches the provider once, before auto-com
 	// Keep data in Python state and print less: what the notice tells the model.
 	const text = (notice[0] as { content: string }).content;
 	expect(text).toContain("keep new results in Python state and print less");
-	expect(text).not.toMatch(/collapse/i);
+	// Collapse is on by default: the notice carries its how-to.
+	expect(text).toContain("`await pi.context.collapse(\"c3\", \"c9\", summary)`");
 	// Before the notice, nothing had crossed the threshold: it names the estimate that did.
 	expect(requests[first - 1]!.messages).not.toContain(NOTICE);
 });
@@ -330,7 +331,9 @@ test("the tool description gets one hint line only when the feature is on, and i
 	expect(new Set(on.map((r) => r.description)).size).toBe(1);
 	expect(new Set(on.map((r) => r.system)).size).toBe(1);
 	expect(on[0]!.description.split(CONTEXT_COLLAPSE_HINT_LINE)).toHaveLength(2);
-	expect(on[0]!.description.split("pi.context")).toHaveLength(4); // the hint line names it three times
+	expect(on[0]!.description.split("pi.context")).toHaveLength(5); // the hint line names it four times
+	// The how-to for Collapse lives in the Context-pressure notice, not in the prompt.
+	expect(on[0]!.system).not.toMatch(/collapse/i);
 	expect(on[0]!.description).toContain("help(pi.context)");
 	expect(on[0]!.system).not.toContain("pi.context");
 	await h.dispose();
@@ -362,12 +365,17 @@ test("with a Pi tool callable, the hint line is part of the pi API section", asy
 	expect(description.split(CONTEXT_COLLAPSE_HINT_LINE)).toHaveLength(2);
 });
 
-test("with collapse off, the hint line names only usage()", async () => {
-	h = await createHarness({ setup: enabled({ collapse: false }) });
-	const requests = play(h, ["a = 1"]);
+test("with collapse off, the hint line names only usage() and the notice runs alone, without mentioning Collapse", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ collapse: false, noticeThreshold: 2000 }) });
+	const requests = play(h, [bulky(500), bulky(500), bulky(500), bulky(500)]);
 	await h.session.prompt("go");
 	expect(requests[0]!.description.split(CONTEXT_HINT_LINE)).toHaveLength(2);
 	expect(requests[0]!.description).not.toContain("original(");
+	expect(requests[0]!.description).not.toMatch(/collapse/i);
+	const notice = notices(h);
+	expect(notice).toHaveLength(1);
+	expect((notice[0] as { content: string }).content).not.toMatch(/collapse|original\(|\[c\d/i);
+	expect(requests.some((r) => r.messages.includes(NOTICE))).toBe(true);
 });
 
 test("contextManagement merges global then project, validates values, and ignores list without collapse", async () => {

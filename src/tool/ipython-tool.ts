@@ -135,8 +135,13 @@ export interface IpythonToolOptions {
 	getConfirmEachCell?: () => boolean;
 	/** The cause of a Kernel replacement the model was not told about yet, consuming it. */
 	takeStateLoss?: () => string | undefined;
-	/** Answers the running Cell's host requests (Bridged calls) with this call's context and signal. */
-	answerHostRequest?: (data: Record<string, unknown>, ctx: ExtensionToolContext, signal: AbortSignal | undefined) => Promise<unknown>;
+	/** Answers the running Cell's host requests (Bridged calls) with this call's context, signal and tool call id. */
+	answerHostRequest?: (
+		data: Record<string, unknown>,
+		ctx: ExtensionToolContext,
+		signal: AbortSignal | undefined,
+		toolCallId: string,
+	) => Promise<unknown>;
 	/** Text appended to the model-facing description (the `pi` API and Listed Pi tools), or undefined to leave it unchanged. */
 	describePiTools?: (loadout: ToolLoadout) => string | undefined;
 	/**
@@ -484,7 +489,7 @@ export function createIpythonTool({
 		},
 		renderCall: renderCellCall,
 		renderResult: renderCellResult,
-		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			// Never run a Cell written against Python state that is already gone (ADR 0003).
 			const lostCause = takeStateLoss();
 			if (lostCause !== undefined) return stateLostResult(lostCause);
@@ -506,7 +511,7 @@ export function createIpythonTool({
 					if (modelCalls && data.type === PI_ASK_REQUEST) return modelCalls.ask(data);
 					if (modelCalls && data.type === PI_CLASSIFY_REQUEST) return modelCalls.classify(data);
 					if (!answerHostRequest) throw new Error(`host request ${String(data.type)} is not supported by pi-ipython`);
-					return answerHostRequest(data, ctx, signal);
+					return answerHostRequest(data, ctx, signal, toolCallId);
 				}
 				: undefined;
 			try {

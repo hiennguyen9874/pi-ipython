@@ -169,12 +169,13 @@ const CONTEXT_HELP_HINT = "`help(pi.context)` has the details.";
 
 /**
  * The one hint line for `pi.context`, in the `ipython` description while `contextManagement.enabled` is on: with
- * `collapse` on, it also names `original()`. It is fixed for the run; the signatures are behind `help(pi.context)`.
+ * `collapse` on, it also names `collapse()` and `original()`. It is fixed for the run; the signatures are behind
+ * `help(pi.context)`, and the Collapse how-to is in the Context-pressure notice.
  */
 export const CONTEXT_HINT_LINE =
 	`${CONTEXT_USAGE_HINT} (token estimate, window, compaction trigger, notice threshold); ${CONTEXT_HELP_HINT}`;
 export const CONTEXT_COLLAPSE_HINT_LINE =
-	`${CONTEXT_USAGE_HINT}; \`await pi.context.original("c12")\`: the original code and result of the Cell tagged \`[c12]\`; ${CONTEXT_HELP_HINT}`;
+	`${CONTEXT_USAGE_HINT}; \`await pi.context.collapse("c3", "c9", summary)\`: replace finished Cells [c3]-[c9] with your summary from the next request; \`await pi.context.original("c12")\`: the original code and result of the Cell tagged \`[c12]\`; ${CONTEXT_HELP_HINT}`;
 
 export const contextHintLine = (collapse: boolean): string => collapse ? CONTEXT_COLLAPSE_HINT_LINE : CONTEXT_HINT_LINE;
 

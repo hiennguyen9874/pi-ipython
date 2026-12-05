@@ -65,8 +65,8 @@ export function contextSnapshot(
 	};
 }
 
-/** The notice text: what happened and what to do about it. */
-export function contextPressureNotice(snapshot: ContextSnapshot): string {
+/** The notice text: what happened and what to do about it; how to Collapse only while Collapse is on. */
+export function contextPressureNotice(snapshot: ContextSnapshot, collapse = false): string {
 	const compaction = snapshot.compaction_trigger === null
 		? ""
 		: ` pi compacts the conversation automatically above ${snapshot.compaction_trigger} tokens, and its summary of older history is lossy.`;
@@ -75,9 +75,15 @@ export function contextPressureNotice(snapshot: ContextSnapshot): string {
 		"",
 		`The conversation context is now about ${snapshot.tokens} tokens (notice threshold ${snapshot.notice_threshold}, context window ${snapshot.context_window}).${compaction}`,
 		"From here on, keep new results in Python state and print less.",
+		...(collapse ? COLLAPSE_HOW_TO : []),
 		"This notice arrives once and can come late; during Cells that may produce large output, check `await pi.context.usage()` yourself.",
 	].join("\n");
 }
+
+/** With Collapse on: when and how to collapse finished work (ADR 0007: the how-to lives here, not in the prompt). */
+const COLLAPSE_HOW_TO = [
+	"To retire finished work you no longer need verbatim, collapse it: `await pi.context.collapse(\"c3\", \"c9\", summary)` replaces the turns of Cells [c3] through [c9] with your summary from the next request on. Only your own finished `ipython` turns qualify. Keep in the summary what later turns still need: findings, build and test evidence, and the reasons behind decisions; at most about 2,000 characters and half the span's size. `await pi.context.original(\"c5\")` reads a collapsed Cell back.",
+];
 
 /** Decides when the one-off notice fires; it is armed at the start and after compaction or a known estimate below the count. */
 export class ContextPressure {
@@ -108,12 +114,12 @@ export class ContextPressure {
 	 * compaction on, it also skips a notice that would leave the context above the trigger: pi checks compaction
 	 * after the turn, counting the notice, and would compact before the model sees it.
 	 */
-	noticeAtTurnEnd(snapshot: ContextSnapshot, latestCompactionId: string | undefined): string | undefined {
+	noticeAtTurnEnd(snapshot: ContextSnapshot, latestCompactionId: string | undefined, collapse = false): string | undefined {
 		this.observe(snapshot, latestCompactionId);
 		const { tokens, context_window, compaction_trigger, notice_threshold } = snapshot;
 		if (!this.armed || tokens === null || context_window === null || tokens < notice_threshold) return undefined;
 		if (notice_threshold >= (compaction_trigger ?? context_window)) return undefined;
-		const content = contextPressureNotice(snapshot);
+		const content = contextPressureNotice(snapshot, collapse);
 		if (compaction_trigger !== null && tokens + noticeTokens(content) > compaction_trigger) return undefined;
 		this.armed = false;
 		return content;
