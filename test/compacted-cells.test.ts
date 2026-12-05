@@ -157,6 +157,9 @@ test("sent with no running Kernel; with a running one the Python-state notice is
 	await compact(h);
 	expect(noticeEntries(h)).toEqual([singleNotice("c1")]);
 	expect(h.session.sessionManager.getBranch().some((e) => e.type === "custom_message" && e.customType === PYTHON_STATE_TYPE)).toBe(false);
+	const { seen: delivered } = await runCellSeeing(h, "1");
+	expect(delivered).toContain(JSON.stringify(singleNotice("c1")).slice(1, -1));
+	expect(delivered).not.toContain("[python-state]");
 	await h.dispose();
 
 	const stateNotice = async (setup: ReturnType<typeof config>) => {
@@ -231,4 +234,67 @@ test("no Collapse span may cross the notice", async () => {
 	// A committed Collapse shrinks `session.messages`: read the result from stored entries.
 	const { results: [after] } = await runTurns(h, [tryCollapse("c3", "c4")]);
 	expect(untagged(after!)).toMatch(/^Collapse of c3-c4 staged\./);
+});
+
+test("original() keeps working after collapse is turned off while the branch carries the notice", async () => {
+	h = await createHarness({ setup: config() });
+	await h.runCells("print('one')", "print('two')");
+	await compact(h, 10);
+	expect(noticeEntries(h)).toEqual([singleNotice("c1")]);
+	const saved = h.fileEntries();
+	await h.dispose();
+	h = await createHarness({ setup: config({ collapse: false }), entries: saved, sessionStartEvent: { type: "session_start", reason: "resume" } });
+	const [read] = await h.runCells("print(await pi.context.original('c1'))");
+	expect(resultText(read!)).toBe("[c1 original code]\nprint('one')\n[c1 original result]\none");
+});
+
+test("compactions in consecutive turns: a notice whose anchor the second summarized follows its summary, and new notices follow the last message", async () => {
+	h = await createHarness({ setup: config() });
+	await h.runCells("a = 1");
+	const compactAfterThisTurn = (keepRecentTokens: number) => h!.session.settingsManager.applyOverrides({
+		compaction: { enabled: true, keepRecentTokens, reserveTokens: h!.session.model!.contextWindow - 1 },
+	});
+	const textOf = (m: unknown) => JSON.stringify(m);
+	let seen: { role: string }[] = [];
+	const replies = [
+		() => {
+			compactAfterThisTurn(1);
+			return fauxAssistantMessage(fauxToolCall("ipython", { code: "b = 2" }), { stopReason: "toolUse" });
+		},
+		// After the first compaction, its notices follow c2's result. The second compaction keeps exactly this turn and
+		// those notices, which pi stores after it: it summarizes their anchor but not them.
+		(context: Context) => {
+			const notices = context.messages.filter((m) => /\[(python-state|compacted-cells)\]/.test(textOf(m)));
+			const chars = (m: Context["messages"][number]) => typeof m.content === "string"
+				? m.content.length
+				: (m.content as { type: string; text?: string }[]).reduce((sum, b) => sum + (b.text?.length ?? 0), 0);
+			const tokens = notices.reduce((sum, m) => sum + Math.ceil(chars(m) / 4), 0);
+			// c3's call, about 200 tokens, crosses the budget: pi cuts there.
+			compactAfterThisTurn(tokens + 100);
+			return fauxAssistantMessage(fauxToolCall("ipython", { code: `c = 3  # ${"z".repeat(800)}` }), { stopReason: "toolUse" });
+		},
+		(context: Context) => {
+			seen = context.messages as { role: string }[];
+			h!.session.settingsManager.applyOverrides({ compaction: { enabled: false } });
+			return fauxAssistantMessage("done");
+		},
+	];
+	const respond = (context: Context) => {
+		const conversation = context.messages.some((m) => m.role === "system" && typeof m.content === "string" && m.content.includes("persistent CPython"));
+		return conversation ? replies.shift()!(context) : fauxAssistantMessage("Summary.");
+	};
+	h.setResponses(Array.from({ length: 10 }, () => respond));
+	await h.session.prompt("continue");
+	expect(h.session.sessionManager.getBranch().filter((e) => e.type === "compaction")).toHaveLength(2);
+
+	const shown = seen.filter((m) => m.role !== "system").map((m) => {
+		const text = textOf(m);
+		if (text.includes("[python-state]")) return "state";
+		if (text.includes("[compacted-cells]")) return /Cells? (c\d+(?:-c\d+)?)/.exec(text)![1]!;
+		if (m.role === "toolResult") return `result ${/\[c(\d+)\]/.exec(text)?.[1]}`;
+		return text.includes("Summary.") ? "summary" : m.role;
+	});
+	// The first compaction's notices (state, c1) followed c2's result, which the second summarized: they follow its
+	// summary, where the model saw them. The second's (state, c2) follow c3's result, the last message.
+	expect(shown).toEqual(["summary", "state", "c1", "assistant", "result 3", "state", "c2"]);
 });

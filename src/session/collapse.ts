@@ -12,10 +12,14 @@ import {
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import { BACKGROUND_NOTICE_TYPE } from "./background-notices.ts";
 import { cellTagOf } from "./cell-tags.ts";
-import { COLLAPSE_COMMIT_TYPE, parseCellTag } from "./originals.ts";
+import { COLLAPSE_COMMIT_TYPE, COMPACTED_CELLS_TYPE, parseCellTag } from "./originals.ts";
 
-/** Custom type of the Compacted-Cells notice (sent by compacted-cells.ts). */
-export const COMPACTED_CELLS_TYPE = "ipython_compacted_cells";
+/** What the harness's own notices are, by custom type, in Collapse errors. */
+export const NOTICE_LABELS: Readonly<Record<string, string>> = {
+	ipython_state: "a Python-state notice",
+	[COMPACTED_CELLS_TYPE]: "a Compacted-Cells notice",
+	ipython_state_lost: "a State-loss notice",
+};
 
 type AgentMessage = ProjectedSessionEntry["messages"][number];
 type AssistantContent = AssistantMessage["content"][number] | { type: "image" };
@@ -178,11 +182,7 @@ function describe(message: AgentMessage, toolName: string): string {
 		case "toolResult": return message.toolName === toolName
 			? `a Cell result without its call (${tagName(message)})`
 			: `a result of another tool (${message.toolName})`;
-		case "custom":
-			if (message.customType === "ipython_state") return "a Python-state notice";
-			if (message.customType === COMPACTED_CELLS_TYPE) return "a Compacted-Cells notice";
-			if (message.customType === "ipython_state_lost") return "a State-loss notice";
-			return `a ${message.customType} message`;
+		case "custom": return NOTICE_LABELS[message.customType] ?? `a ${message.customType} message`;
 		case "compactionSummary": return "a compaction summary";
 		case "branchSummary": return "a branch summary";
 		default: return `a ${message.role} message`;
@@ -337,6 +337,21 @@ function clip(text: string, max: number): string {
 	const last = line.charCodeAt(cut - 1);
 	if (last >= 0xd800 && last <= 0xdbff) cut--;
 	return `${line.slice(0, cut)}…`;
+}
+
+/** The Cell tags `projection` shows: tagged Cell results still visible, and the Cells of visible Collapsed spans. */
+export function projectedTags(
+	{ branch, projection, toolName }: Pick<CheckInput, "branch" | "projection" | "toolName">,
+): Set<number> {
+	const tags = new Set<number>();
+	for (const unit of units(projection, collapseRecords(branch), toolName, undefined)) {
+		if (unit.kind === "collapsed") unit.tags.forEach((n) => tags.add(n));
+		else for (const { message } of unit.items) {
+			const n = isResult(message) && message.toolName === toolName ? cellTagOf(message) : undefined;
+			if (n !== undefined) tags.add(n);
+		}
+	}
+	return tags;
 }
 
 /** A Cell result's text as the model sees it, without its tag line; images are named. */

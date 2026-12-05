@@ -244,7 +244,7 @@ class _Context:
     """Your context: how full it is, listing its Cells, collapsing finished ones into a summary, and reading their
     originals back.
     Async only; every call raises ContextError when the feature is turned off, except ``original`` while the branch
-    carries a committed Collapse."""
+    carries a committed Collapse or a Compacted-Cells notice."""
 
     async def usage(self) -> dict[str, Any]:
         """The context's size now, as ``{"tokens", "context_window", "compaction_trigger", "notice_threshold"}``.
@@ -262,7 +262,8 @@ class _Context:
         Read from the session history of the current branch, including Cells that compaction or a Collapse has
         summarized; tags from other branches are unknown. Image blocks are reported, not re-sent. Read-only: your
         context does not change. Printing it follows the normal output limits and Spill files. Raises ContextError
-        for an unknown or malformed tag, and when Collapse is turned off unless the branch carries a committed Collapse.
+        for an unknown or malformed tag, and when Collapse is turned off unless the branch carries a committed Collapse
+        or a Compacted-Cells notice.
         """
         return await _context_call({"type": "pi.context.original", "tag": _tag_arg(tag)})
 

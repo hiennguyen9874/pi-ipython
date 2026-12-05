@@ -1,40 +1,33 @@
 // Compacted-Cells notice (ADR 0009): after a pi compaction summarizes tagged Cells, tell the model which tags it
 // summarized, so `pi.context.original(tag)` can read them back even when the model never collapsed anything.
 
-import type { CompactionEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { cellTagOf } from "./cell-tags.ts";
-import { COMPACTED_CELLS_TYPE, formatTags } from "./collapse.ts";
+import { buildSessionProjection, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { formatTags, projectedTags } from "./collapse.ts";
+import { COMPACTED_CELLS_TYPE } from "./originals.ts";
 
 export { COMPACTED_CELLS_TYPE };
 /** The tag list is at most about this many characters; a longer one names only its ends and the count. */
 export const COMPACTED_TAGS_MAX_CHARS = 500;
 
 /**
- * The Cell tags the latest compaction on `branch` (root to leaf, as stored) summarized, ascending: the tagged Cell
- * results from where the previous compaction's kept tail starts (the branch's root without one) up to the first entry
- * the latest one keeps. Cells hidden by a committed Collapse count too: their raw entries are in that range.
+ * The Cell tags the latest compaction on `branch` (root to leaf, as stored) summarized, ascending: those the context
+ * showed just before it, as visible Cell results or inside a visible Collapsed span, and no longer shows after it.
+ * Comparing projections, not raw entry ranges, counts the Cells of a Collapse whose header was summarized even when pi
+ * keeps their omitted raw entries, and skips tags an earlier compaction already summarized.
  *
  * The latest compaction is read from the branch, not from pi's `session_compact` event: pi finds the entry it reports
  * by its summary text, so two compactions with the same summary would report the older one.
  */
 export function compactedTags(branch: readonly SessionEntry[], toolName: string): number[] {
 	const at = branch.findLastIndex((entry) => entry.type === "compaction");
-	if (at < 0) return [];
-	const compaction = branch[at] as CompactionEntry;
-	const before = branch.slice(0, at);
-	const previous = before.findLast((entry): entry is CompactionEntry => entry.type === "compaction");
-	let start = 0;
-	if (previous) {
-		const kept = before.findIndex((entry) => entry.id === previous.firstKeptEntryId);
-		start = kept < 0 ? before.indexOf(previous) : kept;
-	}
-	const kept = before.findIndex((entry) => entry.id === compaction.firstKeptEntryId);
-	const end = kept < 0 ? before.length : kept;
-	const tags = before.slice(start, end).flatMap((entry) =>
-		entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === toolName
-			? (cellTagOf(entry.message) ?? [])
-			: []);
-	return [...new Set(tags)].sort((a, b) => a - b);
+	if (at < 1) return [];
+	const shownUpTo = (end: number) => {
+		const entries = branch.slice(0, end + 1);
+		const projection = buildSessionProjection(entries, entries[end]!.id).entries;
+		return projectedTags({ branch: entries, projection, toolName });
+	};
+	const after = shownUpTo(at);
+	return [...shownUpTo(at - 1)].filter((n) => !after.has(n)).sort((a, b) => a - b);
 }
 
 /** The notice for a compaction that summarized `tags` (ascending, at least one). */

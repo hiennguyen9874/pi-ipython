@@ -1,7 +1,7 @@
 // Originals (ADR 0009): `pi.context.original(tag)` reads a Cell's code and result back from pi's raw session history on
 // the active branch, ancestors pi compaction has summarized included. It is read-only: the context is unchanged and no
-// entry is appended beyond the Cell's own history. Collapse headers point the model here, so it keeps working after
-// the feature is turned off while the branch carries a committed Collapse.
+// entry is appended beyond the Cell's own history. Collapse headers and Compacted-Cells notices point the model here,
+// so it keeps working after the feature is turned off while the branch carries either.
 
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { cellTagOf } from "./cell-tags.ts";
@@ -15,6 +15,9 @@ export const COLLAPSE_OFF_ERROR = "Collapse is turned off (contextManagement.col
  */
 export const COLLAPSE_COMMIT_TYPE = "ipython_collapse";
 
+/** Custom type of the Compacted-Cells notice (sent by compacted-cells.ts). */
+export const COMPACTED_CELLS_TYPE = "ipython_compacted_cells";
+
 /** The Cell tag number a request names: `12`, `"c12"` or `"[c12]"`; undefined for anything else. */
 export function parseCellTag(tag: unknown): number | undefined {
 	if (typeof tag === "number") return Number.isSafeInteger(tag) && tag > 0 ? tag : undefined;
@@ -24,9 +27,10 @@ export function parseCellTag(tag: unknown): number | undefined {
 	return Number.isSafeInteger(n) ? n : undefined;
 }
 
-/** Whether the active branch carries a committed Collapse. */
-export function hasCommittedCollapse(branch: readonly SessionEntry[]): boolean {
-	return branch.some((entry) => entry.type === "custom" && entry.customType === COLLAPSE_COMMIT_TYPE);
+/** Whether the active branch carries something that points the model to original(): a committed Collapse or a Compacted-Cells notice. */
+export function pointsToOriginals(branch: readonly SessionEntry[]): boolean {
+	return branch.some((entry) => (entry.type === "custom" && entry.customType === COLLAPSE_COMMIT_TYPE) ||
+		(entry.type === "custom_message" && entry.customType === COMPACTED_CELLS_TYPE));
 }
 
 /**

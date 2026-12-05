@@ -2,7 +2,8 @@
 // the end of the next request, but pi stores them at turn end, after that turn's messages. The `context` hook puts each
 // one back after the message it followed (its anchor); notices of one compaction share an anchor and keep their order. A
 // Collapse can omit that message (ADR 0009); the notice then follows the nearest message still visible before it, which
-// is the Collapse header when the anchor was inside the span.
+// is the Collapse header when the anchor was inside the span. A later compaction can summarize the message while
+// keeping the notice; the notice then follows the compaction summary, which stands in for everything before it.
 
 import type { ProjectedSessionEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
 
@@ -38,8 +39,17 @@ export function anchorAfter(messages: readonly Message[], projection: readonly P
 export function anchorIndex(messages: readonly Message[], anchor: NoticeAnchor, projection: () => readonly ProjectedSessionEntry[]): number {
 	const at = nthIndex(messages, anchor.key, anchor.occurrence);
 	if (at >= 0 || anchor.entryId === undefined) return at;
-	const visible = visibleAnchor(projection(), anchor.entryId);
+	const visible = visibleAnchor(projection(), anchor.entryId) ?? summaryAnchor(projection());
 	return visible ? nthIndex(messages, visible.key, visible.occurrence) : -1;
+}
+
+/**
+ * Where a notice goes whose anchor compaction summarized while the notice itself was kept: after the compaction summary.
+ * Only meaningful for a notice the projection still holds; one on another branch is not in it at all.
+ */
+export function summaryAnchor(projection: readonly ProjectedSessionEntry[]): ReturnType<typeof visibleAnchor> {
+	const compaction = projection.find((p) => p.sourceEntry.type === "compaction");
+	return compaction ? visibleAnchor(projection, compaction.sourceEntry.id) : undefined;
 }
 
 /**

@@ -29,9 +29,10 @@ import {
 	type NoticeAnchor,
 	savedAnchors,
 	STATE_NOTICE_ANCHOR_TYPE,
+	summaryAnchor,
 	visibleAnchor,
 } from "./session/notice-anchors.ts";
-import { COLLAPSE_OFF_ERROR, hasCommittedCollapse, parseCellTag, PI_CONTEXT_ORIGINAL_REQUEST, readOriginal } from "./session/originals.ts";
+import { COLLAPSE_OFF_ERROR, parseCellTag, PI_CONTEXT_ORIGINAL_REQUEST, pointsToOriginals, readOriginal } from "./session/originals.ts";
 import {
 	checkCollapse,
 	COLLAPSE_FAILED_TYPE,
@@ -41,6 +42,7 @@ import {
 	CollapseError,
 	LIST_OFF_ERROR,
 	listRows,
+	NOTICE_LABELS,
 	parseCollapseTags,
 	PI_CONTEXT_COLLAPSE_REQUEST,
 	PI_CONTEXT_LIST_REQUEST,
@@ -104,10 +106,12 @@ export default function piIpython(pi: ExtensionAPI): void {
 		const movedNotices = new Set<string>();
 		for (const [id, { entryId }] of stateNoticeAnchors) {
 			const customType = stored.get(id)?.customType ?? pendingNotices.find((n) => n.sent && n.id === id)?.customType;
-			const visible = customType !== undefined && entryId !== undefined ? visibleAnchor(projection, entryId) : undefined;
+			if (customType === undefined || entryId === undefined) continue;
+			// A stored notice whose anchor compaction summarized follows the compaction summary.
+			const visible = visibleAnchor(projection, entryId) ?? (stored.has(id) ? summaryAnchor(projection) : undefined);
 			if (!visible) continue;
 			// Notices after one compaction share an anchor; the first sent names it.
-			if (!noticeAnchors.has(visible.entryId)) noticeAnchors.set(visible.entryId, noticeDescription(customType!));
+			if (!noticeAnchors.has(visible.entryId)) noticeAnchors.set(visible.entryId, NOTICE_LABELS[customType]!);
 			const at = stored.get(id);
 			if (at) movedNotices.add(at.entryId);
 		}
@@ -231,8 +235,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 				if (data.type === PI_CONTEXT_ORIGINAL_REQUEST) {
 					const { enabled, collapse } = config.contextManagement;
 					const branch = ctx.sessionManager.getBranch();
-					// Collapse headers name original(): it outlives the switches while the branch carries a Collapse.
-					if (!(enabled && collapse) && !hasCommittedCollapse(branch)) throw new Error(enabled ? COLLAPSE_OFF_ERROR : CONTEXT_OFF_ERROR);
+					// Collapse headers and Compacted-Cells notices name original(): it outlives the switches while the branch carries one.
+					if (!(enabled && collapse) && !pointsToOriginals(branch)) throw new Error(enabled ? COLLAPSE_OFF_ERROR : CONTEXT_OFF_ERROR);
 					const n = parseCellTag(data.tag);
 					if (n === undefined) throw new Error(`Invalid Cell tag ${JSON.stringify(data.tag)}: expected a tag such as "c12"`);
 					return Promise.resolve(readOriginal(branch, n, IPYTHON_TOOL_NAME));
@@ -507,6 +511,23 @@ export default function piIpython(pi: ExtensionAPI): void {
 		let changed = messages.length !== event.messages.length;
 		let projection: readonly ProjectedSessionEntry[] | undefined;
 		const currentProjection = () => (projection ??= ctx.sessionManager.buildSessionProjection().entries);
+		// pi persists a deferred notice at turn end, after that turn's messages: put it back where requests carried it,
+		// after what now stands in for that message once a Collapse omitted it, or after the compaction summary once a
+		// compaction summarized it. Notices with the same anchor keep their order.
+		const restore = () => {
+			for (const [id, anchor] of stateNoticeAnchors) {
+				const at = messages.findIndex((m) => deferredNoticeId(m) === id);
+				if (at < 0) continue;
+				let after = anchorIndex(messages, anchor, currentProjection);
+				if (after < 0) continue;
+				while (after + 1 < at && sharesAnchor(messages[after + 1]!, anchor)) after++;
+				if (after + 1 >= at) continue;
+				messages.splice(after + 1, 0, ...messages.splice(at, 1));
+				changed = true;
+			}
+		};
+		// Stored notices first, so a new notice never anchors to one still sitting at its stored place.
+		restore();
 		// Make deferred notices visible to continuations and overflow retries without steering another turn. Notices a
 		// request carries first follow its last message; they share that anchor, in send order.
 		pendingNotices = pendingNotices.filter((notice) => !messages.some((m) => deferredNoticeId(m) === notice.id));
@@ -529,19 +550,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 			});
 			changed = true;
 		}
-		// pi persists a deferred notice at turn end, after that turn's messages: put it back where requests carried it,
-		// or after what now stands in for that message once a Collapse omitted it. Notices with the same anchor keep
-		// their order.
-		for (const [id, anchor] of stateNoticeAnchors) {
-			const at = messages.findIndex((m) => deferredNoticeId(m) === id);
-			if (at < 0) continue;
-			let after = anchorIndex(messages, anchor, currentProjection);
-			if (after < 0) continue;
-			while (after + 1 < at && sharesAnchor(messages[after + 1]!, anchor)) after++;
-			if (after + 1 >= at) continue;
-			messages.splice(after + 1, 0, ...messages.splice(at, 1));
-			changed = true;
-		}
+		// Pending notices a request already carried go back to their anchor too.
+		if (pendingNotices.length > 0) restore();
 		return changed ? { messages } : undefined;
 	});
 	/** Whether `m` is a deferred notice placed at `anchor`. */
@@ -614,11 +624,6 @@ function deferredNoticeId(m: { role: string; customType?: string; details?: unkn
 	return m.role === "custom" && (m.customType === PYTHON_STATE_TYPE || m.customType === COMPACTED_CELLS_TYPE)
 		? (m.details as { noticeId?: string } | undefined)?.noticeId
 		: undefined;
-}
-
-/** What a deferred notice is, in Collapse errors. */
-function noticeDescription(customType: string): string {
-	return customType === COMPACTED_CELLS_TYPE ? "a Compacted-Cells notice" : "a Python-state notice";
 }
 
 const KEEP_KERNEL = "Keep Kernel";

@@ -533,7 +533,7 @@ const stateNoticeAt = (messages: Message[]) => messages.findIndex((m) => JSON.st
 /** The index of the message in a request that carries the Compacted-Cells notice. */
 const compactedNoticeAt = (messages: Message[]) => messages.findIndex((m) => JSON.stringify(m).includes("[compacted-cells]"));
 
-test("pi compaction after a Collapse summarizes the projection, and the Python-state notice lands after the last Cell", async () => {
+test("pi compaction after a Collapse summarizes the projection, the Python-state notice lands after the last Cell, and the Compacted-Cells notice names the collapsed Cells", async () => {
 	h = await harness();
 	let carried: Message[] = [];
 	const summaryRequests = playThroughCompaction(h, [
@@ -556,9 +556,13 @@ test("pi compaction after a Collapse summarizes the projection, and the Python-s
 	expect(summarized).not.toContain("x".repeat(100));
 	expect(summarized).not.toContain("y".repeat(100));
 
-	// The deferred Python-state notice follows the last Cell result the request carried, and keeps that place.
+	// The deferred Python-state notice follows the last Cell result the request carried, and keeps that place. The
+	// Compacted-Cells notice follows it and names c1-c2: pi summarized their Collapse header, though it kept their
+	// omitted raw entries.
 	const at = stateNoticeAt(carried);
-	expect(at).toBe(carried.length - 1);
+	expect(at).toBe(carried.length - 2);
+	expect(compactedNoticeAt(carried)).toBe(carried.length - 1);
+	expect(JSON.stringify(carried.at(-1))).toContain("Compaction summarized your Cells c1-c2.");
 	expect(JSON.stringify(carried[at])).toContain("These names are still defined: a.");
 	const anchor = carried[at - 1]!;
 	expect(anchor.role === "toolResult" && untagged(anchor)).toMatch(/^Collapse of c1-c2 staged\./);
