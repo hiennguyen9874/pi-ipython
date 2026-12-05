@@ -313,7 +313,7 @@ test.each([
 	expect(untagged(results[2]!)).toMatch(/^Collapse of c1-c2 staged\./);
 	expect(commits(h)).toEqual([]);
 	expect(edits(h)).toHaveLength(1); // the rewriter's only
-	const notice = `[collapse-failed]\n\nYour Collapse of c1-c2 was not applied: ${reason}. The context still carries the span; stage it again if you still want it.`;
+	const notice = `[collapse-failed]\n\nYour Collapse of c1-c2 was not applied: ${reason}. Nothing was collapsed; to try again, stage a Collapse of Cells that are still visible.`;
 	const failed = entries(h).filter((e) => e.type === "custom_message" && e.customType === "ipython_collapse_failed");
 	expect(failed.map((e) => e.type === "custom_message" && e.content)).toEqual([notice]);
 	// The turn ends with the notice, which the next request carries; no header.
@@ -322,20 +322,30 @@ test.each([
 	expect(JSON.stringify(next)).toContain("y".repeat(2000));
 });
 
-// Windows cannot interrupt synchronous Cells (see runtime/src/rlm/repl.md).
-test.skipIf(process.platform === "win32")("a staged Collapse does not survive into another branch", async () => {
-	h = await harness();
-	await run(h, bulky("x"), bulky("y"));
-	const leaf = h.session.sessionManager.getLeafId()!;
-	const started = join(h.cwd, "started");
-	h.setResponses([
+/**
+ * Plays `before` Cells, then a Cell that stages collapse(c1, c2) and loops until aborted. Resolves once that Cell
+ * is looping, with the running prompt (wrapped, so awaiting this does not wait for it).
+ */
+async function stageThenLoop(harness: Harness, ...before: string[]): Promise<{ prompt: Promise<void> }> {
+	const started = join(harness.cwd, "started");
+	harness.setResponses([
+		...before.map((code) => fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" })),
 		fauxAssistantMessage(fauxToolCall("ipython", {
 			code: `print(await pi.context.collapse('c1', 'c2', 'summary'))\nopen(${JSON.stringify(started)}, "w").close()\nwhile True:\n    pass`,
 		}), { stopReason: "toolUse" }),
 		fauxAssistantMessage("done"),
 	]);
-	const prompt = h.session.prompt("go");
+	const prompt = harness.session.prompt("go");
 	await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 10_000, interval: 20 });
+	return { prompt };
+}
+
+// Windows cannot interrupt synchronous Cells (see runtime/src/rlm/repl.md).
+test.skipIf(process.platform === "win32")("a staged Collapse does not survive into another branch", async () => {
+	h = await harness();
+	await run(h, bulky("x"), bulky("y"));
+	const leaf = h.session.sessionManager.getLeafId()!;
+	const { prompt } = await stageThenLoop(h);
 	// While the Collapse is staged, pi refuses to switch branches.
 	await expect(h.session.navigateTree(leaf)).rejects.toThrow(/Wait for the current response to finish/);
 	await h.session.abort();
@@ -364,17 +374,7 @@ test("a Cell that raises after staging leaves no edit", async () => {
 // Windows cannot interrupt synchronous Cells (see runtime/src/rlm/repl.md).
 test.skipIf(process.platform === "win32")("a Cell aborted after staging leaves no edit", async () => {
 	h = await harness();
-	const started = join(h.cwd, "started");
-	h.setResponses([
-		fauxAssistantMessage(fauxToolCall("ipython", { code: bulky("x") }), { stopReason: "toolUse" }),
-		fauxAssistantMessage(fauxToolCall("ipython", { code: bulky("y") }), { stopReason: "toolUse" }),
-		fauxAssistantMessage(fauxToolCall("ipython", {
-			code: `print(await pi.context.collapse('c1', 'c2', 'summary'))\nopen(${JSON.stringify(started)}, "w").close()\nwhile True:\n    pass`,
-		}), { stopReason: "toolUse" }),
-		fauxAssistantMessage("done"),
-	]);
-	const prompt = h.session.prompt("go");
-	await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 10_000, interval: 20 });
+	const { prompt } = await stageThenLoop(h, bulky("x"), bulky("y"));
 	await h.session.abort();
 	await prompt;
 	const aborted = entries(h).findLast((e) => e.type === "message" && e.message.role === "toolResult")!;
@@ -518,7 +518,7 @@ test("pi compaction after a Collapse summarizes the projection, and the Python-s
 	expect(next[stateNoticeAt(next) - 1]).toEqual(anchor);
 });
 
-test("a deferred Python-state notice stays in place when the Cell it followed is collapsed, and no span may cross it", async () => {
+test("a deferred Python-state notice stays in place when the Cell it followed is collapsed, also after resume, and no span may cross it", async () => {
 	h = await harness();
 	let carried: Message[] = [];
 	let next: Message[] = [];
@@ -562,4 +562,25 @@ test("a deferred Python-state notice stays in place when the Cell it followed is
 	expect(untagged(after.results[0]!)).toBe("ContextError: The span c2-c3 holds a Python-state notice, which a Collapse may not summarize");
 	expect(commits(h)).toHaveLength(1);
 	expect(stateNoticeAt(after.next)).toBe(after.next.findIndex((m) => headers([m]).length > 0) + 1);
+
+	// Where pi stored the notice, after c3's turn, is not where the model sees it: c3-c4 holds no notice.
+	const across = await run(h, tryCollapse('"c3"', '"c4"', "Printed z lines."));
+	expect(untagged(across.results[0]!)).toMatch(/^Collapse of c3-c4 staged\./);
+	expect(commits(h)).toHaveLength(2);
+	const placed = (messages: Message[]) => {
+		const at = stateNoticeAt(messages);
+		expect(messages.filter((m) => JSON.stringify(m).includes("[python-state]"))).toHaveLength(1);
+		expect(headers([messages[at - 1]!])[0]).toMatch(/^\[collapsed c2\]\n/);
+		expect(headers([messages[at + 1]!])[0]).toMatch(/^\[collapsed c3-c4\]\n/);
+	};
+	const { next: collapsed } = await run(h, "1");
+	placed(collapsed);
+
+	// After resume the notice keeps its place, and a span across it is still rejected.
+	const saved = h.fileEntries();
+	await h.dispose();
+	h = await harness({ entries: saved, sessionStartEvent: { type: "session_start", reason: "resume" } });
+	const resumed = await run(h, tryCollapse('"c2"', '"c4"'));
+	expect(untagged(resumed.results[0]!)).toMatch(/^ContextError: The span c2-c4 holds a Python-state notice/);
+	placed(resumed.next);
 });

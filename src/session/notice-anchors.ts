@@ -3,7 +3,10 @@
 // Collapse can omit that message (ADR 0009); the notice then follows the nearest message still visible before it, which
 // is the Collapse header when the anchor was inside the span.
 
-import type { ProjectedSessionEntry } from "@earendil-works/pi-coding-agent";
+import type { ProjectedSessionEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
+
+/** A custom entry that records a deferred notice's anchor, so its place survives resume. Not part of the context. */
+export const STATE_NOTICE_ANCHOR_TYPE = "ipython_state_anchor";
 
 type Message = { role: string; timestamp?: number; toolCallId?: string };
 
@@ -55,6 +58,17 @@ export function visibleAnchor(
 		return { entryId: projection[i]!.sourceEntry.id, key, occurrence };
 	}
 	return undefined;
+}
+
+/** The anchors recorded in `entries`, by notice id. */
+export function savedAnchors(entries: readonly SessionEntry[]): Map<string, NoticeAnchor> {
+	const anchors = new Map<string, NoticeAnchor>();
+	for (const entry of entries) {
+		if (entry.type !== "custom" || entry.customType !== STATE_NOTICE_ANCHOR_TYPE) continue;
+		const { noticeId, ...anchor } = entry.data as NoticeAnchor & { noticeId: string };
+		anchors.set(noticeId, anchor);
+	}
+	return anchors;
 }
 
 function nthIndex(messages: readonly Message[], key: string, occurrence: number): number {

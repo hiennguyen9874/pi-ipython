@@ -22,7 +22,14 @@ import { contextHintLine, extendSystemPrompt, modelCallsSection, piToolsSection 
 import { preludeNames } from "./kernel/prelude.ts";
 import { BackgroundNotices, isCancelledBackgroundNotice } from "./session/background-notices.ts";
 import { CellTags } from "./session/cell-tags.ts";
-import { anchorAfter, anchorIndex, type NoticeAnchor, visibleAnchor } from "./session/notice-anchors.ts";
+import {
+	anchorAfter,
+	anchorIndex,
+	type NoticeAnchor,
+	savedAnchors,
+	STATE_NOTICE_ANCHOR_TYPE,
+	visibleAnchor,
+} from "./session/notice-anchors.ts";
 import { COLLAPSE_OFF_ERROR, hasCommittedCollapse, parseCellTag, PI_CONTEXT_ORIGINAL_REQUEST, readOriginal } from "./session/originals.ts";
 import {
 	checkCollapse,
@@ -67,21 +74,31 @@ export default function piIpython(pi: ExtensionAPI): void {
 	let unannouncedStateLoss: string | undefined;
 	/** Python-state notices queued but never sent when their Kernel was replaced: dropped from context. */
 	const voidedStateNotices = new Set<string>();
-	/** The message each deferred notice followed in the request that first carried it. */
+	/** The message each deferred notice followed in the request that first carried it. Saved at turn end, restored on start. */
 	const stateNoticeAnchors = new Map<string, NoticeAnchor>();
+	/** Notices whose anchor is not yet saved in the session. */
+	const unsavedAnchors = new Set<string>();
 	/**
-	 * The entries a Python-state notice follows in the model's view of this projection. Pi stores a deferred notice later
-	 * than the model saw it, so a span that holds one of these entries before its end crosses the notice.
+	 * Where Python-state notices sit in the model's view of this projection. Pi stores a deferred notice later than the
+	 * model saw it, so a span that holds one of `stateNoticeAnchors` before its end crosses the notice, and the stored
+	 * entries in `movedStateNotices` are not where the model sees them.
 	 */
-	const stateNoticeAnchorEntries = (projection: readonly ProjectedSessionEntry[]): Set<string> => {
-		const shown = new Set(projection.flatMap((p) => p.messages.flatMap((m) => stateNoticeId(m) ?? [])));
-		if (pendingStateNotice?.sent) shown.add(pendingStateNotice.id);
+	const stateNoticePlacement = (projection: readonly ProjectedSessionEntry[]) => {
+		const stored = new Map(projection.flatMap((p) => p.messages.flatMap((m) => {
+			const id = stateNoticeId(m);
+			return id ? [[id, p.sourceEntry.id] as const] : [];
+		})));
 		const anchors = new Set<string>();
+		const movedStateNotices = new Set<string>();
 		for (const [id, { entryId }] of stateNoticeAnchors) {
-			const visible = shown.has(id) && entryId !== undefined ? visibleAnchor(projection, entryId) : undefined;
-			if (visible) anchors.add(visible.entryId);
+			const shown = stored.has(id) || (pendingStateNotice?.sent && pendingStateNotice.id === id);
+			const visible = shown && entryId !== undefined ? visibleAnchor(projection, entryId) : undefined;
+			if (!visible) continue;
+			anchors.add(visible.entryId);
+			const at = stored.get(id);
+			if (at) movedStateNotices.add(at);
 		}
-		return anchors;
+		return { stateNoticeAnchors: anchors, movedStateNotices };
 	};
 	// A notice a request has carried stays (ADR 0006); the State-loss notice that follows corrects it.
 	const voidPendingStateNotice = () => {
@@ -220,7 +237,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 						start, end, summary, branch, projection,
 						currentEntryId: turn.id,
 						toolName: IPYTHON_TOOL_NAME,
-						stateNoticeAnchors: stateNoticeAnchorEntries(projection),
+						...stateNoticePlacement(projection),
 					});
 					stagedCollapses.set(turn.id, { toolCallId, assistantEntryId: turn.id, start, end, summary, fingerprint: span.fingerprint });
 					return Promise.resolve(collapseReceipt(span));
@@ -265,6 +282,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 		contextPressure.rearm();
 		cellTags.reset();
 		stateNoticeAnchors.clear();
+		unsavedAnchors.clear();
+		for (const [id, anchor] of savedAnchors(ctx.sessionManager.getEntries())) stateNoticeAnchors.set(id, anchor);
 		// A new session's Kernel is fresh; any loss is announced below, before its first turn.
 		unannouncedStateLoss = undefined;
 		cwd = ctx.cwd;
@@ -345,16 +364,22 @@ export default function piIpython(pi: ExtensionAPI): void {
 		const staged = stagedCollapses.get(event.messageEntryId);
 		// Staged state never outlives its turn.
 		stagedCollapses.clear();
+		// Anchors are saved whatever the config: a committed Collapse outlives the feature being turned off.
+		const entries = [...event.entries, ...[...unsavedAnchors].flatMap((noticeId): SessionBoundaryDraft[] => {
+			const anchor = stateNoticeAnchors.get(noticeId);
+			return anchor ? [{ type: "custom", customType: STATE_NOTICE_ANCHOR_TYPE, data: { noticeId, ...anchor } }] : [];
+		})];
+		unsavedAnchors.clear();
+		const withEntries = () => entries.length === event.entries.length ? undefined : { entries };
 		const { enabled, collapse, noticeThreshold } = config.contextManagement;
-		if (!enabled || event.outcome !== "completed") return;
-		const entries = [...event.entries];
+		if (!enabled || event.outcome !== "completed") return withEntries();
 		const result = staged && event.toolResults.find((r) => r.toolCallId === staged.toolCallId);
 		// A Collapse is checked again against the projection as it now stands, earlier handlers' drafts included.
 		if (staged && result && !result.isError && collapse) entries.push(...commitCollapse(staged, event.context.contextEntries, ctx));
 		const snapshot = contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, noticeThreshold);
 		const content = contextPressure.noticeAtTurnEnd(snapshot, latestCompactionId(ctx.sessionManager), collapse);
 		if (content !== undefined) entries.push({ type: "custom_message", customType: CONTEXT_PRESSURE_TYPE, content, display: false });
-		return entries.length === event.entries.length ? undefined : { entries };
+		return withEntries();
 	});
 	/** The entries that commit a staged Collapse, or a short failure notice when it no longer holds. */
 	const commitCollapse = (
@@ -370,7 +395,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 				projection,
 				currentEntryId: staged.assistantEntryId,
 				toolName: IPYTHON_TOOL_NAME,
-				stateNoticeAnchors: stateNoticeAnchorEntries(projection),
+				...stateNoticePlacement(projection),
 			});
 			if (span.fingerprint === staged.fingerprint) return collapseDrafts(span);
 			reason = "the span changed after it was staged";
@@ -451,7 +476,10 @@ export default function piIpython(pi: ExtensionAPI): void {
 		// Make the deferred notice visible to continuations and overflow retries without steering another turn.
 		notice.sent = true;
 		const anchor = stateNoticeAnchors.has(notice.id) ? undefined : anchorAfter(messages, currentProjection());
-		if (anchor) stateNoticeAnchors.set(notice.id, anchor);
+		if (anchor) {
+			stateNoticeAnchors.set(notice.id, anchor);
+			unsavedAnchors.add(notice.id);
+		}
 		return { messages: [...messages, {
 			role: "custom" as const,
 			customType: PYTHON_STATE_TYPE,

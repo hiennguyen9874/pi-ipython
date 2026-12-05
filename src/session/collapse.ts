@@ -198,11 +198,13 @@ export interface CheckInput {
 	toolName: string;
 	/** Entries a Python-state notice follows in the model's view; pi may store the notice later (deferred notices). */
 	stateNoticeAnchors?: ReadonlySet<string>;
+	/** Stored Python-state notices the model sees at their anchor instead: only the anchor counts for them. */
+	movedStateNotices?: ReadonlySet<string>;
 }
 
 /** Checks a Collapse against the projection, widening its ends to whole turns and earlier spans. Throws CollapseError. */
 export function checkCollapse(
-	{ start, end, summary, branch, projection, currentEntryId, toolName, stateNoticeAnchors = new Set() }: CheckInput,
+	{ start, end, summary, branch, projection, currentEntryId, toolName, stateNoticeAnchors = new Set(), movedStateNotices = new Set() }: CheckInput,
 ): CheckedSpan {
 	if (summary.trim() === "") throw new CollapseError("The summary is empty: write what later turns need from the span");
 	if (summary.length > SUMMARY_MAX_CHARS) {
@@ -210,7 +212,8 @@ export function checkCollapse(
 	}
 
 	const records = collapseRecords(branch);
-	const all = units(projection, records, toolName, currentEntryId);
+	const shown = projection.filter((p) => !movedStateNotices.has(p.sourceEntry.id));
+	const all = units(shown, records, toolName, currentEntryId);
 	const visible = new Set(projection.map((p) => p.sourceEntry.id));
 	const locate = (n: number, which: "start" | "end") => {
 		const at = all.findIndex((u) => u.kind !== "blocked" && u.tags.includes(n));
@@ -324,5 +327,5 @@ export function parseCollapseTags(data: Record<string, unknown>): { start: numbe
 
 /** The short notice that a staged Collapse failed its turn-end check and was not applied. */
 export function collapseFailedNotice(staged: Pick<StagedCollapse, "start" | "end">, reason: string): string {
-	return `[collapse-failed]\n\nYour Collapse of c${staged.start}-c${staged.end} was not applied: ${reason}. The context still carries the span; stage it again if you still want it.`;
+	return `[collapse-failed]\n\nYour Collapse of c${staged.start}-c${staged.end} was not applied: ${reason}. Nothing was collapsed; to try again, stage a Collapse of Cells that are still visible.`;
 }
