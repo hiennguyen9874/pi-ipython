@@ -3,24 +3,24 @@
 // commits it as per-entry `context_edit` entries: the span's first assistant entry gets a host header plus the summary,
 // every other entry is omitted. Raw session entries are never modified, so `original()` still reads them.
 
+import { createHash } from "node:crypto";
 import {
-	estimateTokens,
 	type ProjectedSessionEntry,
 	type SessionBoundaryDraft,
 	type SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import type { ToolResultMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
+import { BACKGROUND_NOTICE_TYPE } from "./background-notices.ts";
 import { cellTagOf } from "./cell-tags.ts";
 import { COLLAPSE_COMMIT_TYPE, parseCellTag } from "./originals.ts";
 
 type AgentMessage = ProjectedSessionEntry["messages"][number];
+type AssistantContent = AssistantMessage["content"][number] | { type: "image" };
 
 export const PI_CONTEXT_COLLAPSE_REQUEST = "pi.context.collapse";
-/** The Background-command notice's custom type: the only non-Cell message a span may hold. */
-const BACKGROUND_NOTICE_TYPE = "ipython_bash_done";
 /** About 2,000 characters, counted as JavaScript string length. */
 export const SUMMARY_MAX_CHARS = 2_000;
-/** Header plus summary may take at most this share of the span as currently visible. */
+/** Header plus summary may take at most this share of the span's text as currently visible. */
 const MAX_VISIBLE_SHARE = 0.5;
 /** Custom type of the notice that a staged Collapse failed its turn-end check. */
 export const COLLAPSE_FAILED_TYPE = "ipython_collapse_failed";
@@ -55,6 +55,8 @@ export interface CheckedSpan {
 	/** Why the ends moved, in the receipt's words. */
 	widened: string[];
 	text: string;
+	/** Hash of the span's visible entries and messages: the commit must find exactly these. */
+	fingerprint: string;
 }
 
 export class CollapseError extends Error {}
@@ -107,7 +109,12 @@ const isResult = (m: AgentMessage): m is ToolResultMessage => m.role === "toolRe
  * The visible projection in units: an assistant turn (its message and the results of its calls) or an earlier
  * Collapsed span (its header). Anything else is a unit of its own that no span may hold, with the reason.
  */
-function units(projection: readonly ProjectedSessionEntry[], records: Map<string, CollapseRecord>, toolName: string): Unit[] {
+function units(
+	projection: readonly ProjectedSessionEntry[],
+	records: Map<string, CollapseRecord>,
+	toolName: string,
+	currentEntryId: string | undefined,
+): Unit[] {
 	const items: Item[] = projection.flatMap(({ sourceEntry, messages }) => messages.map((message) => ({ entry: sourceEntry, message })));
 	const out: Unit[] = [];
 	for (let i = 0; i < items.length; i++) {
@@ -130,6 +137,12 @@ function units(projection: readonly ProjectedSessionEntry[], records: Map<string
 			}
 			if (other) {
 				out.push({ kind: "blocked", items: turn, reason: `a call to another tool (${other.name})` });
+				continue;
+			}
+			// A text-only reply calls no other tool, so it may sit in a span (e.g. before a Background-command notice).
+			// Calls and results go in whole pairs (ADR 0009); the current turn's results are still arriving.
+			if (item.entry.id !== currentEntryId && turn.length - 1 < calls.length) {
+				out.push({ kind: "blocked", items: turn, reason: "a turn with a Cell call whose result is not visible" });
 				continue;
 			}
 			const lost = turn.find((t) => isResult(t.message) && (t.message.details as { stateLost?: boolean } | undefined)?.stateLost);
@@ -193,7 +206,7 @@ export function checkCollapse({ start, end, summary, branch, projection, current
 	}
 
 	const records = collapseRecords(branch);
-	const all = units(projection, records, toolName);
+	const all = units(projection, records, toolName, currentEntryId);
 	const visible = new Set(projection.map((p) => p.sourceEntry.id));
 	const locate = (n: number, which: "start" | "end") => {
 		const at = all.findIndex((u) => u.kind !== "blocked" && u.tags.includes(n));
@@ -237,15 +250,26 @@ export function checkCollapse({ start, end, summary, branch, projection, current
 	const tags = [...new Set(spanUnits.flatMap((u) => u.tags))].sort((a, b) => a - b);
 	const text = `${collapseHeader(tags)}\n\n${summary}`;
 	const items = spanUnits.flatMap((u) => u.items);
-	const spanTokens = items.reduce((sum, t) => sum + estimateTokens(t.message), 0);
-	const header = items[0]!;
-	const replacementTokens = estimateTokens({ ...header.message, content: [{ type: "text", text }] } as AgentMessage);
-	if (replacementTokens > spanTokens * MAX_VISIBLE_SHARE) {
+	const spanChars = items.reduce((sum, t) => sum + visibleChars(t.message), 0);
+	if (text.length > spanChars * MAX_VISIBLE_SHARE) {
 		throw new CollapseError(
-			`Header plus summary (about ${replacementTokens} tokens) must be at most half of the span ${formatTags(tags)} as currently visible (about ${spanTokens} tokens): shorten the summary or collapse a longer span`,
+			`Header plus summary (${text.length} characters) must be at most half of the span ${formatTags(tags)} as currently visible (${spanChars} characters of text): shorten the summary or collapse a longer span`,
 		);
 	}
-	return { tags, entryIds: items.map((t) => t.entry.id), widened, text };
+	const fingerprint = createHash("sha256").update(JSON.stringify(items.map((t) => [t.entry.id, t.message]))).digest("hex");
+	return { tags, entryIds: items.map((t) => t.entry.id), widened, text, fingerprint };
+}
+
+/** The text a message shows the model: text, thinking and tool-call arguments; images do not count. */
+function visibleChars(message: AgentMessage): number {
+	const { content } = message as { content?: unknown };
+	if (typeof content === "string") return content.length;
+	if (!Array.isArray(content)) return 0;
+	return (content as AssistantContent[]).reduce((sum, block) => sum + (
+		block.type === "text" ? block.text.length
+		: block.type === "thinking" ? block.thinking.length
+		: block.type === "toolCall" ? block.name.length + JSON.stringify(block.arguments).length
+		: 0), 0);
 }
 
 /** What `collapse()` returns to the Cell. */
@@ -274,8 +298,8 @@ export interface StagedCollapse {
 	start: number;
 	end: number;
 	summary: string;
-	/** The span as staged: the commit must cover exactly these entries. */
-	entryIds: string[];
+	/** The span as staged (`CheckedSpan.fingerprint`): the commit must find it unchanged. */
+	fingerprint: string;
 }
 
 /** Parses a `pi.context.collapse` request's tags; throws CollapseError. */

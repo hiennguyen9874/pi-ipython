@@ -9,7 +9,7 @@
 import type { BeforeAgentStartEvent } from "@earendil-works/pi-coding-agent";
 import type { HostRequestHandler } from "../kernel/client.ts";
 
-const BACKGROUND_NOTICE_TYPE = "ipython_bash_done";
+export const BACKGROUND_NOTICE_TYPE = "ipython_bash_done";
 /** How long a notice may wait for the commands still running beside it, so they wake the model once. */
 const NOTICE_BATCH_MS = 2 * 60 * 1000;
 const MAX_NOTICE_TURNS = 5;

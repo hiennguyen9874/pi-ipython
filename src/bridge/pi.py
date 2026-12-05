@@ -251,9 +251,7 @@ class _Context:
         context does not change. Printing it follows the normal output limits and Spill files. Raises ContextError
         for an unknown or malformed tag, and when Collapse is turned off unless the branch carries a committed Collapse.
         """
-        # The host checks the switches before the tag; repr() keeps any argument JSON-serializable for that.
-        sent = tag if isinstance(tag, (str, int)) and not isinstance(tag, bool) else repr(tag)
-        return await _context_call({"type": "pi.context.original", "tag": sent})
+        return await _context_call({"type": "pi.context.original", "tag": _tag_arg(tag)})
 
     async def collapse(self, start_tag: str | int, end_tag: str | int, summary: str) -> str:
         """Stage a Collapse: from the next request on, the turns of the Cells ``start_tag`` through ``end_tag``
@@ -268,21 +266,24 @@ class _Context:
         notices and earlier Collapse headers. Raises ContextError, staging nothing, for an unknown tag, a tag pi
         compaction already summarized, a start after the end, a span holding anything else (a user message, a
         State-loss or Python-state notice, another tool's call, the current turn), a summary over about 2,000
-        characters, header plus summary larger than half of the span as now visible, or a second Collapse staged
+        characters, header plus summary longer than half of the span's text as now visible, or a second Collapse staged
         in the same turn.
         """
-        def sent(tag: Any) -> Any:
-            return tag if isinstance(tag, (str, int)) and not isinstance(tag, bool) else repr(tag)
-
         return await _context_call({
             "type": "pi.context.collapse",
-            "start": sent(start_tag),
-            "end": sent(end_tag),
+            "start": _tag_arg(start_tag),
+            "end": _tag_arg(end_tag),
             "summary": summary if isinstance(summary, str) else None,
         })
 
 
 context = _Context()
+
+
+def _tag_arg(tag: Any) -> Any:
+    """A Cell tag as sent to the host. The host checks the switches before the tag; repr() keeps any argument
+    JSON-serializable for that."""
+    return tag if isinstance(tag, (str, int)) and not isinstance(tag, bool) else repr(tag)
 
 
 async def _context_call(data: dict[str, Any]) -> Any:

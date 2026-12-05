@@ -82,7 +82,7 @@ export function contextPressureNotice(snapshot: ContextSnapshot, collapse = fals
 
 /** With Collapse on: when and how to collapse finished work (ADR 0007: the how-to lives here, not in the prompt). */
 const COLLAPSE_HOW_TO = [
-	"To retire finished work you no longer need verbatim, collapse it: `await pi.context.collapse(\"c3\", \"c9\", summary)` replaces the turns of Cells [c3] through [c9] with your summary from the next request on. Only your own finished `ipython` turns qualify. Keep in the summary what later turns still need: findings, build and test evidence, and the reasons behind decisions; at most about 2,000 characters and half the span's size. `await pi.context.original(\"c5\")` reads a collapsed Cell back.",
+	"To retire finished work you no longer need verbatim, collapse it: `await pi.context.collapse(\"c3\", \"c9\", summary)` replaces the turns of Cells [c3] through [c9] with your summary from the next request on. Only your own finished `ipython` turns qualify. Keep in the summary what later turns still need: findings, build and test evidence, and the reasons behind decisions; the summary at most about 2,000 characters, and header plus summary at most half the span's visible text. `await pi.context.original(\"c5\")` reads a collapsed Cell back.",
 ];
 
 /** Decides when the one-off notice fires; it is armed at the start and after compaction or a known estimate below the count. */

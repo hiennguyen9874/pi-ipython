@@ -335,6 +335,7 @@ test("the tool description gets one hint line only when the feature is on, and i
 	// The how-to for Collapse lives in the Context-pressure notice, not in the prompt.
 	expect(on[0]!.system).not.toMatch(/collapse/i);
 	expect(on[0]!.description).toContain("help(pi.context)");
+	expect(on[0]!.description).not.toContain('collapse("c3"');
 	expect(on[0]!.system).not.toContain("pi.context");
 	await h.dispose();
 

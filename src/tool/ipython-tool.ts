@@ -135,7 +135,7 @@ export interface IpythonToolOptions {
 	getConfirmEachCell?: () => boolean;
 	/** The cause of a Kernel replacement the model was not told about yet, consuming it. */
 	takeStateLoss?: () => string | undefined;
-	/** Answers the running Cell's host requests (Bridged calls) with this call's context, signal and tool call id. */
+	/** Answers the running Cell's host requests with this call's context, signal and tool call id. */
 	answerHostRequest?: (
 		data: Record<string, unknown>,
 		ctx: ExtensionToolContext,

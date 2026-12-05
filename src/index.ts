@@ -191,7 +191,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 					const turn = branch.findLast((entry) => entry.type === "message" && entry.message.role === "assistant" &&
 						entry.message.content.some((block) => block.type === "toolCall" && block.id === toolCallId));
 					if (!turn) throw new CollapseError("Collapse is only available from a Cell the model called");
-					// Parallel Cells of one turn run one after another, so the first to stage wins deterministically.
+					// Parallel Cells of one turn run one after another, so the first to stage wins deterministically. A Collapse
+					// whose Cell then fails keeps the turn's one slot; turn_end discards it (a failed Cell commits nothing).
 					const earlier = stagedCollapses.get(turn.id);
 					if (earlier) {
 						throw new CollapseError(
@@ -204,7 +205,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 						currentEntryId: turn.id,
 						toolName: IPYTHON_TOOL_NAME,
 					});
-					stagedCollapses.set(turn.id, { toolCallId, assistantEntryId: turn.id, start, end, summary, entryIds: span.entryIds });
+					stagedCollapses.set(turn.id, { toolCallId, assistantEntryId: turn.id, start, end, summary, fingerprint: span.fingerprint });
 					return Promise.resolve(collapseReceipt(span));
 				}
 				const bridged = forceExclusive();
@@ -318,10 +319,6 @@ export default function piIpython(pi: ExtensionAPI): void {
 	pi.on("message_end", (event, ctx) => {
 		const { enabled, collapse } = config.contextManagement;
 		const { message } = event;
-		// A Cell that fails or is aborted discards the Collapse it staged.
-		if (message.role === "toolResult" && message.isError) {
-			for (const [id, staged] of stagedCollapses) if (staged.toolCallId === message.toolCallId) stagedCollapses.delete(id);
-		}
 		if (!enabled || !collapse || message.role !== "toolResult" || message.toolName !== IPYTHON_TOOL_NAME) return;
 		return { message: cellTags.tag(message, ctx.sessionManager.getEntries()) };
 	});
@@ -357,7 +354,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 				currentEntryId: staged.assistantEntryId,
 				toolName: IPYTHON_TOOL_NAME,
 			});
-			if (span.entryIds.join() === staged.entryIds.join()) return collapseDrafts(span);
+			if (span.fingerprint === staged.fingerprint) return collapseDrafts(span);
 			reason = "the span changed after it was staged";
 		} catch (error) {
 			if (!(error instanceof CollapseError)) throw error;

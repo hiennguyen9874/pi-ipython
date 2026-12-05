@@ -124,9 +124,9 @@ test("with the feature or collapse off, original() raises; it keeps working whil
 	const sm = h.session.sessionManager;
 	const assistants = sm.getBranch().filter((e) => e.type === "message" && e.message.role === "assistant");
 	sm.appendContextEdit(assistants[0]!.id, { content: "[collapsed c1] Summary." });
-	const resume = async (entries: ReturnType<Harness["fileEntries"]>, contextManagement = { enabled: false }) => {
+	const resume = async (entries: ReturnType<Harness["fileEntries"]>) => {
 		await h!.dispose();
-		h = await createHarness({ setup: config(contextManagement), entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
+		h = await createHarness({ setup: config({ enabled: false }), entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
 	};
 	await resume(h.fileEntries());
 	expect(await original(h, '"c1"')).toBe("ContextError: Context management is turned off (contextManagement.enabled: false)");

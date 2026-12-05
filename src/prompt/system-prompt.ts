@@ -175,7 +175,7 @@ const CONTEXT_HELP_HINT = "`help(pi.context)` has the details.";
 export const CONTEXT_HINT_LINE =
 	`${CONTEXT_USAGE_HINT} (token estimate, window, compaction trigger, notice threshold); ${CONTEXT_HELP_HINT}`;
 export const CONTEXT_COLLAPSE_HINT_LINE =
-	`${CONTEXT_USAGE_HINT}; \`await pi.context.collapse("c3", "c9", summary)\`: replace finished Cells [c3]-[c9] with your summary from the next request; \`await pi.context.original("c12")\`: the original code and result of the Cell tagged \`[c12]\`; ${CONTEXT_HELP_HINT}`;
+	`${CONTEXT_USAGE_HINT}; \`pi.context.collapse()\`: replace finished Cells with your summary; \`pi.context.original()\`: read a Cell back by its tag; ${CONTEXT_HELP_HINT}`;
 
 export const contextHintLine = (collapse: boolean): string => collapse ? CONTEXT_COLLAPSE_HINT_LINE : CONTEXT_HINT_LINE;
 

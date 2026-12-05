@@ -266,6 +266,55 @@ test("a second Collapse in the same turn is rejected, including from a parallel 
 	expect(commits(h)).toHaveLength(2);
 });
 
+test("a Collapse staged by a Cell that then fails still holds the turn's one slot", async () => {
+	h = await harness();
+	const { results, next } = await run(h, bulky("a"), bulky("b"),
+		["await pi.context.collapse('c1', 'c1', 'summary')\nraise ValueError('changed my mind')", tryCollapse('"c2"', '"c2"')]);
+	expect(results[2]!.isError).toBe(true);
+	expect(untagged(results[3]!)).toBe("ContextError: A Collapse of c1-c1 is already staged in this turn; stage at most one per turn");
+	expect(edits(h)).toEqual([]);
+	expect(headers(next)).toEqual([]);
+});
+
+test("a turn whose Cell results are not all visible cannot be collapsed", async () => {
+	h = await harness();
+	await run(h, [bulky("a"), bulky("b")], bulky("c"));
+	const sm = h.session.sessionManager;
+	const c2 = sm.getBranch().find((e) => e.type === "message" && e.message.role === "toolResult" &&
+		(e.message.details as { cellTag?: number }).cellTag === 2)!;
+	sm.appendContextEdit(c2.id, null);
+	await expectRejected(h, tryCollapse('"c1"', '"c3"'), "The start tag c1 is in a turn no Collapse may hold: a turn with a Cell call whose result is not visible");
+});
+
+test("the size check counts text, not images", async () => {
+	h = await harness();
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+	await run(h, `from rlm.repl import emit\nfor _ in range(4):\n    emit({'image/png': '${png}'})`);
+	// Pi's token estimate would credit the four images with thousands of characters; their text is a few dozen.
+	await expectRejected(h, tryCollapse('"c1"', '"c1"', "Emitted four tiny PNGs."), /must be at most half of the span c1 as currently visible \(\d+ characters of text\)/);
+});
+
+test("a Collapse whose span an earlier turn_end handler changed under the same entries is not applied", async () => {
+	// Loaded before pi-ipython: on the collapsing turn, it rewrites the first Cell result's content.
+	const rewriter: HarnessOptions["extensionsBefore"] = [(pi) => {
+		pi.on("turn_end", (event, ctx) => {
+			const calls = event.message.role === "assistant" ? event.message.content : [];
+			if (!JSON.stringify(calls).includes("pi.context.collapse")) return;
+			const first = ctx.sessionManager.getBranch().find((e) => e.type === "message" && e.message.role === "toolResult")!;
+			return { entries: [...event.entries, { type: "context_edit", targetId: first.id, replacement: { content: [{ type: "text", text: "[c1]\nrewritten" }] } }] };
+		});
+	}];
+	h = await harness({ extensionsBefore: rewriter });
+	const { results } = await run(h, bulky("x"), bulky("y"), tryCollapse('"c1"', '"c2"'));
+	expect(untagged(results[2]!)).toMatch(/^Collapse of c1-c2 staged\./);
+	expect(commits(h)).toEqual([]);
+	expect(edits(h)).toHaveLength(1); // the rewriter's only
+	const failed = entries(h).filter((e) => e.type === "custom_message" && e.customType === "ipython_collapse_failed");
+	expect(failed.map((e) => e.type === "custom_message" && e.content)).toEqual([
+		"[collapse-failed]\n\nYour Collapse of c1-c2 was not applied: the span changed after it was staged. The context still carries the span; stage it again if you still want it.",
+	]);
+});
+
 test("a Cell that raises after staging leaves no edit", async () => {
 	h = await harness();
 	const { results, next } = await run(h, bulky("x"), bulky("y"),
