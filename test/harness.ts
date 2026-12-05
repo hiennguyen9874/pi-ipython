@@ -20,6 +20,7 @@ import {
 	createAgentSession,
 	DefaultResourceLoader,
 	type ExtensionContext,
+	type ExtensionFactory,
 	type ExtensionUIContext,
 	type FileEntry,
 	type InlineExtension,
@@ -92,6 +93,14 @@ export interface Harness {
 export function resultText(message: ToolResultMessage): string {
 	return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
 }
+
+/** Zeroes assistant usage, so pi cannot estimate the context from a provider report after a compaction. */
+export const withoutUsage: ExtensionFactory = (pi) => {
+	pi.on("message_end", (event) => {
+		if (event.message.role !== "assistant") return;
+		return { message: { ...event.message, usage: { ...event.message.usage, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 } } };
+	});
+};
 
 /** What `runTurns` returns. */
 export interface TurnsRun {

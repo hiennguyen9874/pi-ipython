@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { CONTEXT_COLLAPSE_HINT_LINE, CONTEXT_HINT_LINE } from "../src/prompt/system-prompt.ts";
 import { CONTEXT_PRESSURE_TYPE } from "../src/session/context-pressure.ts";
-import { createHarness, type Harness, resultText, writeConfigs } from "./harness.ts";
+import { createHarness, type Harness, resultText, withoutUsage, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -129,14 +129,6 @@ test("usage() returns the estimate, the window, pi's compaction trigger and the 
 	const [third] = await h.runCells(usage);
 	expect(JSON.parse(untagged(third!)).compaction_trigger).toBe(WINDOW - 1000);
 });
-
-// Zeroes assistant usage, so pi cannot estimate the context from a provider report after a compaction.
-const withoutUsage: ExtensionFactory = (pi) => {
-	pi.on("message_end", (event) => {
-		if (event.message.role !== "assistant") return;
-		return { message: { ...event.message, usage: { ...event.message.usage, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 } } };
-	});
-};
 
 test("usage() reports unknown tokens right after compaction", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, extensions: [withoutUsage], setup: enabled() });

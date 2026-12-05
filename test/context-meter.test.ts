@@ -1,7 +1,6 @@
 import { type Context, fauxAssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
-import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test } from "vitest";
-import { createHarness, type Harness, resultText, runTurns, writeConfigs } from "./harness.ts";
+import { createHarness, type Harness, resultText, runTurns, withoutUsage, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -23,14 +22,6 @@ const meters = (text: string) => [...text.matchAll(METER)];
 /** The ipython results a request carried, as the provider saw them. */
 const carried = (context: Context) =>
 	context.messages.filter((m): m is ToolResultMessage => m.role === "toolResult").map(resultText);
-
-/** Zeroes assistant usage, so pi's estimate stays unknown after a compaction. */
-const withoutUsage: ExtensionFactory = (pi) => {
-	pi.on("message_end", (event) => {
-		if (event.message.role !== "assistant") return;
-		return { message: { ...event.message, usage: { ...event.message.usage, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 } } };
-	});
-};
 
 test("with the meter on, each Cell result the provider sees ends with one usage line, labelled as the latest available estimate", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ meter: true }) });
@@ -103,4 +94,27 @@ test("the meter is omitted while the estimate is unknown", async () => {
 	await h.session.compact();
 	const [after] = await h.runCells("print('after')");
 	expect(resultText(after!)).toMatch(/^\[c\d+\]\nafter$/);
+});
+
+test("a result ending in an image gets the meter as a text block after the image", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ meter: true }) });
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+	const { requests } = await runTurns(h, [`from rlm.repl import emit\nemit({'image/png': '${png}'})`]);
+	const result = requests.at(-1)!.messages.find((m): m is ToolResultMessage => m.role === "toolResult")!;
+	const types = result.content.map((block) => block.type);
+	expect(types.indexOf("image")).toBeGreaterThanOrEqual(0);
+	expect(types.at(-1)).toBe("text");
+	expect(types.lastIndexOf("image")).toBeLessThan(types.length - 1);
+	const last = result.content.at(-1)!;
+	expect(last.type === "text" && meters(last.text)).toHaveLength(1);
+	expect(meters(resultText(result))).toHaveLength(1);
+});
+
+test("a meter pi's settings cannot produce is left out, and the result keeps its Cell tag", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ meter: true }) });
+	h.session.settingsManager.applyOverrides({ compaction: { enabled: true, reserveTokens: -1 } });
+	// Pi then rejects the settings itself when it checks compaction after the run; the stored result is what matters.
+	await expect(h.runCells("print('a')")).rejects.toThrow("Invalid compaction.reserveTokens setting");
+	const result = h.session.messages.findLast((m): m is ToolResultMessage => m.role === "toolResult");
+	expect(resultText(result!)).toBe("[c1]\na");
 });

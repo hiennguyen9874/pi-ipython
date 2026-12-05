@@ -206,9 +206,9 @@ export default function piIpython(pi: ExtensionAPI): void {
 			},
 			answerHostRequest: (data, ctx, signal, toolCallId) => {
 				if (data.type === PI_CONTEXT_USAGE_REQUEST) {
-					const { enabled, noticeThreshold } = config.contextManagement;
+					const { enabled } = config.contextManagement;
 					if (!enabled) throw new Error(CONTEXT_OFF_ERROR);
-					const snapshot = contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, noticeThreshold);
+					const snapshot = readContextSnapshot(ctx);
 					contextPressure.observe(snapshot, latestCompactionId(ctx.sessionManager));
 					return Promise.resolve(snapshot);
 				}
@@ -364,15 +364,24 @@ export default function piIpython(pi: ExtensionAPI): void {
 		}, { after: config.systemPrompt.ipythonAfter, before: config.systemPrompt.ipythonBefore });
 		return { systemPrompt, ...(message ? { message } : {}) };
 	});
+	/** What `pi.context.usage()` reports, as pi stands now. */
+	const readContextSnapshot = (ctx: ExtensionContext) =>
+		contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, config.contextManagement.noticeThreshold);
 	// Cell tags go on every finalized ipython result before pi stores it, including the errors pi makes without running
 	// the tool (invalid arguments, blocked or aborted before the Cell started). New content only (ADR 0009).
 	// The per-Cell meter ends the same results with the latest available estimate, which does not count the result itself.
 	pi.on("message_end", (event, ctx) => {
-		const { enabled, collapse, meter, noticeThreshold } = config.contextManagement;
+		const { enabled, collapse, meter } = config.contextManagement;
 		const { message } = event;
 		if (!enabled || message.role !== "toolResult" || message.toolName !== IPYTHON_TOOL_NAME) return;
 		let result = collapse ? cellTags.tag(message, ctx.sessionManager.getEntries()) : message;
-		const line = meter ? meterLine(contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, noticeThreshold)) : undefined;
+		// A meter that cannot be computed (pi rejects the settings) is left out; it never costs the result its tag.
+		let line: string | undefined;
+		try {
+			line = meter ? meterLine(readContextSnapshot(ctx)) : undefined;
+		} catch {
+			line = undefined;
+		}
 		if (line !== undefined) result = withMeter(result, line);
 		return result === message ? undefined : { message: result };
 	});
@@ -389,12 +398,12 @@ export default function piIpython(pi: ExtensionAPI): void {
 		})];
 		unsavedAnchors.clear();
 		const withEntries = () => entries.length === event.entries.length ? undefined : { entries };
-		const { enabled, collapse, noticeThreshold } = config.contextManagement;
+		const { enabled, collapse } = config.contextManagement;
 		if (!enabled || event.outcome !== "completed") return withEntries();
 		const result = staged && event.toolResults.find((r) => r.toolCallId === staged.toolCallId);
 		// A Collapse is checked again against the projection as it now stands, earlier handlers' drafts included.
 		if (staged && result && !result.isError && collapse) entries.push(...commitCollapse(staged, event.context.contextEntries, ctx));
-		const snapshot = contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, noticeThreshold);
+		const snapshot = readContextSnapshot(ctx);
 		const content = contextPressure.noticeAtTurnEnd(snapshot, latestCompactionId(ctx.sessionManager), collapse);
 		if (content !== undefined) entries.push({ type: "custom_message", customType: CONTEXT_PRESSURE_TYPE, content, display: false });
 		return withEntries();
