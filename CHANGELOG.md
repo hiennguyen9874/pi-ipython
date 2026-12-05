@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Experimental `outline(path)` (#69): add `tree-sitter-language-pack` to `python.packages` and every Kernel binds `outline`, which returns a source file's line count, imports, constants, types, classes with methods, and functions, with signatures and 1-based line ranges. In uv mode the system prompt tells the model to outline a large source file before reading only the lines it needs, and leaves the package out of its package list. Off unless the package is installed.
+
 ## [0.5.1] - 2026-11-29
 
 ### Changed

@@ -37,6 +37,9 @@ export const DEFAULT_PACKAGE_PRELUDE: readonly string[] = [
 /** Labels of the default packages that DEFAULT_PACKAGE_PRELUDE imports, so the prompt does not list them twice. */
 export const PRE_IMPORTED_PACKAGE_LABELS: readonly string[] = DEFAULT_PACKAGES.filter((p) => p.preImported).map((p) => p.label);
 
+/** The optional Kernel package that turns on `outline()`: not a default, added through `python.packages`. */
+export const OUTLINE_PACKAGE = "tree-sitter-language-pack";
+
 /** Only a name prefix, not PEP 508 validation; uv owns requirement parsing. */
 function requirementName(requirement: string): string | undefined {
 	const name = requirement.match(/^([a-z0-9][a-z0-9._-]*)(?=\s*(?:$|[\[<>=!~@;]))/i)?.[1];

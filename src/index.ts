@@ -254,8 +254,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 		if (event.reason === "manual") notices.afterManualCompaction();
 		const current = kernel;
 		if (!current?.isRunning) return;
-		// `pi` and the prelude's names are re-created by the bootstrap, like `bash`, which the runtime already leaves out.
-		const bootstrapNames = new Set(["pi", ...preludeNames(prelude())]);
+		// `pi`, `outline`, and the prelude's names are re-created by the bootstrap, like `bash`, which the runtime already leaves out.
+		const bootstrapNames = new Set(["pi", "outline", ...preludeNames(prelude())]);
 		const listed = await current.listNames(AbortSignal.timeout(STATE_LISTING_TIMEOUT_MS));
 		const names = listed?.filter((name) => !bootstrapNames.has(name)) ?? null;
 		// A failed listing still gets a notice, unless the Kernel stopped meanwhile.

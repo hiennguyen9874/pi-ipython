@@ -10,7 +10,7 @@
 
 import { formatSkillsForPrompt, type Skill } from "@earendil-works/pi-coding-agent";
 import { MAX_MODEL_CALLS_IN_FLIGHT } from "../bridge/model-calls.ts";
-import { DEFAULT_PACKAGE_PRELUDE, PRE_IMPORTED_PACKAGE_LABELS } from "../kernel/packages.ts";
+import { DEFAULT_PACKAGE_PRELUDE, OUTLINE_PACKAGE, PRE_IMPORTED_PACKAGE_LABELS } from "../kernel/packages.ts";
 import { DEFAULT_PRELUDE, preludeNames } from "../kernel/prelude.ts";
 import { SECTION_TAG_NAME } from "./section-tag.ts";
 
@@ -53,11 +53,19 @@ const PI_DESCRIBE_FIRST_LINE = "  - Before first using a tool, call `await pi.de
 
 const ENVIRONMENT_LINE = "- Run each project in its own environment (`uv run`, `.venv/bin/python`, or its documented commands); Kernel packages serve Cells only.";
 
-const CELL_PROMPT = `## Working in Cells
+const CELL_RULES_HEAD = [
+	"## Working in Cells",
+	"",
+	"- Batch steps whose intermediate results you do not need to see. Print just enough: slices, counts, a handle's `.tail()`.",
+];
 
-- Batch steps whose intermediate results you do not need to see. Print just enough: slices, counts, a handle's \`.tail()\`.
-- Edit by replacing a unique match: confirm the old text occurs exactly once first.
-- Keep data in named variables; Python state survives across Cells and compaction, until Kernel replacement.`;
+/** With the Outline package installed (uv mode). */
+const OUTLINE_RULE = "- Before reading a large source file, call `print(outline(path))` for its signatures and 1-based line ranges, then read only the lines you need (`sed -n 'a,bp'`, or `splitlines()[a-1:b]`).";
+
+const CELL_RULES_TAIL = [
+	"- Edit by replacing a unique match: confirm the old text occurs exactly once first.",
+	"- Keep data in named variables; Python state survives across Cells and compaction, until Kernel replacement.",
+];
 
 export interface PromptPrelude {
 	/** Whether the default stdlib prelude runs. */
@@ -110,6 +118,11 @@ function packagesLine(labels: readonly string[], listedImports: boolean): string
 	return `- ${heading}: ${others.join(", ")}. Add one with ${install}`;
 }
 
+/** Whether a Kernel package label names the Outline package. */
+function isOutlinePackage(label: string): boolean {
+	return label.toLowerCase().replace(/[-_.]+/g, "-") === OUTLINE_PACKAGE;
+}
+
 export interface IpythonPromptOptions {
 	/** Without it, the prompt does not mention the prelude. */
 	prelude?: PromptPrelude;
@@ -128,14 +141,18 @@ export function ipythonSection({ prelude, backgroundNotices = false, parallelWor
 		...(parallelWorkPrompt ? PARALLEL_WORK_RULES : []),
 		...(backgroundNotices ? [BACKGROUND_NOTICE_RULE] : []),
 	];
+	// The model calls `outline()` rather than importing its package, so the package is not listed.
+	const outline = packageLabels?.some(isOutlinePackage) ?? false;
+	const listedLabels = packageLabels?.filter((label) => !isOutlinePackage(label));
 	const environment = [
 		"## Python environments",
 		"",
 		ENVIRONMENT_LINE,
 		...(prelude ? preludeLines(prelude) : []),
-		...(packageLabels ? [packagesLine(packageLabels, listsPackageImports(prelude))] : []),
+		...(listedLabels ? [packagesLine(listedLabels, listsPackageImports(prelude))] : []),
 	];
-	return [shell.join("\n"), environment.join("\n"), CELL_PROMPT].join("\n\n");
+	const cells = [...CELL_RULES_HEAD, ...(outline ? [OUTLINE_RULE] : []), ...CELL_RULES_TAIL];
+	return [shell.join("\n"), environment.join("\n"), cells.join("\n")].join("\n\n");
 }
 
 /**

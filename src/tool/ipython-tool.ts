@@ -37,7 +37,13 @@ export const IPYTHON_TOOL_NAME = "ipython";
 /** The repo-owned `pi` module (Bridged calls), loaded from its file so the vendored runtime stays unchanged. */
 const PI_MODULE_PATH = fileURLToPath(new URL("../bridge/pi.py", import.meta.url));
 
-/** Run once in every new Kernel: binds `bash`, `asyncio`, `pi`, and the prelude's names into the namespace. */
+/** The repo-owned Outline module; `outline` is bound only when its optional Kernel package imports. */
+const OUTLINE_MODULE_PATH = fileURLToPath(new URL("../kernel/outline.py", import.meta.url));
+
+/**
+ * Run once in every new Kernel: binds `bash`, `asyncio`, `pi`, `outline` (when its package imports),
+ * and the prelude's names into the namespace.
+ */
 export function kernelBootstrapCode(prelude: readonly string[] = []): string {
 	return [KERNEL_BOOTSTRAP_CODE, preludeCode(prelude)].filter(Boolean).join("\n\n");
 }
@@ -56,6 +62,17 @@ import importlib.util as _pi_ipython_importlib_util
 _pi_ipython_spec = _pi_ipython_importlib_util.spec_from_file_location("pi", ${JSON.stringify(PI_MODULE_PATH)})
 pi = _pi_ipython_importlib_util.module_from_spec(_pi_ipython_spec)
 _pi_ipython_spec.loader.exec_module(pi)
+
+try:
+    import tree_sitter_language_pack as _pi_ipython_tslp
+except Exception:
+    pass
+else:
+    del _pi_ipython_tslp
+    _pi_ipython_spec = _pi_ipython_importlib_util.spec_from_file_location("_pi_ipython_outline", ${JSON.stringify(OUTLINE_MODULE_PATH)})
+    _pi_ipython_outline = _pi_ipython_importlib_util.module_from_spec(_pi_ipython_spec)
+    _pi_ipython_spec.loader.exec_module(_pi_ipython_outline)
+    outline = _pi_ipython_outline.outline
 `.trim();
 
 // Busy-Kernel choice, from Unharnessed's pre-Rust host (core/tools/ipython.ts).

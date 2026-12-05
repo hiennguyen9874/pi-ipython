@@ -98,6 +98,7 @@ You are a coding assistant running inside pi, ...   (pi's opening text)
 | Rules for parallel work and waiting, and the concurrent Bridged calls hint in the tool description | `parallelWorkPrompt` is not `false` |
 | The ready-made imports | `prelude.prompt` is not `false` |
 | The Kernel packages, minus the pre-imported ones, and the command to install more | `python.source` is `"uv"` |
+| The rule to call `outline(path)` before reading a large source file | `python.source` is `"uv"` and `tree-sitter-language-pack` is in `python.packages` (see [Outline](#outline-experimental)) |
 | The rule about `[bash-done …]` notices | TUI and RPC modes, and `backgroundNotices` is not `false` |
 
 pi-ipython places `<ipython>` before `<docs>`. If the prompt has no `<docs>`, `<ipython>` goes before the first section present among `<addendum>`, `<project_context>`, `<skills>`, and `<cwd>`. If none of them is present, it goes at the end. To change the placement, set `systemPrompt.ipythonAfter` and `systemPrompt.ipythonBefore`.
@@ -130,6 +131,21 @@ The uv environment comes with these packages: requests, httpx, pyyaml, tomli, py
 - **Each package list gets its own environment** in `~/.pi/agent/pi-ipython/kernel-venv-<version>-<hash>`. The hash covers the full package set, and an empty set has no hash. Projects with different lists don't rebuild each other's environments. `PI_IPYTHON_VENV_DIR` replaces the path prefix but not the version or the hash. pi-ipython doesn't clean up old directories yet, including directories from the older, shorter-hash layout.
 - **A failed install** stops the Kernel from starting. The error names `python.packages`.
 - **With `python.source: "project"`**, pi-ipython installs nothing and ignores Kernel packages. It warns you if `python.packages` is set.
+
+### Outline (experimental)
+
+`outline(path)` returns a source file's structure as text: its line count, imports, constants, types, classes with their methods, and functions, each with a signature and a 1-based `[a-b]` line range. The model reads the outline first, then reads only the lines it needs. This is an experiment: it ships on by default only if it measurably saves tokens without lowering task success ([#63](https://github.com/hiennguyen9874/pi-ipython/issues/63)).
+
+To try it, add the package to your config:
+
+```json
+{ "python": { "packages": ["tree-sitter-language-pack"] } }
+```
+
+- Every Kernel binds `outline` when `tree-sitter-language-pack` imports, including with `python.source: "project"` if the project venv has it. The system prompt mentions `outline` only in uv mode, and leaves the package out of its package list.
+- It supports the languages the package detects from the file path. Each language's parser downloads on first use (up to 10 seconds) into `~/.cache/tree-sitter-language-pack/`. An unknown language, a failed download, a directory, or a file over 2 MB raises an error that tells the model to read the file instead.
+- A file with syntax errors still gets an outline of what parsed, with a note saying so.
+- What appears depends on the parser: for example, Python module constants and Go types are not listed, and Markdown has no outline.
 
 To pre-import every default package, not just the common ones, add this to your config:
 

@@ -1,0 +1,188 @@
+# Outline: a compact view of a source file's structure (imports, constants, types, functions,
+# and their 1-based line ranges), so the model can read only the lines it needs.
+#
+# Opt-in experiment (#69): the Kernel bootstrap binds `outline` only when the optional Kernel
+# package `tree-sitter-language-pack` imports. The output format follows maki's `index` tool
+# (references/maki/plugins/index), built on the language pack's `process()` instead of
+# per-language extractors.
+
+from __future__ import annotations
+
+import os
+import re
+from typing import Any
+
+import tree_sitter_language_pack as _tslp
+
+__all__ = ["outline"]
+
+MAX_FILE_BYTES = 2 * 1024 * 1024
+DOWNLOAD_TIMEOUT_SECONDS = 10.0
+MAX_SIGNATURE_CHARS = 160
+MAX_LINE_CHARS = 120
+
+# Section order and the structure kinds each section holds.
+_SECTIONS = (
+    ("mod", ("module", "namespace")),
+    ("types", ("struct", "enum", "interface")),
+    ("traits", ("trait",)),
+    ("impls", ("impl",)),
+    ("classes", ("class",)),
+    ("fns", ("function", "method")),
+    ("other", ("other",)),
+)
+# Kinds whose named children (methods, nested types) are listed under them.
+_CONTAINERS = {"module", "namespace", "struct", "enum", "interface", "trait", "impl", "class"}
+# Leading signature lines that are doc comments or attributes, not the declaration.
+_PREAMBLE = re.compile(r"^\s*(//|/\*|\*|#\[|#!\[|--|;;|\(\*)")
+
+
+def outline(path: str | os.PathLike[str]) -> str:
+    """Return the Outline of a source file: line count, then imports, constants, types, and
+    functions with signatures and 1-based inclusive ``[a-b]`` line ranges."""
+    path = os.fspath(path)
+    if os.path.isdir(path):
+        raise IsADirectoryError(f"outline() takes a file, not a directory: {path}")
+    size = os.path.getsize(path)
+    if size > MAX_FILE_BYTES:
+        raise ValueError(
+            f"{path} is too large to outline ({size} bytes, max {MAX_FILE_BYTES}); read the lines you need instead."
+        )
+    language = _tslp.detect_language_from_path(path)
+    if not language:
+        raise ValueError(f"outline() does not support {path}: unknown language. Read the file instead.")
+    try:
+        _tslp.get_language_with_deadline(language, DOWNLOAD_TIMEOUT_SECONDS)
+    except Exception as error:
+        raise RuntimeError(
+            f"outline() could not load the {language} parser ({type(error).__name__}: {error}). Read the file instead."
+        ) from None
+    with open(path, "rb") as file:
+        data = file.read()
+    source = data.decode("utf-8", errors="replace")
+    result = _tslp.process(
+        source,
+        _tslp.ProcessConfig(language=language, structure=True, imports=True, exports=False, symbols=True, diagnostics=True),
+    )
+    return _render(source.encode("utf-8"), _line_count(source), result)
+
+
+def _line_count(source: str) -> int:
+    return len(source.splitlines())
+
+
+def _kind(value: Any) -> str:
+    """Normalise a StructureKind / SymbolKind / severity to a lowercase name (``class_`` -> ``class``)."""
+    text = getattr(value, "name", None) or str(value)
+    return text.rsplit(".", 1)[-1].lower().rstrip("_")
+
+
+def _first(span: Any) -> int:
+    return span.start_line + 1
+
+
+def _last(span: Any) -> int:
+    # A span ending at column 0 ends on the previous line.
+    end = span.end_line + 1
+    if span.end_column == 0 and span.end_line > span.start_line:
+        end -= 1
+    return end
+
+
+def _range(first: int, last: int) -> str:
+    return f"[{first}]" if first == last else f"[{first}-{last}]"
+
+
+def _compact(text: str) -> str:
+    """One line: collapse whitespace and drop the padding a multi-line bracket leaves."""
+    text = " ".join(text.split())
+    text = re.sub(r"([(\[{]) ", r"\1", text)
+    return re.sub(r",? ([)\]}])", r"\1", text)
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _signature(item: Any, source: bytes) -> str:
+    """The declaration up to its body: the parser's signature, else the source before the body."""
+    text = item.signature
+    if not text and item.span is not None:
+        end = item.body_span.start_byte if item.body_span is not None else item.span.end_byte
+        text = source[item.span.start_byte : end].decode("utf-8", errors="replace")
+        if item.body_span is None:
+            text = text.split("\n", 1)[0]
+    lines = [line for line in (text or "").split("\n")]
+    while len(lines) > 1 and (_PREAMBLE.match(lines[0]) or not lines[0].strip()):
+        lines.pop(0)
+    text = _compact(" ".join(lines)).rstrip("{:").rstrip()
+    name = item.name
+    if name and name not in text:
+        text = f"{name} = {text}" if text else name
+    return _clip(text or name or "", MAX_SIGNATURE_CHARS)
+
+
+def _item_lines(item: Any, source: bytes, indent: str) -> list[str]:
+    if not item.name or item.span is None:
+        return []
+    decorators = [f"{indent}{_clip(_compact(d), MAX_LINE_CHARS)}" for d in item.decorators or []]
+    lines = [*decorators, f"{indent}{_signature(item, source)} {_range(_first(item.span), _last(item.span))}"]
+    if _kind(item.kind) in _CONTAINERS:
+        for child in item.children or []:
+            lines.extend(_item_lines(child, source, indent + "  "))
+    return lines
+
+
+def _inside(span: Any, items: list[Any]) -> bool:
+    return any(
+        item.span is not None and item.span.start_byte <= span.start_byte and span.end_byte <= item.span.end_byte
+        for item in items
+    )
+
+
+def _render(source: bytes, line_count: int, result: Any) -> str:
+    out = [f"{line_count} lines"]
+    errors = [d for d in result.diagnostics if _kind(d.severity) == "error"]
+    if errors:
+        first = min(_first(d.span) for d in errors if d.span is not None) if any(d.span for d in errors) else None
+        where = f" (first at line {first})" if first else ""
+        out.append(f"note: the file has syntax errors{where}; entries may be missing or wrong.")
+
+    structure = [item for item in result.structure if item.name and item.span is not None]
+    # Imports inside a function or module (such as a Rust test module's) are not the file's.
+    imports = [i for i in result.imports if i.span is not None and not _inside(i.span, structure)]
+    if imports:
+        lo = min(_first(i.span) for i in imports)
+        hi = max(_last(i.span) for i in imports)
+        out += ["", f"imports: {_range(lo, hi)}"]
+        seen: set[str] = set()
+        for item in imports:
+            text = _clip(_compact(item.source).rstrip(";"), MAX_LINE_CHARS)
+            if text not in seen:
+                seen.add(text)
+                out.append(f"  {text}")
+
+    consts = [
+        s for s in result.symbols
+        if _kind(s.kind) == "constant" and s.span is not None and not _inside(s.span, structure)
+    ]
+    if consts:
+        out += ["", "consts:"]
+        out += [f"  {s.name} {_range(_first(s.span), _last(s.span))}" for s in consts]
+
+    for header, kinds in _SECTIONS:
+        items = [item for item in structure if _kind(item.kind) in kinds]
+        if items:
+            out += ["", f"{header}:"]
+            for item in items:
+                out.extend(_item_lines(item, source, "  "))
+    known = {kind for _, kinds in _SECTIONS for kind in kinds}
+    rest = [item for item in structure if _kind(item.kind) not in known]
+    if rest:
+        out += ["", "other:"]
+        for item in rest:
+            out.extend(_item_lines(item, source, "  "))
+
+    if len(out) == (2 if errors else 1):
+        out.append("No imports, constants, types, or functions found; read the file instead.")
+    return "\n".join(out)
