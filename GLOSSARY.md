@@ -89,9 +89,13 @@ The short label at the start of each **Cell** result that the model uses to name
 _Avoid_: entry ID (that is pi's), event tag
 
 **Per-Cell meter**:
-The optional line at the end of each **Cell** result giving pi's latest token estimate, the context window and pi's compaction trigger; it does not count the result it ends.
+The line at the end of a **Cell** result giving pi's latest token estimate, the context window and pi's compaction trigger, shown on every result or only while the context is past the **Context-pressure notice**'s threshold; it does not count the result it ends.
 _Avoid_: context meter, usage footer
 
 **Context-pressure notice**:
 The one-off message telling the model that its context has grown past a configured size and what it can do to shrink it, including **Collapse** where that is available.
 _Avoid_: context meter, budget warning
+
+**Compacted-Cells notice**:
+The message telling the model, after a compaction, which **Cell tags** that compaction summarized and that their originals can still be read back.
+_Avoid_: recall notice, originals notice, Python-state notice (that one is about Python state)
