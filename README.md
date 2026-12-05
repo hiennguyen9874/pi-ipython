@@ -35,6 +35,10 @@ To approve each Cell before it runs, set `"confirmEachCell": true` in [Configura
 - One approval covers the whole Cell, including its Bridged calls.
 - Print mode has no UI to ask you, so pi refuses every Cell there.
 
+The Kernel and its `bash()` commands get pi's environment variables, including API keys and tokens. pi-ipython doesn't filter them, because tools like `gh` and `npm` need them. If a Cell prints `os.environ`, the values go into the model's context and into any Spill file.
+
+Going back in the conversation, restarting the Kernel, and undoing file changes are three separate actions. `/tree` moves the conversation and asks whether to keep or restart the Kernel. It never restores files, and nothing re-runs the Cells of the branch you move to. To undo file changes, use git. To edit in two sessions at once, give each session its own worktree.
+
 For untrusted work, run pi in a container. Untrusted work includes unfamiliar repositories, prompts or data you don't trust, and code you wouldn't run yourself. See `docs/containerization.md` in pi.
 
 ## Quick start

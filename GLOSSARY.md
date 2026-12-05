@@ -24,6 +24,10 @@ _Avoid_: detached bash, background job, async bash
 The message telling the model that a Background command finished, which can start a turn while the session is idle.
 _Avoid_: bash-done message, wake-up, completion event
 
+**Running-command notice**:
+The one-off message telling the model, when a run that cannot be woken later is about to end, which Background commands are still running and that it should await or kill them before answering.
+_Avoid_: run-end guard, unfinished-command warning, Background-command notice (that is a finished one's)
+
 **Background output**:
 Output with no owning Cell (threads, subprocesses, tasks of finished Cells), reported with the next Cell.
 _Avoid_: unattributed output, orphan output
