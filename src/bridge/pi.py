@@ -228,6 +228,18 @@ async def _send(data: dict[str, Any], ended: Exception) -> dict[str, Any]:
     return await _repl.host_request(data)
 
 
+class ContextRows(list):
+    """The rows ``pi.context.list()`` returns: a list of dicts; ``omitted`` counts newer units the cap left out."""
+
+    def __init__(self, rows: Any = (), omitted: int = 0) -> None:
+        super().__init__(rows)
+        self.omitted = omitted
+
+    def __repr__(self) -> str:
+        text = super().__repr__()
+        return f"{text}  # {self.omitted} newer units not listed" if self.omitted else text
+
+
 class _Context:
     """Your context: how full it is, listing its Cells, collapsing finished ones into a summary, and reading their
     originals back.
@@ -278,17 +290,23 @@ class _Context:
         })
 
 
-    async def list(self) -> list[dict[str, Any]]:
+    async def list(self) -> ContextRows:
         """One row per visible unit of your context, oldest first, as dicts
-        ``{"tag", "start", "end", "collapsed", "chars", "preview"}``: a Cell still visible (``tag`` such as ``"c12"``)
-        or a visible Collapsed span (``tag`` such as ``"c3-c5"``, ``collapsed`` True; its Cells get no rows).
+        ``{"tag", "start", "end", "collapsed", "chars", "preview"}``: a tagged Cell still visible (``tag`` such as
+        ``"c12"``) or a visible Collapsed span (``tag`` such as ``"c3-c5"``, ``collapsed`` True; its Cells get no rows).
+        User messages, notices and untagged Cells get no rows.
 
-        ``start`` and ``end`` are the unit's first and last tags, ready for ``collapse()``. ``chars`` is the text the
-        unit shows you now. ``preview`` is at most 120 characters: the Cell's code and result, or the span's summary.
-        At most the oldest 200 units are returned. Filter the rows in Python and print only what you need.
+        ``start`` and ``end`` are the unit's first and last tags: candidate endpoints for ``collapse()``, which may
+        still refuse a span (see ``help(pi.context.collapse)`` for what a span may hold). ``chars`` is the text the
+        unit shows you now: a span's header plus summary, or a Cell's result plus its call; other Cells and text of
+        the same turn also count toward a Collapse's half-size check. ``preview`` is at most 120 characters: the
+        Cell's code and result, or the span's header tag line and summary.
+        At most the oldest 200 units are returned; ``.omitted`` counts the newer units left out, and the repr
+        says so. Filter the rows in Python and print only what you need.
         Raises ContextError unless ``contextManagement.list`` (which needs ``collapse``) is on.
         """
-        return await _context_call({"type": "pi.context.list"})
+        reply = await _context_call({"type": "pi.context.list"})
+        return ContextRows(reply["rows"], reply["omitted"])
 
 
 context = _Context()

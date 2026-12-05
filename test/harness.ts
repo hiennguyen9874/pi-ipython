@@ -12,6 +12,7 @@ import {
 	fauxProvider,
 	fauxToolCall,
 	getSystemMessageText,
+	type Context,
 	type ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import {
@@ -90,6 +91,50 @@ export interface Harness {
 /** Text the model sees in a tool result. */
 export function resultText(message: ToolResultMessage): string {
 	return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+}
+
+/** What `runTurns` returns. */
+export interface TurnsRun {
+	/** The ipython results of the run, in order (read from stored entries, so collapsed ones are included). */
+	results: ToolResultMessage[];
+	/** The context of every provider request of the prompt, in order; the last follows the last turn. */
+	requests: Context[];
+}
+
+/**
+ * One prompt in which the model takes one turn per item: a Cell, or several Cells called at once in one reply.
+ * `onRequest` sees each request as it is sent, e.g. to serialize it before later turns are added.
+ */
+export async function runTurns(
+	harness: Harness,
+	turns: readonly (string | readonly string[])[],
+	onRequest?: (context: Context) => void,
+): Promise<TurnsRun> {
+	const requests: Context[] = [];
+	const record = (context: Context) => {
+		requests.push(context);
+		onRequest?.(context);
+	};
+	harness.setResponses([
+		...turns.map((turn) => (context: Context) => {
+			record(context);
+			return fauxAssistantMessage(
+				(typeof turn === "string" ? [turn] : turn).map((code) => fauxToolCall("ipython", { code })),
+				{ stopReason: "toolUse" },
+			);
+		}),
+		(context: Context) => {
+			record(context);
+			return fauxAssistantMessage("done");
+		},
+	]);
+	// The projection drops collapsed messages from `session.messages`, so count stored entries instead.
+	const entries = () => harness.session.sessionManager.getEntries();
+	const before = entries().length;
+	await harness.session.prompt("go");
+	const results = entries().slice(before).flatMap((e) =>
+		e.type === "message" && e.message.role === "toolResult" ? [e.message] : []);
+	return { results, requests };
 }
 
 /** Have the model run `code`, abort (Esc) once the file `started` exists, and return the Cell's result. */

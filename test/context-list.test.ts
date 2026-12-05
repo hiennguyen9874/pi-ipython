@@ -1,6 +1,6 @@
-import { type Context, fauxAssistantMessage, fauxToolCall, type ToolResultMessage } from "@earendil-works/pi-ai";
+import type { Context, ToolResultMessage } from "@earendil-works/pi-ai";
 import { afterEach, expect, test } from "vitest";
-import { createHarness, type Harness, type HarnessOptions, resultText, writeConfigs } from "./harness.ts";
+import { createHarness, type Harness, type HarnessOptions, resultText, runTurns, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -22,38 +22,30 @@ const bulky = (label: string) => `print(${JSON.stringify(label)} * 2000)`;
 const collapse = (start: string, end: string, summary: string) =>
 	`print(await pi.context.collapse(${JSON.stringify(start)}, ${JSON.stringify(end)}, ${JSON.stringify(summary)}))`;
 
-const LIST = "import json\nprint(json.dumps(await pi.context.list()))";
+const LIST = "import json\nrows = await pi.context.list()\nprint(json.dumps({'rows': rows, 'omitted': rows.omitted}))";
 const tryList = "try:\n    await pi.context.list()\nexcept pi.ContextError as e:\n    print('ContextError:', e)";
 
 interface Row { tag: string; start: string; end: string; collapsed: boolean; chars: number; preview: string }
 
-/** One prompt in which the model runs one Cell per turn; returns the ipython results and every request's messages. */
-async function run(harness: Harness, ...codes: string[]): Promise<{ results: ToolResultMessage[]; requests: string[] }> {
+/** One prompt with one turn per item (a Cell, or several Cells in one reply); returns the ipython results and requests. */
+async function run(harness: Harness, ...turns: (string | string[])[]): Promise<{ results: ToolResultMessage[]; requests: string[] }> {
 	const requests: string[] = [];
 	/** The request as sent (system prompt, messages, tools); providers do not receive timestamps. */
 	const record = (context: Context) => requests.push(JSON.stringify(context, (key, value) =>
 		["timestamp", "durationMs", "api"].includes(key) ? undefined : value).replace(/tool:\d+:\w+/g, "tool").replaceAll(harness.cwd, "<cwd>"));
-	harness.setResponses([
-		...codes.map((code) => (context: Context) => {
-			record(context);
-			return fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" });
-		}),
-		(context: Context) => {
-			record(context);
-			return fauxAssistantMessage("done");
-		},
-	]);
-	const before = harness.session.sessionManager.getEntries().length;
-	await harness.session.prompt("go");
-	const results = harness.session.sessionManager.getEntries().slice(before).flatMap((e) =>
-		e.type === "message" && e.message.role === "toolResult" ? [e.message] : []);
+	const { results } = await runTurns(harness, turns, record);
 	return { results, requests };
 }
 
-async function list(harness: Harness): Promise<Row[]> {
+async function listReply(harness: Harness): Promise<{ rows: Row[]; omitted: number }> {
 	const { results } = await run(harness, LIST);
-	return JSON.parse(untagged(results[0]!)) as Row[];
+	return JSON.parse(untagged(results[0]!)) as { rows: Row[]; omitted: number };
 }
+
+const list = async (harness: Harness): Promise<Row[]> => (await listReply(harness)).rows;
+
+/** A UTF-16 surrogate without its partner: what cutting inside an emoji leaves. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 test("list() returns one bounded row per visible Cell and per visible Collapsed span, flattened after a nested Collapse", async () => {
 	h = await harness();
@@ -77,7 +69,7 @@ test("list() returns one bounded row per visible Cell and per visible Collapsed 
 		["c1-c2", "c1", "c2", true], ["c3", "c3", "c3", false], ["c4", "c4", "c4", false],
 		["c5", "c5", "c5", false], ["c6", "c6", "c6", false],
 	]);
-	expect(after[0]!.preview).toBe("Printed x and y lines; a = 1.");
+	expect(after[0]!.preview).toBe("[collapsed c1-c2] Printed x and y lines; a = 1.");
 	expect(after[0]!.chars).toBeLessThan(500);
 
 	// A nested Collapse whose start falls inside the earlier span widens to it and flattens into one row.
@@ -87,21 +79,53 @@ test("list() returns one bounded row per visible Cell and per visible Collapsed 
 	expect(flattened.map((r) => [r.tag, r.collapsed])).toEqual([
 		["c1-c3", true], ["c4", false], ["c5", false], ["c6", false], ["c7", false], ["c8", false],
 	]);
-	expect(flattened[0]!.preview).toBe("x, y and z lines; a = 1.");
+	expect(flattened[0]!.preview).toBe("[collapsed c1-c3] x, y and z lines; a = 1.");
 });
 
-test("the list and each preview stay bounded on a long session", async () => {
+test("the list and each preview stay bounded on a long session of parallel Cells, with code and result paired", async () => {
 	h = await harness();
-	// One turn of many parallel Cells, one of them with long code and long output.
+	// 22 replies of 10 parallel Cells each; the first Cell has long code and long output.
 	const long = `# ${"c".repeat(500)}\nprint("o" * 5000)`;
-	await h.runCells(long, ...Array.from({ length: 219 }, (_, i) => `print(${i})`));
-	const rows = await list(h);
+	const codes = [long, ...Array.from({ length: 219 }, (_, i) => `print(${i + 1})`)];
+	await run(h, ...Array.from({ length: 22 }, (_, t) => codes.slice(t * 10, t * 10 + 10)));
+	const { rows, omitted } = await listReply(h);
 	expect(rows).toHaveLength(200);
-	expect(rows[0]!.tag).toBe("c1");
-	expect(rows.at(-1)!.tag).toBe("c200");
+	expect(omitted).toBe(20);
+	expect(new Set(rows.map((r) => r.tag)).size).toBe(200);
 	expect(rows[0]!.preview.length).toBe(120);
-	expect(rows[0]!.preview).toContain("…");
+	expect(rows[0]!.preview).toMatch(/^# c+… -> o+…$/);
+	// Every other row pairs a Cell's code with its own result, and the oldest 200 Cells are the ones listed.
+	const listed = rows.slice(1).map((r) => {
+		const m = /^print\((\d+)\) -> (\d+)$/.exec(r.preview);
+		expect(m?.[1]).toBe(m?.[2]);
+		return Number(m![1]);
+	});
+	expect(listed.sort((x, y) => x - y)).toEqual(Array.from({ length: 199 }, (_, i) => i + 1));
 	for (const row of rows) expect(row.preview.length).toBeLessThanOrEqual(120);
+
+	const [shown] = (await run(h, "print(repr(await pi.context.list())[-40:])")).results;
+	expect(untagged(shown!)).toMatch(/\]  # 21 newer units not listed\n?$/);
+});
+
+test("previews never split an emoji", async () => {
+	h = await harness();
+	// The code cut (60) and the result cut (120) both land inside an emoji, and so does the cut of the whole preview.
+	await run(h, `ss="${"😀".repeat(40)}"\nprint(ss * 3)`);
+	const [row] = await list(h);
+	expect(row!.preview).toMatch(/^ss="(😀)+… -> (😀)+…$/u);
+	expect(row!.preview.length).toBeLessThanOrEqual(120);
+	expect(row!.preview).not.toMatch(LONE_SURROGATE);
+});
+
+test("Cells without a tag get no rows", async () => {
+	h = await harness({ setup: config({ enabled: false }) });
+	await run(h, "print('before tags')");
+	const saved = h.fileEntries();
+	await h.dispose();
+	h = await harness({ entries: saved, sessionStartEvent: { type: "session_start", reason: "resume" } });
+	await run(h, "print('tagged')");
+	const rows = await list(h);
+	expect(rows.map((r) => r.preview)).toEqual(["print('tagged') -> tagged"]);
 });
 
 test("list on with collapse off is reported as a config warning and list() raises", async () => {
@@ -113,6 +137,29 @@ test("list on with collapse off is reported as a config warning and list() raise
 		type: "warning",
 	});
 	expect(resultText(result!)).toBe("ContextError: Collapse is turned off (contextManagement.collapse: false)");
+});
+
+test("list is off by default", async () => {
+	h = await harness({ setup: (dirs) => writeConfigs(dirs, { contextManagement: { enabled: true } }) });
+	const [result] = await h.runCells(tryList);
+	expect(untagged(result!)).toBe("ContextError: pi.context.list() is turned off (contextManagement.list: false)");
+});
+
+test("calling list() without printing its rows leaves requests unchanged", async () => {
+	const called = "rows = await pi.context.list()";
+	const capture = async (code: string) => {
+		h = await harness();
+		const { requests } = await run(h, "a = 1", bulky("x"), code, "print(a)");
+		await h.dispose();
+		h = undefined;
+		// The faux provider's usage counts the code's length; providers are not sent it.
+		return requests.map((r) => JSON.stringify(JSON.parse(r.replaceAll(JSON.stringify(code).slice(1, -1), "<code>")),
+			(key, value) => key === "usage" ? undefined : value));
+	};
+	const listed = await capture(called);
+	const unlisted = await capture("rows = None");
+	expect(listed).toHaveLength(5);
+	expect(listed).toEqual(unlisted);
 });
 
 test("with list off, list() raises, and the switch leaves requests unchanged", async () => {

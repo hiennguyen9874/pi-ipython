@@ -11,7 +11,7 @@ import {
 import type { FileEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test, vi } from "vitest";
 import { COLLAPSE_COMMIT_TYPE } from "../src/session/originals.ts";
-import { createHarness, type Harness, type HarnessOptions, resultText, writeConfigs } from "./harness.ts";
+import { createHarness, type Harness, type HarnessOptions, resultText, runTurns, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -50,26 +50,9 @@ interface Run {
  * the last turn is captured.
  */
 async function run(harness: Harness, ...turns: (string | string[])[]): Promise<Run> {
-	const requests: Message[][] = [];
-	harness.setResponses([
-		...turns.map((turn) => (context: Context) => {
-			requests.push(context.messages);
-			return fauxAssistantMessage(
-				(typeof turn === "string" ? [turn] : turn).map((code) => fauxToolCall("ipython", { code })),
-				{ stopReason: "toolUse" },
-			);
-		}),
-		(context: Context) => {
-			requests.push(context.messages);
-			return fauxAssistantMessage("done");
-		},
-	]);
-	// The projection drops collapsed messages from `session.messages`, so count stored entries instead.
-	const before = entries(harness).length;
-	await harness.session.prompt("go");
-	const results = entries(harness).slice(before).flatMap((e) =>
-		e.type === "message" && e.message.role === "toolResult" ? [e.message] : []);
-	return { results, next: requests.at(-1)!, requests };
+	const { results, requests } = await runTurns(harness, turns);
+	const messages = requests.map((context) => context.messages);
+	return { results, next: messages.at(-1)!, requests: messages };
 }
 
 const edits = (harness: Harness) => entries(harness).filter((e) => e.type === "context_edit");

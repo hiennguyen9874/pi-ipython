@@ -287,7 +287,10 @@ function visibleChars(message: AgentMessage): number {
 
 export const PI_CONTEXT_LIST_REQUEST = "pi.context.list";
 export const LIST_OFF_ERROR = "pi.context.list() is turned off (contextManagement.list: false)";
-/** At most this many rows, the oldest visible units first: newer ones are the end of the model's context anyway. */
+/**
+ * At most this many rows, the oldest visible units first: those are the likeliest to be collapsed, and newer ones are
+ * the end of the model's context anyway. The reply says how many were left out.
+ */
 export const LIST_MAX_ROWS = 200;
 /** Each row's preview is at most this many characters. */
 export const LIST_PREVIEW_CHARS = 120;
@@ -295,21 +298,37 @@ const CODE_PREVIEW_CHARS = 60;
 
 /** One visible unit of the projection, as `pi.context.list()` returns it. */
 export interface ListRow {
-	/** `c12` for a Cell; the tag range (`c3-c5`) for a Collapsed span. */
+	/** `c12` for a Cell; the span's tags with runs folded (`c3-c5`, or `c3-c4, c7` across gaps) for a Collapsed span. */
 	tag: string;
-	/** The span's first and last tags, ready for `collapse()`; both equal `tag` for a Cell. */
+	/**
+	 * The unit's first and last tags: candidate endpoints for `collapse()`, which still checks the span and may refuse
+	 * it (e.g. a turn with a State-loss notice). Both equal `tag` for a Cell.
+	 */
 	start: string;
 	end: string;
 	collapsed: boolean;
-	/** Characters of text the unit shows the model now. */
+	/**
+	 * Characters of text the unit shows the model now: a span's header plus summary, or a Cell's result plus its own
+	 * call. Only part of a turn's Collapse budget: other Cells of the turn and its text count too.
+	 */
 	chars: number;
 	preview: string;
 }
 
-/** `text` on one line, cut to `max` characters with an ellipsis. */
+/** What `pi.context.list()` replies: the rows, and how many newer units the row cap left out. */
+export interface ListReply {
+	rows: ListRow[];
+	omitted: number;
+}
+
+/** `text` on one line, cut to `max` characters with an ellipsis; never splits a surrogate pair. */
 function clip(text: string, max: number): string {
 	const line = text.replace(/\s+/g, " ").trim();
-	return line.length <= max ? line : `${line.slice(0, max - 1)}…`;
+	if (line.length <= max) return line;
+	let cut = max - 1;
+	const last = line.charCodeAt(cut - 1);
+	if (last >= 0xd800 && last <= 0xdbff) cut--;
+	return `${line.slice(0, cut)}…`;
 }
 
 /** A Cell result's text as the model sees it, without its tag line; images are named. */
@@ -319,24 +338,26 @@ function resultPreviewText(result: ToolResultMessage): string {
 }
 
 /**
- * The visible units of the projection as bounded rows: one per Cell still visible, and one per visible Collapsed span
- * (its Cells get no rows of their own). Other messages (user messages, notices) are not Cells and get no row.
+ * The visible units of the projection as bounded rows: one per tagged Cell still visible, and one per visible
+ * Collapsed span (its Cells get no rows of their own). Other messages (user messages, notices) are not Cells and get no
+ * row, and neither do Cells without a tag (run while Collapse was off), which no Collapse can name.
  */
 export function listRows(
 	{ branch, projection, toolName }: Pick<CheckInput, "branch" | "projection" | "toolName">,
-): ListRow[] {
+): ListReply {
 	const records = collapseRecords(branch);
 	const rows: ListRow[] = [];
 	for (const unit of units(projection, records, toolName, undefined)) {
 		if (unit.kind === "collapsed") {
 			const record = records.get(unit.items[0]!.entry.id)!;
-			const header = `${collapseHeader(unit.tags)}\n\n`;
-			const summary = record.text.startsWith(header) ? record.text.slice(header.length) : record.text;
-			const start = `c${unit.tags[0]}`;
-			const end = `c${unit.tags.at(-1)}`;
+			// The header's tag line, then the summary; the header's fixed how-to line would only crowd the summary out.
+			const header = collapseHeader(unit.tags);
+			const preview = record.text.startsWith(`${header}\n\n`)
+				? `${header.split("\n")[0]} ${record.text.slice(header.length + 2)}`
+				: record.text;
 			rows.push({
-				tag: start === end ? start : `${start}-${end}`, start, end, collapsed: true,
-				chars: visibleChars(unit.items[0]!.message), preview: clip(summary, LIST_PREVIEW_CHARS),
+				tag: formatTags(unit.tags), start: `c${unit.tags[0]}`, end: `c${unit.tags.at(-1)}`, collapsed: true,
+				chars: visibleChars(unit.items[0]!.message), preview: clip(preview, LIST_PREVIEW_CHARS),
 			});
 			continue;
 		}
@@ -358,9 +379,8 @@ export function listRows(
 				preview: clip(`${codePreview} -> ${clip(result, LIST_PREVIEW_CHARS)}`, LIST_PREVIEW_CHARS),
 			});
 		}
-		if (rows.length >= LIST_MAX_ROWS) break;
 	}
-	return rows.slice(0, LIST_MAX_ROWS);
+	return { rows: rows.slice(0, LIST_MAX_ROWS), omitted: Math.max(0, rows.length - LIST_MAX_ROWS) };
 }
 
 /** What `collapse()` returns to the Cell. */
