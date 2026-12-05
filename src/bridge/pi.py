@@ -229,7 +229,8 @@ async def _send(data: dict[str, Any], ended: Exception) -> dict[str, Any]:
 
 
 class _Context:
-    """Your context: how full it is, collapsing finished Cells into a summary, and reading their originals back.
+    """Your context: how full it is, listing its Cells, collapsing finished ones into a summary, and reading their
+    originals back.
     Async only; every call raises ContextError when the feature is turned off, except ``original`` while the branch
     carries a committed Collapse."""
 
@@ -275,6 +276,19 @@ class _Context:
             "end": _tag_arg(end_tag),
             "summary": summary if isinstance(summary, str) else None,
         })
+
+
+    async def list(self) -> list[dict[str, Any]]:
+        """One row per visible unit of your context, oldest first, as dicts
+        ``{"tag", "start", "end", "collapsed", "chars", "preview"}``: a Cell still visible (``tag`` such as ``"c12"``)
+        or a visible Collapsed span (``tag`` such as ``"c3-c5"``, ``collapsed`` True; its Cells get no rows).
+
+        ``start`` and ``end`` are the unit's first and last tags, ready for ``collapse()``. ``chars`` is the text the
+        unit shows you now. ``preview`` is at most 120 characters: the Cell's code and result, or the span's summary.
+        At most the oldest 200 units are returned. Filter the rows in Python and print only what you need.
+        Raises ContextError unless ``contextManagement.list`` (which needs ``collapse``) is on.
+        """
+        return await _context_call({"type": "pi.context.list"})
 
 
 context = _Context()

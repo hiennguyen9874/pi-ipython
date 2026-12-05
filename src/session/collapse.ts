@@ -285,6 +285,84 @@ function visibleChars(message: AgentMessage): number {
 		: 0), 0);
 }
 
+export const PI_CONTEXT_LIST_REQUEST = "pi.context.list";
+export const LIST_OFF_ERROR = "pi.context.list() is turned off (contextManagement.list: false)";
+/** At most this many rows, the oldest visible units first: newer ones are the end of the model's context anyway. */
+export const LIST_MAX_ROWS = 200;
+/** Each row's preview is at most this many characters. */
+export const LIST_PREVIEW_CHARS = 120;
+const CODE_PREVIEW_CHARS = 60;
+
+/** One visible unit of the projection, as `pi.context.list()` returns it. */
+export interface ListRow {
+	/** `c12` for a Cell; the tag range (`c3-c5`) for a Collapsed span. */
+	tag: string;
+	/** The span's first and last tags, ready for `collapse()`; both equal `tag` for a Cell. */
+	start: string;
+	end: string;
+	collapsed: boolean;
+	/** Characters of text the unit shows the model now. */
+	chars: number;
+	preview: string;
+}
+
+/** `text` on one line, cut to `max` characters with an ellipsis. */
+function clip(text: string, max: number): string {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length <= max ? line : `${line.slice(0, max - 1)}…`;
+}
+
+/** A Cell result's text as the model sees it, without its tag line; images are named. */
+function resultPreviewText(result: ToolResultMessage): string {
+	const text = result.content.map((block) => block.type === "text" ? block.text : `[image ${block.mimeType}]`).join("\n");
+	return text.replace(/^\[c\d+\]\n?/, "");
+}
+
+/**
+ * The visible units of the projection as bounded rows: one per Cell still visible, and one per visible Collapsed span
+ * (its Cells get no rows of their own). Other messages (user messages, notices) are not Cells and get no row.
+ */
+export function listRows(
+	{ branch, projection, toolName }: Pick<CheckInput, "branch" | "projection" | "toolName">,
+): ListRow[] {
+	const records = collapseRecords(branch);
+	const rows: ListRow[] = [];
+	for (const unit of units(projection, records, toolName, undefined)) {
+		if (unit.kind === "collapsed") {
+			const record = records.get(unit.items[0]!.entry.id)!;
+			const header = `${collapseHeader(unit.tags)}\n\n`;
+			const summary = record.text.startsWith(header) ? record.text.slice(header.length) : record.text;
+			const start = `c${unit.tags[0]}`;
+			const end = `c${unit.tags.at(-1)}`;
+			rows.push({
+				tag: start === end ? start : `${start}-${end}`, start, end, collapsed: true,
+				chars: visibleChars(unit.items[0]!.message), preview: clip(summary, LIST_PREVIEW_CHARS),
+			});
+			continue;
+		}
+		const calls = new Map(unit.items.flatMap(({ message }) => message.role === "assistant"
+			? message.content.flatMap((block) => block.type === "toolCall" ? [[block.id, block] as const] : [])
+			: []));
+		for (const { message } of unit.items) {
+			if (!isResult(message) || message.toolName !== toolName) continue;
+			const n = cellTagOf(message);
+			if (n === undefined) continue;
+			const call = calls.get(message.toolCallId);
+			const code = (call?.arguments as { code?: unknown } | undefined)?.code;
+			const result = `${message.isError ? "error: " : ""}${resultPreviewText(message)}`;
+			const codePreview = clip(typeof code === "string" ? code : "(code not visible)", CODE_PREVIEW_CHARS);
+			const tag = `c${n}`;
+			rows.push({
+				tag, start: tag, end: tag, collapsed: false,
+				chars: visibleChars(message) + (call ? call.name.length + JSON.stringify(call.arguments).length : 0),
+				preview: clip(`${codePreview} -> ${clip(result, LIST_PREVIEW_CHARS)}`, LIST_PREVIEW_CHARS),
+			});
+		}
+		if (rows.length >= LIST_MAX_ROWS) break;
+	}
+	return rows.slice(0, LIST_MAX_ROWS);
+}
+
 /** What `collapse()` returns to the Cell. */
 export function collapseReceipt(span: CheckedSpan): string {
 	const widened = span.widened.length > 0 ? ` Widened: ${span.widened.join("; ")}.` : "";

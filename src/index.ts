@@ -38,8 +38,11 @@ import {
 	collapseFailedNotice,
 	collapseReceipt,
 	CollapseError,
+	LIST_OFF_ERROR,
+	listRows,
 	parseCollapseTags,
 	PI_CONTEXT_COLLAPSE_REQUEST,
+	PI_CONTEXT_LIST_REQUEST,
 	type StagedCollapse,
 } from "./session/collapse.ts";
 import {
@@ -215,6 +218,15 @@ export default function piIpython(pi: ExtensionAPI): void {
 					const n = parseCellTag(data.tag);
 					if (n === undefined) throw new Error(`Invalid Cell tag ${JSON.stringify(data.tag)}: expected a tag such as "c12"`);
 					return Promise.resolve(readOriginal(branch, n, IPYTHON_TOOL_NAME));
+				}
+				if (data.type === PI_CONTEXT_LIST_REQUEST) {
+					const { enabled, collapse, list } = config.contextManagement;
+					if (!(enabled && collapse && list)) throw new Error(!enabled ? CONTEXT_OFF_ERROR : !collapse ? COLLAPSE_OFF_ERROR : LIST_OFF_ERROR);
+					return Promise.resolve(listRows({
+						branch: ctx.sessionManager.getBranch(),
+						projection: ctx.sessionManager.buildSessionProjection().entries,
+						toolName: IPYTHON_TOOL_NAME,
+					}));
 				}
 				if (data.type === PI_CONTEXT_COLLAPSE_REQUEST) {
 					const { enabled, collapse } = config.contextManagement;
