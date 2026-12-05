@@ -1,10 +1,10 @@
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type Context, fauxAssistantMessage, fauxToolCall, type ToolResultMessage } from "@earendil-works/pi-ai";
+import type { ExtensionFactory, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test } from "vitest";
 import { STATE_LOST_NOTICE } from "../src/index.ts";
-import { createHarness, type Harness, type HarnessOptions, resultText, writeConfigs } from "./harness.ts";
+import { createHarness, type Harness, type HarnessOptions, resultText, runAndAbort, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -67,27 +67,45 @@ test.skipIf(process.platform === "win32")("an aborted Cell's result starts with 
 	h = await createHarness({ setup: config() });
 	await h.runCells("1");
 	const started = join(h.cwd, "started");
+	const aborted = await runAndAbort(h, `open(${JSON.stringify(started)}, "w").close()\nwhile True:\n    pass`, started);
+	expect(resultText(aborted)).toMatch(/^\[c2\]\n[\s\S]*\[Cell aborted\]/);
+	const seen = await seenResults(h);
+	expect(tags(seen)).toEqual([1, 2]);
+	expect(resultText(seen[1]!)).toMatch(/\[Cell aborted\]/);
+});
+
+/** Blocks every ipython call whose code is `blocked`, before the Cell runs. */
+const blocker: ExtensionFactory = (pi) => {
+	pi.on("tool_call", (event) => event.toolName === "ipython" && (event.input as { code?: string }).code === "blocked"
+		? { block: true, reason: "blocked by policy" }
+		: undefined);
+};
+
+test("results pi makes without running the Cell start with a Cell tag too", async () => {
+	h = await createHarness({ setup: config(), extensions: [blocker] });
 	h.setResponses([
-		fauxAssistantMessage(fauxToolCall("ipython", { code: `open(${JSON.stringify(started)}, "w").close()\nwhile True:\n    pass` }), { stopReason: "toolUse" }),
+		fauxAssistantMessage(fauxToolCall("ipython", {}), { stopReason: "toolUse" }),
+		fauxAssistantMessage(fauxToolCall("ipython", { code: "blocked" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage(fauxToolCall("ipython", { code: "1" }), { stopReason: "toolUse" }),
 		fauxAssistantMessage("done"),
 	]);
-	const before = h.session.messages.length;
-	const run = h.session.prompt("run it");
-	const deadline = Date.now() + 10_000;
-	while (!existsSync(started)) {
-		if (Date.now() > deadline) throw new Error("Cell did not start");
-		await sleep(20);
-	}
-	await h.session.abort();
-	await run;
-	const aborted = h.session.messages.slice(before).find((m): m is ToolResultMessage => m.role === "toolResult")!;
-	expect(resultText(aborted)).toMatch(/^\[c2\]\n[\s\S]*\[Cell aborted\]/);
+	await h.session.prompt("go");
+	const seen = await seenResults(h);
+	expect(tags(seen)).toEqual([1, 2, 3]);
+	expect(seen[0]!.isError).toBe(true);
+	expect(resultText(seen[1]!)).toBe("[c2]\nblocked by policy");
+	expect(resultText(seen[2]!)).toBe("[c3]\n1");
 });
+
+/** The tag numbers in the details of the session's ipython results, in file order. */
+const storedTags = (entries: SessionEntry[]) => entries.flatMap((e) =>
+	e.type === "message" && e.message.role === "toolResult" ? [(e.message.details as { cellTag?: number }).cellTag] : []);
 
 test("numbering continues after resuming the session from its file entries", async () => {
 	h = await createHarness({ setup: config() });
 	expect(tags(await h.runCells("1", "2"))).toEqual([1, 2]);
 	const entries = h.fileEntries();
+	expect(storedTags(entries as SessionEntry[])).toEqual([1, 2]);
 	await h.dispose();
 
 	h = await createHarness({ setup: config(), entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
@@ -98,11 +116,31 @@ test("numbering continues after resuming the session from its file entries", asy
 test("after branch navigation, new Cells get tags no other branch uses", async () => {
 	h = await createHarness({ setup: config() });
 	expect(tags(await h.runCells("1", "2", "3"))).toEqual([1, 2, 3]);
-	const first = h.session.sessionManager.getEntries().find((e) => e.type === "message" && e.message.role === "user")!;
-	expect((await h.session.navigateTree(first.id)).cancelled).toBe(false);
+	const userEntries = () => h!.session.sessionManager.getEntries().filter((e) => e.type === "message" && e.message.role === "user");
+	const branchA = h.session.sessionManager.getLeafId()!;
+	expect((await h.session.navigateTree(userEntries()[0]!.id)).cancelled).toBe(false);
 	expect(tags(await h.runCells("4"))).toEqual([4]);
 	// The new branch carries only its own Cell.
 	expect(tags(await seenResults(h))).toEqual([4]);
+
+	// After a resume (nothing handed out yet by this process), the highest tag sits on the other branch.
+	const entries = h.fileEntries();
+	await h.dispose();
+	h = await createHarness({ setup: config(), entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
+	expect((await h.session.navigateTree(branchA)).cancelled).toBe(false);
+	expect(tags(await h.runCells("5"))).toEqual([5]);
+});
+
+test("text that looks like a Cell tag does not count: only tags pi-ipython stored do", async () => {
+	h = await createHarness({ setup: config({}, { enabled: false }) });
+	await h.runCells("print('[c9007199254740992]')", "print('[c99]')");
+	const entries = h.fileEntries();
+	await h.dispose();
+
+	h = await createHarness({ setup: config(), entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
+	const [result] = await h.runCells("print('[c7]')");
+	expect(resultText(result!)).toBe("[c1]\n[c7]");
+	expect(tags(await h.runCells("2"))).toEqual([2]);
 });
 
 test("with the feature off, or with collapse off, Cell results are byte-identical to the current behavior", async () => {

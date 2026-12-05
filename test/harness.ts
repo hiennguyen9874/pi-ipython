@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -90,6 +90,24 @@ export interface Harness {
 /** Text the model sees in a tool result. */
 export function resultText(message: ToolResultMessage): string {
 	return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+}
+
+/** Have the model run `code`, abort (Esc) once the file `started` exists, and return the Cell's result. */
+export async function runAndAbort(harness: Harness, code: string, started: string): Promise<ToolResultMessage> {
+	harness.setResponses([
+		fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
+	]);
+	const before = harness.session.messages.length;
+	const run = harness.session.prompt("run it");
+	const deadline = Date.now() + 10_000;
+	while (!existsSync(started)) {
+		if (Date.now() > deadline) throw new Error("Cell did not start");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+	await harness.session.abort();
+	await run;
+	return harness.session.messages.slice(before).find((m): m is ToolResultMessage => m.role === "toolResult")!;
 }
 
 export function defaultKernelVenv(): string {

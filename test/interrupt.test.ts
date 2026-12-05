@@ -1,10 +1,9 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fauxAssistantMessage, fauxToolCall, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { afterEach, expect, test } from "vitest";
 import { STATE_LOST_NOTICE } from "../src/tool/ipython-tool.ts";
-import { createHarness, type Harness, kernelPids, resultText } from "./harness.ts";
+import { createHarness, type Harness, kernelPids, resultText, runAndAbort } from "./harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -21,24 +20,6 @@ function stubbornCell(dir: string): string {
 		`while not os.path.exists(${JSON.stringify(join(dir, "release"))}):`,
 		"    time.sleep(0.02)",
 	].join("\n");
-}
-
-/** Have the model run `code`, abort (Esc) once `started` exists, and return the Cell's result. */
-async function runAndAbort(harness: Harness, code: string, started: string): Promise<ToolResultMessage> {
-	harness.setResponses([
-		fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" }),
-		fauxAssistantMessage("done"),
-	]);
-	const before = harness.session.messages.length;
-	const run = harness.session.prompt("run it");
-	const deadline = Date.now() + 10_000;
-	while (!existsSync(started)) {
-		if (Date.now() > deadline) throw new Error("Cell did not start");
-		await new Promise((resolve) => setTimeout(resolve, 20));
-	}
-	await harness.session.abort();
-	await run;
-	return harness.session.messages.slice(before).find((m): m is ToolResultMessage => m.role === "toolResult")!;
 }
 
 function withChoice(choose: () => string | undefined) {

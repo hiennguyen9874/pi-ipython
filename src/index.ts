@@ -171,10 +171,6 @@ export default function piIpython(pi: ExtensionAPI): void {
 				const listed = callable && config.piTools.list ? listPiTools(loadout, bridged) : undefined;
 				return [api, ...(listed ? [listed] : [])].join("\n\n");
 			},
-			nextCellTag: (ctx) => {
-				const { enabled, collapse } = config.contextManagement;
-				return enabled && collapse ? cellTags.next(ctx.sessionManager.getEntries(), IPYTHON_TOOL_NAME) : undefined;
-			},
 			startModelCalls: (ctx, signal, onChange) => new CellModelCalls(() => config.modelCalls, ctx, signal, onChange),
 			describeModelCalls: () => {
 				const settings = config.modelCalls;
@@ -262,6 +258,14 @@ export default function piIpython(pi: ExtensionAPI): void {
 			packageLabels,
 		}, { after: config.systemPrompt.ipythonAfter, before: config.systemPrompt.ipythonBefore });
 		return { systemPrompt, ...(message ? { message } : {}) };
+	});
+	// Cell tags go on every finalized ipython result before pi stores it, including the errors pi makes without running
+	// the tool (invalid arguments, blocked or aborted before the Cell started). New content only (ADR 0009).
+	pi.on("message_end", (event, ctx) => {
+		const { enabled, collapse } = config.contextManagement;
+		const { message } = event;
+		if (!enabled || !collapse || message.role !== "toolResult" || message.toolName !== IPYTHON_TOOL_NAME) return;
+		return { message: cellTags.tag(message, ctx.sessionManager.getEntries()) };
 	});
 	// The Context-pressure notice rides on the turn boundary: new content only, appended after the turn's messages.
 	// Pi checks compaction after this handler, so a turn that jumps past the compaction trigger skips the notice.
