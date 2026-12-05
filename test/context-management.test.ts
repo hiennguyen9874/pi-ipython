@@ -164,6 +164,50 @@ test("in a growing session the notice reaches the provider once, before auto-com
 	expect(requests[first - 1]!.messages).not.toContain(NOTICE);
 });
 
+test("by default the notice fires at 0.75 of the compaction trigger on a small window, where 100,000 never fires", async () => {
+	const small = [{ id: "faux-1", contextWindow: 32_000 }];
+	const session = Array.from({ length: 10 }, () => bulky(2500));
+	h = await createHarness({ fauxModels: small, setup: enabled() });
+	autoCompact(h, 2000); // trigger 30,000: the notice fires at 22,500
+	const requests = play(h, session);
+	await h.session.prompt("go");
+	expect(notices(h)).toHaveLength(1);
+	expect((notices(h)[0] as { content: string }).content).toContain("notice threshold 22500,");
+	expectDeliveredBeforeCompaction(h, requests);
+	const [result] = await h.runCells("print((await pi.context.usage())['notice_threshold'])");
+	expect(untagged(result!)).toBe("22500");
+	await h.dispose();
+
+	// The old absolute default is above the trigger on this window.
+	h = await createHarness({ fauxModels: small, setup: enabled({ noticeThreshold: 100_000 }) });
+	autoCompact(h, 2000);
+	play(h, session);
+	await h.session.prompt("go");
+	expect(notices(h)).toEqual([]);
+});
+
+test("a fractional threshold follows the compaction trigger, per-model reserveTokens included, or the window without compaction", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 0.5 }) });
+	const threshold = async () => {
+		const [result] = await h!.runCells("print((await pi.context.usage())['notice_threshold'])");
+		return untagged(result!);
+	};
+	// The harness disables compaction: a fraction of the window.
+	expect(await threshold()).toBe(String(WINDOW / 2));
+	autoCompact(h, 1000);
+	expect(await threshold()).toBe(String((WINDOW - 1000) / 2));
+	autoCompact(h, 1000, { modelOverrides: { "faux/faux-1": { reserveTokens: 2000 } } });
+	expect(await threshold()).toBe(String((WINDOW - 2000) / 2));
+});
+
+test("with compaction disabled a fractional threshold fires at that fraction of the window", async () => {
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 0.4 }) });
+	play(h, [bulky(500), bulky(500), bulky(500), bulky(500)]);
+	await h.session.prompt("go");
+	expect(notices(h)).toHaveLength(1);
+	expect((notices(h)[0] as { content: string }).content).toContain(`notice threshold ${WINDOW * 0.4},`);
+});
+
 test("the notice does not fire when the count is at or above pi's compaction trigger", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 4500 }) });
 	autoCompact(h, 500); // trigger 4500: the count equals it
@@ -387,5 +431,22 @@ test("contextManagement merges global then project, validates values, and ignore
 	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { contextManagement: { enabled: "yes", noticeThreshold: 0, bogus: 1 } }) });
 	const bad = loadConfig(h.cwd, h.agentDir);
 	expect(bad.errors).toHaveLength(3);
-	expect(bad.config.contextManagement).toEqual({ enabled: false, noticeThreshold: 100_000, collapse: true, list: false, meter: false });
+	expect(bad.config.contextManagement).toEqual({ enabled: false, noticeThreshold: 0.75, collapse: true, list: false, meter: false });
+
+	// A fraction strictly between 0 and 1, or a positive integer; anything else falls back to the default.
+	for (const valid of [0.5, 1, 2000]) {
+		await h.dispose();
+		h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { contextManagement: { noticeThreshold: valid } }) });
+		const loaded = loadConfig(h.cwd, h.agentDir);
+		expect(loaded.errors).toEqual([]);
+		expect(loaded.config.contextManagement.noticeThreshold).toBe(valid);
+	}
+	for (const invalid of [-0.5, -100, 1.5, "0.5", null]) {
+		await h.dispose();
+		h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { contextManagement: { noticeThreshold: invalid } }) });
+		const loaded = loadConfig(h.cwd, h.agentDir);
+		expect(loaded.errors).toHaveLength(1);
+		expect(loaded.errors[0]).toContain("contextManagement.noticeThreshold");
+		expect(loaded.config.contextManagement.noticeThreshold).toBe(0.75);
+	}
 });

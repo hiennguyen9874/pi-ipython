@@ -44,8 +44,9 @@ export interface PiIpythonConfig {
 		thinking: ModelThinkingLevel;
 	};
 	/**
-	 * Opt-in context management (ADR 0009): a Context-pressure notice and `pi.context`. `noticeThreshold` is an absolute
-	 * token count. `meter` ends each Cell result with a usage line; `list` needs `collapse`.
+	 * Opt-in context management (ADR 0009): a Context-pressure notice and `pi.context`. `noticeThreshold` is a fraction
+	 * (`0 < x < 1`) of pi's compaction trigger, or an absolute token count (an integer `>= 1`). `meter` ends each Cell
+	 * result with a usage line; `list` needs `collapse`.
 	 */
 	contextManagement: {
 		enabled: boolean;
@@ -56,8 +57,8 @@ export interface PiIpythonConfig {
 	};
 }
 
-/** Default `contextManagement.noticeThreshold`. */
-export const DEFAULT_NOTICE_THRESHOLD = 100_000;
+/** Default `contextManagement.noticeThreshold`: three quarters of pi's compaction trigger. */
+export const DEFAULT_NOTICE_THRESHOLD = 0.75;
 
 /** pi's sections that follow its `<rules>`, in render order: the default `systemPrompt.ipythonBefore`. */
 const DEFAULT_IPYTHON_BEFORE: readonly string[] = ["docs", "addendum", "project_context", "skills", "cwd"];
@@ -141,7 +142,10 @@ const FIELDS: Record<string, { valid: (v: unknown) => boolean; expected: string 
 		expected: `one of ${THINKING_LEVELS.map((level) => JSON.stringify(level)).join(", ")}`,
 	},
 	"contextManagement.enabled": { valid: (v) => typeof v === "boolean", expected: "true or false" },
-	"contextManagement.noticeThreshold": { valid: isPositiveInt, expected: "a positive integer" },
+	"contextManagement.noticeThreshold": {
+		valid: (v) => isPositiveInt(v) || (typeof v === "number" && v > 0 && v < 1),
+		expected: "a fraction between 0 and 1, or a positive integer token count",
+	},
 	"contextManagement.collapse": { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	"contextManagement.list": { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	"contextManagement.meter": { valid: (v) => typeof v === "boolean", expected: "true or false" },

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `contextManagement.noticeThreshold` (#123, part of #109) also accepts a fraction `0 < x < 1` of pi's compaction trigger (`contextWindow - reserveTokens` from pi's effective settings, per-model overrides included; the context window when compaction is off), and its default changes from the absolute 100,000 to `0.75`, so the Context-pressure notice now fires on windows below about 116K too. An integer `>= 1` is still an absolute token count. `pi.context.usage()` reports the effective threshold in tokens as `notice_threshold` (`None` while a fractional threshold's window is unknown, and the notice is skipped then). Any other value is reported and falls back to the default.
+
 ### Added
 
 - Compacted-Cells notice (#125, part of #109): with `contextManagement.enabled` and `collapse` on, after every pi compaction (threshold, overflow or manual `/compact`) that summarized at least one tagged Cell on the active branch, the model gets one `[compacted-cells]` notice naming exactly those tags, folded into runs as `pi.context.list()` folds them (`c1-c40, c43-c57`; gaps are Cells on other branches; Cells inside committed Collapses count), with `c1 … c57 (N Cells)` beyond about 500 characters, and how to read one back with `await pi.context.original(...)`. Sent whether or not a Kernel is running, after the Python-state notice when one is sent. New content only: a deferred one keeps the place where requests first carried it (sharing the Python-state notice's saved anchor, so it survives resume), and no Collapse span may cross it. Not sent with either switch off or when the compaction summarized no tagged Cell; a never-enabled session is unchanged. `original()` keeps working with the switches off while the branch carries one. A notice whose anchor a later compaction summarized, while keeping the notice, follows that compaction's summary (Python-state notices too).

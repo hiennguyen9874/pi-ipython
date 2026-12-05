@@ -252,7 +252,8 @@ class _Context:
         ``tokens`` is pi's estimate of the context, or None while it is unknown (for example right after
         compaction); the estimate does not yet count the running Cell's own output. ``compaction_trigger`` is the
         token count above which pi compacts automatically, or None when auto-compaction is off.
-        ``notice_threshold`` is the count at which the one-off Context-pressure notice fires.
+        ``notice_threshold`` is the token count at which the one-off Context-pressure notice fires, or None while
+        it is a fraction of a context window that is unknown.
         """
         return await _context_call({"type": "pi.context.usage"})
 

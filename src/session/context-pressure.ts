@@ -48,21 +48,27 @@ export interface ContextSnapshot {
 	context_window: number | null;
 	/** Null when compaction is disabled. */
 	compaction_trigger: number | null;
-	notice_threshold: number;
+	/** The count at which the notice fires, in tokens; null while a fractional threshold's window is unknown. */
+	notice_threshold: number | null;
 }
 
-/** What `pi.context.usage()` returns. */
+/**
+ * What `pi.context.usage()` returns. A fractional `noticeThreshold` (`0 < x < 1`) applies to the compaction trigger,
+ * or to the context window when compaction is disabled; an integer is an absolute token count.
+ */
 export function contextSnapshot(
 	usage: ContextUsage | undefined,
 	settings: Settings,
 	model: { provider: string; id: string } | undefined,
 	noticeThreshold: number,
 ): ContextSnapshot {
+	const compaction_trigger = usage ? compactionTrigger(settings, model, usage.contextWindow) : null;
+	const base = compaction_trigger ?? usage?.contextWindow;
 	return {
 		tokens: usage?.tokens ?? null,
 		context_window: usage?.contextWindow ?? null,
-		compaction_trigger: usage ? compactionTrigger(settings, model, usage.contextWindow) : null,
-		notice_threshold: noticeThreshold,
+		compaction_trigger,
+		notice_threshold: noticeThreshold >= 1 ? noticeThreshold : base === undefined ? null : Math.floor(noticeThreshold * base),
 	};
 }
 
@@ -126,19 +132,19 @@ export class ContextPressure {
 			this.compactionId = latestCompactionId;
 			this.armed = true;
 		}
-		if (snapshot.tokens !== null && snapshot.tokens < snapshot.notice_threshold) this.armed = true;
+		if (snapshot.tokens !== null && snapshot.notice_threshold !== null && snapshot.tokens < snapshot.notice_threshold) this.armed = true;
 	}
 
 	/**
 	 * The notice to append at a turn's end, if it should go out now. It never fires when the count is at or above
-	 * pi's compaction trigger (or the context window without compaction), or while the estimate is unknown. With
+	 * pi's compaction trigger (or the context window without compaction), or while the estimate or count is unknown. With
 	 * compaction on, it also skips a notice that would leave the context above the trigger: pi checks compaction
 	 * after the turn, counting the notice, and would compact before the model sees it.
 	 */
 	noticeAtTurnEnd(snapshot: ContextSnapshot, latestCompactionId: string | undefined, collapse = false): string | undefined {
 		this.observe(snapshot, latestCompactionId);
 		const { tokens, context_window, compaction_trigger, notice_threshold } = snapshot;
-		if (!this.armed || tokens === null || context_window === null || tokens < notice_threshold) return undefined;
+		if (!this.armed || tokens === null || context_window === null || notice_threshold === null || tokens < notice_threshold) return undefined;
 		if (notice_threshold >= (compaction_trigger ?? context_window)) return undefined;
 		const content = contextPressureNotice(snapshot, collapse);
 		if (compaction_trigger !== null && tokens + noticeTokens(content) > compaction_trigger) return undefined;
