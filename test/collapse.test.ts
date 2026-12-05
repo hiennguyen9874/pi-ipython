@@ -294,25 +294,62 @@ test("the size check counts text, not images", async () => {
 	await expectRejected(h, tryCollapse('"c1"', '"c1"', "Emitted four tiny PNGs."), /must be at most half of the span c1 as currently visible \(\d+ characters of text\)/);
 });
 
-test("a Collapse whose span an earlier turn_end handler changed under the same entries is not applied", async () => {
-	// Loaded before pi-ipython: on the collapsing turn, it rewrites the first Cell result's content.
+test.each([
+	["rewrites the first Cell result", { content: [{ type: "text" as const, text: "[c1]\nrewritten" }] }, "the span changed after it was staged"],
+	["omits the first Cell result", null, "Cell c1 is not in the visible context, so it cannot start or end a Collapse"],
+])("a Collapse is not applied when an earlier turn_end handler %s", async (_, replacement, reason) => {
+	// Loaded before pi-ipython, so its draft is in the projection pi-ipython checks the staged Collapse against.
+	// (Pi refuses tree navigation while a response is active, so this is how the target goes stale before turn end.)
 	const rewriter: HarnessOptions["extensionsBefore"] = [(pi) => {
 		pi.on("turn_end", (event, ctx) => {
 			const calls = event.message.role === "assistant" ? event.message.content : [];
 			if (!JSON.stringify(calls).includes("pi.context.collapse")) return;
 			const first = ctx.sessionManager.getBranch().find((e) => e.type === "message" && e.message.role === "toolResult")!;
-			return { entries: [...event.entries, { type: "context_edit", targetId: first.id, replacement: { content: [{ type: "text", text: "[c1]\nrewritten" }] } }] };
+			return { entries: [...event.entries, { type: "context_edit", targetId: first.id, replacement }] };
 		});
 	}];
 	h = await harness({ extensionsBefore: rewriter });
-	const { results } = await run(h, bulky("x"), bulky("y"), tryCollapse('"c1"', '"c2"'));
+	const { results, next } = await run(h, bulky("x"), bulky("y"), tryCollapse('"c1"', '"c2"'));
 	expect(untagged(results[2]!)).toMatch(/^Collapse of c1-c2 staged\./);
 	expect(commits(h)).toEqual([]);
 	expect(edits(h)).toHaveLength(1); // the rewriter's only
+	const notice = `[collapse-failed]\n\nYour Collapse of c1-c2 was not applied: ${reason}. The context still carries the span; stage it again if you still want it.`;
 	const failed = entries(h).filter((e) => e.type === "custom_message" && e.customType === "ipython_collapse_failed");
-	expect(failed.map((e) => e.type === "custom_message" && e.content)).toEqual([
-		"[collapse-failed]\n\nYour Collapse of c1-c2 was not applied: the span changed after it was staged. The context still carries the span; stage it again if you still want it.",
+	expect(failed.map((e) => e.type === "custom_message" && e.content)).toEqual([notice]);
+	// The turn ends with the notice, which the next request carries; no header.
+	expect(headers(next)).toEqual([]);
+	expect(JSON.stringify(next)).toContain(JSON.stringify(notice).slice(1, -1));
+	expect(JSON.stringify(next)).toContain("y".repeat(2000));
+});
+
+// Windows cannot interrupt synchronous Cells (see runtime/src/rlm/repl.md).
+test.skipIf(process.platform === "win32")("a staged Collapse does not survive into another branch", async () => {
+	h = await harness();
+	await run(h, bulky("x"), bulky("y"));
+	const leaf = h.session.sessionManager.getLeafId()!;
+	const started = join(h.cwd, "started");
+	h.setResponses([
+		fauxAssistantMessage(fauxToolCall("ipython", {
+			code: `print(await pi.context.collapse('c1', 'c2', 'summary'))\nopen(${JSON.stringify(started)}, "w").close()\nwhile True:\n    pass`,
+		}), { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
 	]);
+	const prompt = h.session.prompt("go");
+	await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 10_000, interval: 20 });
+	// While the Collapse is staged, pi refuses to switch branches.
+	await expect(h.session.navigateTree(leaf)).rejects.toThrow(/Wait for the current response to finish/);
+	await h.session.abort();
+	await prompt;
+
+	// Back on the branch before the aborted run, nothing is staged: no commit, no failure notice, and a new Collapse
+	// stages and commits on its own.
+	expect((await h.session.navigateTree(leaf)).cancelled).toBe(false);
+	const { results, next } = await run(h, "1", tryCollapse('"c1"', '"c2"', "Printed x and y lines."));
+	expect(untagged(results[1]!)).toMatch(/^Collapse of c1-c2 staged\./);
+	expect(commits(h)).toHaveLength(1);
+	expect(entries(h).filter((e) => e.type === "custom_message" && e.customType === "ipython_collapse_failed")).toEqual([]);
+	expect(headers(next)).toHaveLength(1);
+	expect(headers(next)[0]).toMatch(/Printed x and y lines\.$/);
 });
 
 test("a Cell that raises after staging leaves no edit", async () => {
@@ -406,4 +443,123 @@ test("after a Collapse brings a known estimate below the count, the Context-pres
 	expect(untagged(usage!)).toBe("True");
 	await run(h, big, big, big, big, big);
 	expect(notices()).toHaveLength(2);
+});
+
+
+/** Whether a provider request is the conversation, not one of pi's compaction summary requests. */
+const isConversation = (context: Context) => (context.systemPrompt ?? "").includes("persistent CPython") ||
+	context.messages.some((m) => (m as { role: string }).role === "system" && JSON.stringify(m).includes("persistent CPython"));
+
+type Reply = (context: Context) => ReturnType<typeof fauxAssistantMessage>;
+
+/**
+ * Plays the conversation's replies in order and answers every compaction summary request in between, however many
+ * pi makes. Returns the summary requests' messages.
+ */
+function playThroughCompaction(harness: Harness, replies: Reply[]): string[] {
+	const summaryRequests: string[] = [];
+	const queue = [...replies];
+	const respond = (context: Context) => {
+		if (isConversation(context)) return queue.shift()!(context);
+		summaryRequests.push(JSON.stringify(context.messages));
+		return fauxAssistantMessage("Summary.");
+	};
+	harness.setResponses(Array.from({ length: replies.length + 4 }, () => respond));
+	return summaryRequests;
+}
+
+const cell = (code: string, before?: (context: Context) => void): Reply => (context) => {
+	before?.(context);
+	return fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" });
+};
+
+/** Pi's threshold compaction runs after the current turn and keeps only that turn; later requests do not compact. */
+function compactAfterThisTurn(harness: Harness): void {
+	harness.session.settingsManager.applyOverrides({
+		compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: harness.session.model!.contextWindow - 1 },
+	});
+}
+const stopCompacting = (harness: Harness) => harness.session.settingsManager.applyOverrides({ compaction: { enabled: false } });
+
+/** The index of the message in a request that carries the Python-state notice. */
+const stateNoticeAt = (messages: Message[]) => messages.findIndex((m) => JSON.stringify(m).includes("[python-state]"));
+
+test("pi compaction after a Collapse summarizes the projection, and the Python-state notice lands after the last Cell", async () => {
+	h = await harness();
+	let carried: Message[] = [];
+	const summaryRequests = playThroughCompaction(h, [
+		cell(`a = 1\n${bulky("x")}`),
+		cell(bulky("y")),
+		cell(tryCollapse('"c1"', '"c2"', "Printed x and y lines; a = 1."), () => compactAfterThisTurn(h!)),
+		cell("print('after')", (context) => {
+			stopCompacting(h!);
+			carried = context.messages;
+		}),
+		() => fauxAssistantMessage("done"),
+	]);
+	await h.session.prompt("go");
+	expect(commits(h)).toHaveLength(1);
+	expect(entries(h).some((e) => e.type === "compaction")).toBe(true);
+
+	// The summary requests got the projection: the header and summary, not the collapsed originals.
+	const summarized = summaryRequests.join("\n");
+	expect(summarized).toContain("Printed x and y lines; a = 1.");
+	expect(summarized).not.toContain("x".repeat(100));
+	expect(summarized).not.toContain("y".repeat(100));
+
+	// The deferred Python-state notice follows the last Cell result the request carried, and keeps that place.
+	const at = stateNoticeAt(carried);
+	expect(at).toBe(carried.length - 1);
+	expect(JSON.stringify(carried[at])).toContain("These names are still defined: a.");
+	const anchor = carried[at - 1]!;
+	expect(anchor.role === "toolResult" && untagged(anchor)).toMatch(/^Collapse of c1-c2 staged\./);
+	const { next } = await run(h, "print(a)");
+	expect(next.filter((m) => JSON.stringify(m).includes("[python-state]"))).toHaveLength(1);
+	expect(next[stateNoticeAt(next) - 1]).toEqual(anchor);
+});
+
+test("a deferred Python-state notice stays in place when the Cell it followed is collapsed, and no span may cross it", async () => {
+	h = await harness();
+	let carried: Message[] = [];
+	let next: Message[] = [];
+	// c2's turn ends past the compaction trigger: pi keeps that turn, and the notice follows c2 from the next request.
+	playThroughCompaction(h, [
+		cell(`a = 1\n${bulky("x")}`),
+		cell(bulky("y"), () => compactAfterThisTurn(h!)),
+		cell(bulky("z"), (context) => {
+			stopCompacting(h!);
+			carried = context.messages;
+		}),
+		cell(tryCollapse('"c2"', '"c3"')),
+		cell(tryCollapse('"c2"', '"c2"', "Printed y lines.")),
+		(context) => {
+			next = context.messages;
+			return fauxAssistantMessage("done");
+		},
+	]);
+	const before = entries(h).length;
+	await h.session.prompt("go");
+	const results = entries(h).slice(before).flatMap((e) => e.type === "message" && e.message.role === "toolResult" ? [e.message] : []);
+	expect(visibleTags(carried)).toEqual([2]);
+	expect(stateNoticeAt(carried)).toBe(carried.length - 1);
+
+	// pi stored the notice after c3's turn, but the model saw it between c2 and c3: c2-c3 crosses it.
+	expect(untagged(results[3]!)).toBe("ContextError: The span c2-c3 holds a Python-state notice, which a Collapse may not summarize");
+	expect(untagged(results[4]!)).toMatch(/^Collapse of c2 staged\./);
+	expect(commits(h)).toHaveLength(1);
+
+	// c2 is gone; the notice now follows the header that stands in for it, still before c3.
+	const [header] = headers(next);
+	expect(header).toMatch(/^\[collapsed c2\]\n/);
+	const headerAt = next.findIndex((m) => m.role === "assistant" && m.content[0]?.type === "text" && m.content[0].text === header);
+	expect(stateNoticeAt(next)).toBe(headerAt + 1);
+	expect(next.filter((m) => JSON.stringify(m).includes("[python-state]"))).toHaveLength(1);
+	expect(visibleTags(next)).toEqual([3, 4, 5]);
+	expectValidPairing(next.filter((_, i) => i !== stateNoticeAt(next)));
+
+	// A later request keeps it there, and a span from the header across it is still rejected.
+	const after = await run(h, tryCollapse('"c2"', '"c3"'));
+	expect(untagged(after.results[0]!)).toBe("ContextError: The span c2-c3 holds a Python-state notice, which a Collapse may not summarize");
+	expect(commits(h)).toHaveLength(1);
+	expect(stateNoticeAt(after.next)).toBe(after.next.findIndex((m) => headers([m]).length > 0) + 1);
 });

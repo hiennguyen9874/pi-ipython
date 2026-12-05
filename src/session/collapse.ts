@@ -196,10 +196,14 @@ export interface CheckInput {
 	/** The assistant entry of the turn that stages the Collapse: no span may hold it. */
 	currentEntryId: string | undefined;
 	toolName: string;
+	/** Entries a Python-state notice follows in the model's view; pi may store the notice later (deferred notices). */
+	stateNoticeAnchors?: ReadonlySet<string>;
 }
 
 /** Checks a Collapse against the projection, widening its ends to whole turns and earlier spans. Throws CollapseError. */
-export function checkCollapse({ start, end, summary, branch, projection, currentEntryId, toolName }: CheckInput): CheckedSpan {
+export function checkCollapse(
+	{ start, end, summary, branch, projection, currentEntryId, toolName, stateNoticeAnchors = new Set() }: CheckInput,
+): CheckedSpan {
 	if (summary.trim() === "") throw new CollapseError("The summary is empty: write what later turns need from the span");
 	if (summary.length > SUMMARY_MAX_CHARS) {
 		throw new CollapseError(`The summary is ${summary.length} characters; keep it to about ${SUMMARY_MAX_CHARS}`);
@@ -233,6 +237,12 @@ export function checkCollapse({ start, end, summary, branch, projection, current
 	}
 	if (span.some((u) => u.items.some((t) => t.entry.id === currentEntryId))) {
 		throw new CollapseError(`The span c${start}-c${end} reaches the current turn: collapse only turns that have finished`);
+	}
+
+	// A notice that follows an entry before the span's last one sits inside the span as the model sees it.
+	const spanEntryIds = [...new Set(span.flatMap((u) => u.items.map((t) => t.entry.id)))];
+	if (spanEntryIds.slice(0, -1).some((id) => stateNoticeAnchors.has(id))) {
+		throw new CollapseError(`The span c${start}-c${end} holds a Python-state notice, which a Collapse may not summarize`);
 	}
 
 	const spanUnits = span as SpanUnit[];
