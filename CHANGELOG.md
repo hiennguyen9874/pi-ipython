@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-06
+
 ### Changed
 
 - The Kernel imports the default packages' prelude (`np`, `pd`, `requests`, `httpx`, `yaml`) lazily: the names are bound at Kernel start and each module loads on its first attribute access, so a Kernel starts without loading numpy and pandas (about 0.25 s of CPU, more with OpenBLAS starting a thread per core). A missing module still fails at start with the same prelude warning; an installed module that fails to import now fails at first use. The failed module and its prelude alias are removed so an explicit import can retry. Configured `prelude.imports` still run eagerly.
