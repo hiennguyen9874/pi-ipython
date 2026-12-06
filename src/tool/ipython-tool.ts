@@ -44,8 +44,8 @@ const OUTLINE_MODULE_PATH = fileURLToPath(new URL("../kernel/outline.py", import
  * Run once in every new Kernel: binds `bash`, `asyncio`, `pi`, `outline` (when its package imports),
  * and the prelude's names into the namespace.
  */
-export function kernelBootstrapCode(prelude: readonly string[] = []): string {
-	return [KERNEL_BOOTSTRAP_CODE, preludeCode(prelude)].filter(Boolean).join("\n\n");
+export function kernelBootstrapCode(prelude: readonly string[] = [], configuredImports: readonly string[] = []): string {
+	return [KERNEL_BOOTSTRAP_CODE, preludeCode(prelude, configuredImports)].filter(Boolean).join("\n\n");
 }
 
 const KERNEL_BOOTSTRAP_CODE = `

@@ -167,7 +167,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 
 	const createKernel = (): KernelClient => {
 		const { source, version } = config.python;
-		const bootstrapCode = kernelBootstrapCode(prelude());
+		const bootstrapCode = kernelBootstrapCode(prelude(), config.prelude.imports);
 		const commandLogEnv = {
 			UNHARNESSED_BASH_LOG_DIR: path.join(stateDir, "bash"),
 			UNHARNESSED_BASH_LOG_MAX_BYTES: String(config.commandLog.maxBytes),

@@ -1,6 +1,7 @@
-import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { fauxAssistantMessage, getSystemMessageText } from "@earendil-works/pi-ai";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { PYTHON_STATE_TYPE } from "../../src/index.ts";
 import { DEFAULT_PRELUDE, preludeNames } from "../../src/kernel/prelude.ts";
 import { createHarness, type Harness, resultText, systemPrompt, writeConfigs } from "../harness.ts";
@@ -9,6 +10,7 @@ let h: Harness | undefined;
 afterEach(async () => {
 	await h?.dispose();
 	h = undefined;
+	vi.unstubAllEnvs();
 });
 
 const usesDefaults = "(json.dumps({'a': 1}), Path('x/y').name, re.sub('b', 'c', 'ab'), os.sep, sys.version_info[0], math.floor(1.5), "
@@ -36,12 +38,46 @@ test.skipIf(process.platform === "win32")("the prelude runs again after a Kernel
 
 test("the default packages are bound at start but load on first use, as the modules a later import returns", async () => {
 	h = await createHarness();
-	const [before, used] = await h.runCells(
-		"(type(np).__name__, type(pd).__name__)",
-		"import numpy, pandas\n(pd.DataFrame({'a': np.arange(3)}).a.sum().item(), numpy is np, pandas is pd, type(np).__name__, yaml.safe_load('a: 1'))",
+	const [before, used, imported] = await h.runCells(
+		// Reading the raw dictionaries observes initialization without triggering it.
+		"('arange' in object.__getattribute__(np, '__dict__'), 'DataFrame' in object.__getattribute__(pd, '__dict__'))",
+		"(pd.DataFrame({'a': np.arange(3)}).a.sum().item(), yaml.safe_load('a: 1'))",
+		"import numpy, pandas\n(numpy is np, pandas is pd)",
 	);
-	expect(resultText(before!)).toBe("('_LazyModule', '_LazyModule')");
-	expect(resultText(used!)).toBe("(3, True, True, 'module', {'a': 1})");
+	expect(resultText(before!)).toBe("(False, False)");
+	expect(resultText(used!)).toBe("(3, {'a': 1})");
+	expect(resultText(imported!)).toBe("(True, True)");
+});
+
+test("a failed lazy import is not cached and an explicit import can retry", async () => {
+	h = await createHarness({
+		setup: ({ cwd }) => {
+			writeFileSync(join(cwd, "numpy.py"), [
+				"from pathlib import Path",
+				"if not Path('retry-numpy').exists():",
+				"    raise ImportError('numpy test failure')",
+				"value = 42",
+			].join("\n"));
+			vi.stubEnv("PYTHONPATH", [cwd, process.env.PYTHONPATH].filter(Boolean).join(delimiter));
+		},
+	});
+	const [failed, cleared, retried] = await h.runCells(
+		"np.value",
+		"('numpy' in sys.modules, 'np' in globals())",
+		"Path('retry-numpy').touch()\nimport numpy as np\nnp.value",
+	);
+	expect(failed!.isError).toBe(true);
+	expect(resultText(failed!)).toContain("ImportError: numpy test failure");
+	expect(resultText(cleared!)).toBe("(False, False)");
+	expect(resultText(retried!)).toBe("42");
+});
+
+test.each([true, false])("an explicitly configured default package imports eagerly (defaults: %s)", async (defaults) => {
+	h = await createHarness({
+		setup: (dirs) => writeConfigs(dirs, { prelude: { defaults, imports: ["import numpy as np"] } }),
+	});
+	const [r] = await h.runCells("'arange' in object.__getattribute__(np, '__dict__')");
+	expect(resultText(r!)).toBe("True");
 });
 
 test("the system prompt names the default prelude, scoped to the REPL", async () => {

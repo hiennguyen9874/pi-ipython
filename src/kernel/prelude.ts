@@ -75,25 +75,51 @@ function lazyBindings(statement: string): [string, string][] | undefined {
 }
 
 /** Bootstrap code running each statement on its own: a failure goes to stderr and the rest still run. */
-export function preludeCode(statements: readonly string[]): string {
+export function preludeCode(statements: readonly string[], configuredImports: readonly string[] = []): string {
 	if (statements.length === 0) return "";
-	const steps = statements.map((statement) => [statement, lazyBindings(statement) ?? []]);
+	// Config deduplicates statements, but an explicit import still opts out of lazy loading.
+	const eager = new Set(configuredImports);
+	const steps = statements.map((statement) => [statement, eager.has(statement) ? [] : lazyBindings(statement) ?? []]);
 	return `
-def _pi_ipython_lazy_import(module):
+def _pi_ipython_lazy_import(module, name):
     import importlib.util
-    loaded = _pi_ipython_sys.modules.get(module)
+    modules = _pi_ipython_sys.modules
+    namespace = globals()
+    loaded = modules.get(module)
     if loaded is not None:
         return loaded
     spec = importlib.util.find_spec(module)
     if spec is None or spec.loader is None:
         raise ModuleNotFoundError(f"No module named {module!r}", name=module)
-    try:
-        spec.loader = importlib.util.LazyLoader(spec.loader)
-    except TypeError:
+    loader = spec.loader
+    if not hasattr(loader, "exec_module"):
         return importlib.import_module(module)
+
+    class _Loader:
+        def __getattr__(self, attr):
+            return getattr(loader, attr)
+
+        def exec_module(self, loaded):
+            try:
+                loader.exec_module(loaded)
+            except BaseException:
+                # LazyLoader executes outside the normal import failure cleanup.
+                # Drop the broken module and alias so a later explicit import can retry.
+                if modules.get(module) is loaded:
+                    del modules[module]
+                if namespace.get(name) is loaded:
+                    del namespace[name]
+                raise
+
+    spec.loader = importlib.util.LazyLoader(_Loader())
     loaded = importlib.util.module_from_spec(spec)
-    _pi_ipython_sys.modules[module] = loaded
-    spec.loader.exec_module(loaded)
+    modules[module] = loaded
+    try:
+        spec.loader.exec_module(loaded)
+    except BaseException:
+        if modules.get(module) is loaded:
+            del modules[module]
+        raise
     return loaded
 for _pi_ipython_statement, _pi_ipython_lazy in ${JSON.stringify(steps)}:
     try:
@@ -101,7 +127,7 @@ for _pi_ipython_statement, _pi_ipython_lazy in ${JSON.stringify(steps)}:
             exec(_pi_ipython_statement, globals())
         else:
             for _pi_ipython_module, _pi_ipython_name in _pi_ipython_lazy:
-                globals()[_pi_ipython_name] = _pi_ipython_lazy_import(_pi_ipython_module)
+                globals()[_pi_ipython_name] = _pi_ipython_lazy_import(_pi_ipython_module, _pi_ipython_name)
     except Exception as _pi_ipython_error:
         print(f"{_pi_ipython_statement!r} failed: {type(_pi_ipython_error).__name__}: {_pi_ipython_error}", file=_pi_ipython_sys.stderr)
 _pi_ipython_module = _pi_ipython_name = None
