@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
 	type ClassifierContext,
 	type ClassifierOptions,
@@ -18,6 +19,7 @@ import {
 import {
 	type AgentSession,
 	createAgentSession,
+	createCodemodeExtension,
 	DefaultResourceLoader,
 	type ExtensionContext,
 	type ExtensionFactory,
@@ -28,6 +30,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import { configPaths } from "../src/config.ts";
 import piIpython from "../src/index.ts";
 import { DEFAULT_PYTHON_VERSION, kernelVenvDir } from "../src/kernel/bootstrap.ts";
@@ -354,4 +357,109 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 			rmSync(root, { recursive: true, force: true });
 		},
 	};
+}
+
+// Pi tools that Bridged-call tests call (bridge/pi-tools.test.ts, bridge/tool-search.test.ts).
+
+export const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+/** Pi tools for Cells to call: direct and codemode exposure, structured, image, throwing, and hook-blocked ones. */
+export const piTools: ExtensionFactory = (pi) => {
+	pi.registerTool({
+		name: "echo",
+		label: "echo",
+		description: "Echo text back.",
+		parameters: Type.Object({ text: Type.String() }),
+		execute: async (_id, { text }) => ({ content: [{ type: "text", text: `echo: ${text}` }], details: {} }),
+	});
+	pi.registerTool({
+		name: "stats",
+		label: "stats",
+		description: "Count items.",
+		exposure: "codemode",
+		promptGuidelines: ["Call stats before listing items."],
+		parameters: Type.Object({}),
+		outputSchema: Type.Object({ count: Type.Number(), names: Type.Array(Type.String()) }),
+		execute: async () => ({
+			content: [{ type: "text", text: "2 items" }],
+			structuredContent: { count: 2, names: ["a", "b"] },
+			details: {},
+		}),
+	});
+	pi.registerTool({
+		name: "snapshot",
+		label: "snapshot",
+		description: "Take screenshots.",
+		exposure: "codemode",
+		parameters: Type.Object({}),
+		execute: async () => ({
+			content: [
+				{ type: "text", text: "two frames" },
+				{ type: "image", data: PNG, mimeType: "image/png" },
+				{ type: "image", data: PNG, mimeType: "image/png" },
+			],
+			details: {},
+		}),
+	});
+	pi.registerTool({
+		name: "explode",
+		label: "explode",
+		description: "Always fails.",
+		parameters: Type.Object({}),
+		execute: async () => {
+			throw new Error("kaboom");
+		},
+	});
+	pi.registerTool({
+		name: "guarded",
+		label: "guarded",
+		description: "Blocked by a hook.",
+		parameters: Type.Object({}),
+		execute: async () => ({ content: [{ type: "text", text: "guarded ran" }], details: {} }),
+	});
+	pi.registerTool({
+		name: "mcp__docs__lookup",
+		label: "lookup",
+		description: "Look up a doc page.\nPass the page slug; returns markdown.",
+		exposure: "codemode",
+		namespace: { name: "mcp__docs", aliases: ["docs"], description: "Docs server.", instructions: "Pass slugs, not titles." },
+		parameters: Type.Object({ slug: Type.String({ description: "Page slug" }) }),
+		execute: async (_id, { slug }) => ({ content: [{ type: "text", text: `# ${slug}` }], details: {} }),
+	});
+	pi.on("tool_call", (event) => (event.toolName === "guarded" ? { block: true, reason: "guarded is blocked by policy" } : undefined));
+};
+
+export const extensions = [piTools, createCodemodeExtension()];
+
+// Kernel processes and their children (index.lifecycle.test.ts, kernel/orphans.test.ts).
+
+export const SPAWN_CHILD = "import os, subprocess, sys\np = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n(os.getpid(), p.pid)";
+
+/** Alive and not a zombie. */
+export function isAlive(pid: number): boolean {
+	try {
+		if (process.platform === "win32") {
+			return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+				`if (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { 'alive' }`],
+				{ encoding: "utf8" }).trim() === "alive";
+		}
+		const stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim();
+		return stat !== "" && !stat.startsWith("Z");
+	} catch {
+		return false;
+	}
+}
+
+export async function waitFor(condition: () => boolean, timeoutMs = 10_000): Promise<boolean> {
+	const deadline = Date.now() + timeoutMs;
+	while (!condition()) {
+		if (Date.now() > deadline) return false;
+		await sleep(100);
+	}
+	return true;
+}
+
+export function pidsOf(text: string): [number, number] {
+	const [kernel, child] = text.match(/\d+/g)!.map(Number);
+	return [kernel!, child!];
 }

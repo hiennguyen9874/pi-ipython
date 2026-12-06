@@ -4,7 +4,7 @@ Optimize for the model’s decisions, not for the shortest prompt. Fix incorrect
 
 ## 1. Inspect the rendered request
 
-Read what the provider receives: the assembled system prompt, tool names, descriptions and schemas, and the results or notices the model acts on. A template or default fixture can miss a host override, a stale tool list, or a rule absent in another mode. For pi-ipython, start with [prompt assembly](../../src/prompt/system-prompt.ts), [tool metadata](../../src/tool/ipython-tool.ts), and the [provider-facing tests](../../test/prompt.test.ts). Before editing, save the rendered baseline and name the failure you can observe; for a new prompt, name the decisions it must get right.
+Read what the provider receives: the assembled system prompt, tool names, descriptions and schemas, and the results or notices the model acts on. A template or default fixture can miss a host override, a stale tool list, or a rule absent in another mode. For pi-ipython, start with [prompt assembly](../../src/prompt/system-prompt.ts), [tool metadata](../../src/tool/ipython-tool.ts), and the [provider-facing tests](../../test/prompt/system-prompt.test.ts). Before editing, save the rendered baseline and name the failure you can observe; for a new prompt, name the decisions it must get right.
 
 ## 2. Give each rule one owner
 
