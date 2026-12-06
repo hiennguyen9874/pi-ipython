@@ -16,16 +16,17 @@ import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateTail } from "@earendil-wo
 import { type CellImage, ImageCollector } from "./images.ts";
 import { ORPHAN_JOURNAL_ENV, reapKernel, recordProcess } from "./orphans.ts";
 import { OutputBuffer } from "./output-buffer.ts";
+import { kernelTimeout } from "./test-timeouts.ts";
 
 export type { CellImage } from "./images.ts";
 
 export const REPL_PROTOCOL_VERSION = 3;
 const READY_TIMEOUT_MS = 30_000;
-const SHUTDOWN_TIMEOUT_MS = 2_000;
+const SHUTDOWN_TIMEOUT_MS = kernelTimeout("SHUTDOWN", 2_000);
 // After an abort, how long the interrupted Cell gets to finish before its tool call returns anyway.
-const ABORT_GRACE_MS = 1_000;
+const ABORT_GRACE_MS = kernelTimeout("ABORT_GRACE", 1_000);
 // How long the next Cell waits for an interrupted Cell to finish, re-sending interrupts, before it is busy.
-const BUSY_WAIT_MS = 5_000;
+const BUSY_WAIT_MS = kernelTimeout("BUSY_WAIT", 5_000);
 const BUSY_INTERRUPT_INTERVAL_MS = 500;
 // A stuck listing counts as no running command rather than holding notices back.
 const ACTIVITY_TIMEOUT_MS = 5_000;

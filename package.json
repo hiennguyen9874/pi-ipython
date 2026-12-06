@@ -31,6 +31,7 @@
   "scripts": {
     "test": "npm run test:ts && npm run test:py",
     "test:ts": "vitest --run",
+    "test:ts:real-timeouts": "vitest --run --mode real-timeouts test/tool/ipython-tool.interrupt.test.ts test/index.python-state.test.ts",
     "test:py": "cd runtime && uv run pytest -q",
     "typecheck": "tsc --noEmit"
   },

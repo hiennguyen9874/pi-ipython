@@ -16,6 +16,7 @@ import { answerHostRequest, bridgedTools } from "./bridge/pi-tools.ts";
 import { effectivePackages, effectivePrelude, hasDefaultPackages, loadConfig, type PiIpythonConfig } from "./config.ts";
 import { ensureKernelPython, kernelPathEnv, resolveProjectPython, RUNTIME_SRC_DIR } from "./kernel/bootstrap.ts";
 import { KernelClient } from "./kernel/client.ts";
+import { kernelTimeout } from "./kernel/test-timeouts.ts";
 import { hostJournalPath, reapDeadHosts } from "./kernel/orphans.ts";
 import { isOutlinePackage } from "./kernel/packages.ts";
 import { contextHintLine, extendSystemPrompt, modelCallsSection, piToolsSection } from "./prompt/system-prompt.ts";
@@ -581,7 +582,7 @@ export const BRANCH_NOTICE =
 	"The conversation switched to another branch, but the Python Kernel kept running: its variables, functions, and imports may come from Cells that are not on this branch, and Cells on this branch may not have run in it. Check Python state before relying on it.";
 export const PYTHON_STATE_TYPE = "ipython_state";
 // A stuck Kernel degrades the notice to no names instead of holding up compaction.
-const STATE_LISTING_TIMEOUT_MS = 5_000;
+const STATE_LISTING_TIMEOUT_MS = kernelTimeout("STATE_LISTING", 5_000);
 
 const STATE_NOTICE_MAX_NAMES = 50;
 // Includes all wording and escaped names; JavaScript string length counts UTF-16 code units.

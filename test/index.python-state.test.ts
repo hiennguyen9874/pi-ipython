@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type Context, fauxAssistantMessage, fauxToolCall, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { afterEach, expect, test } from "vitest";
 import { PYTHON_STATE_TYPE } from "../src/index.ts";
+import { kernelTimeout } from "../src/kernel/test-timeouts.ts";
 import { createHarness, type Harness, resultText } from "./harness.ts";
 
 let h: Harness | undefined;
@@ -190,7 +191,7 @@ test.each(["error", "timeout"] as const)("a listing %s sends a no-names notice a
 		"_original_list_names = repl._list_names",
 		"def _listing(ns):",
 		"    repl._list_names = _original_list_names",
-		failure === "error" ? "    raise RuntimeError('listing failed')" : "    __import__('time').sleep(5.2)",
+		failure === "error" ? "    raise RuntimeError('listing failed')" : `    __import__('time').sleep(${kernelTimeout("STATE_LISTING", 5_000) / 1000 + 0.2})`,
 		"    return _original_list_names(ns)",
 		"repl._list_names = _listing",
 	].join("\n"));
