@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Trim duplicate wording from the `<ipython>` section and the `ipython` tool description; no rule is added or removed.
+
 ## [0.6.0] - 2026-12-06
 
 ### Changed

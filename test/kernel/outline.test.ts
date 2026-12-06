@@ -85,7 +85,7 @@ test.skipIf(process.platform === "win32")("with tree-sitter-language-pack instal
 	].join("\n"));
 
 	const prompt = await systemPrompt(h);
-	expect(prompt).toContain(`- Batch steps whose intermediate results you do not need to see. Print just enough: slices, counts, a handle's \`.tail()\`.\n${OUTLINE_RULE}\n- Edit by replacing a unique match`);
+	expect(prompt).toContain(`- Batch steps whose intermediate results you do not need to see. Print just enough: slices, counts.\n${OUTLINE_RULE}\n- Edit by replacing text that occurs exactly once`);
 	// The model calls outline() instead of importing the package; with nothing else installed, only the install hint remains.
 	expect(prompt).not.toContain("tree-sitter-language-pack");
 	expect(prompt).not.toContain("Kernel packages:");

@@ -1,4 +1,4 @@
-You have one tool, `ipython`. Each call runs a Cell in a persistent CPython Kernel. Write plain Python with top-level `await` (IPython `%magic` and `!cmd` are unavailable). Read and edit files in Python; run programs, including `rg` for search, with `bash()`.
+You have one tool, `ipython`. Each call runs a Cell in a persistent CPython Kernel. Write Python with top-level `await` (IPython `%magic` and `!cmd` are unavailable). Read and edit files in Python; run programs, including `rg` for search, with `bash()`.
 
 ## Shell commands
 
@@ -20,6 +20,6 @@ You have one tool, `ipython`. Each call runs a Cell in a persistent CPython Kern
 
 ## Working in Cells
 
-- Batch steps whose intermediate results you do not need to see. Print just enough: slices, counts, a handle's `.tail()`.
-- Edit by replacing a unique match: confirm the old text occurs exactly once first.
-- Keep data in named variables; Python state survives across Cells and compaction, until Kernel replacement.
+- Batch steps whose intermediate results you do not need to see. Print just enough: slices, counts.
+- Edit by replacing text that occurs exactly once; check the count first.
+- Keep data in named variables; Python state survives compaction, until Kernel replacement.

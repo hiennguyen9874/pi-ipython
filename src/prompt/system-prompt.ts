@@ -14,7 +14,7 @@ import { DEFAULT_PACKAGE_PRELUDE, isOutlinePackage, PRE_IMPORTED_PACKAGE_LABELS 
 import { DEFAULT_PRELUDE, preludeNames } from "../kernel/prelude.ts";
 import { SECTION_TAG_NAME } from "./section-tag.ts";
 
-const CORE_PROMPT = `You have one tool, \`ipython\`. Each call runs a Cell in a persistent CPython Kernel. Write plain Python with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Read and edit files in Python; run programs, including \`rg\` for search, with \`bash()\`.
+const CORE_PROMPT = `You have one tool, \`ipython\`. Each call runs a Cell in a persistent CPython Kernel. Write Python with top-level \`await\` (IPython \`%magic\` and \`!cmd\` are unavailable). Read and edit files in Python; run programs, including \`rg\` for search, with \`bash()\`.
 
 ## Shell commands
 
@@ -34,7 +34,7 @@ const PARALLEL_WORK_RULES = [
 const BACKGROUND_NOTICE_RULE = "- If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands or delayed.";
 
 const PI_TOOLS_HEAD = [
-	"- `pi`: the session's other tools (extension tools such as subagents or MCP servers), callable from Python; all of it is async",
+	"- `pi`: the session's other tools (extension tools such as subagents or MCP servers), callable from Python",
 	"  - `await pi.tools()`: list the callable tools as dicts with `name`, `description` (first line), and `namespace`",
 ];
 
@@ -56,15 +56,15 @@ const ENVIRONMENT_LINE = "- Run each project in its own environment (`uv run`, `
 const CELL_RULES_HEAD = [
 	"## Working in Cells",
 	"",
-	"- Batch steps whose intermediate results you do not need to see. Print just enough: slices, counts, a handle's `.tail()`.",
+	"- Batch steps whose intermediate results you do not need to see. Print just enough: slices, counts.",
 ];
 
 /** With the Outline package installed (uv mode). */
 const OUTLINE_RULE = "- Before reading a large source file, call `print(outline(path))` for its signatures and 1-based line ranges, then read only the lines you need (`sed -n 'a,bp'`, or `splitlines()[a-1:b]`).";
 
 const CELL_RULES_TAIL = [
-	"- Edit by replacing a unique match: confirm the old text occurs exactly once first.",
-	"- Keep data in named variables; Python state survives across Cells and compaction, until Kernel replacement.",
+	"- Edit by replacing text that occurs exactly once; check the count first.",
+	"- Keep data in named variables; Python state survives compaction, until Kernel replacement.",
 ];
 
 export interface PromptPrelude {
