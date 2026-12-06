@@ -129,7 +129,7 @@ async function ensureUncached(venv: string, version: string, packages: string[])
 				const inventory = await run(python, ["-IS", "-c", PACKAGE_INVENTORY], {}, true);
 				packageLabels = installedPackageLabels(packages, JSON.parse(inventory));
 			} catch (error) {
-				throw new Error(`Installing the Kernel packages failed; check python.packages in pi-ipython.json.\n${errorMessage(error)}`);
+				throw new Error(`Installing the Kernel packages failed; check python.packages in pi-ipython.json or the "pi-ipython" section of settings.json.\n${errorMessage(error)}`);
 			}
 		}
 		await writeFile(path.join(venv, MARKER_FILE), `${JSON.stringify({ identity, packageLabels })}\n`);

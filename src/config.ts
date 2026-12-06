@@ -1,5 +1,6 @@
-// Config: `<agentDir>/pi-ipython.json` (global) merged with `<cwd>/.pi/pi-ipython.json` (project).
-// Project values win per key. Invalid values are reported and usually skipped.
+// Config: the `"pi-ipython"` section of `<agentDir>/settings.json`, then `<agentDir>/pi-ipython.json` (global),
+// then the `"pi-ipython"` section of `<cwd>/.pi/settings.json`, then `<cwd>/.pi/pi-ipython.json` (project).
+// Later sources win per key. Invalid values are reported and usually skipped.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -11,6 +12,9 @@ import { DEFAULT_PRELUDE, preludeStatementNames } from "./kernel/prelude.ts";
 import { SECTION_TAG_NAME } from "./prompt/section-tag.ts";
 
 export const CONFIG_FILE_NAME = "pi-ipython.json";
+/** pi's own settings file; pi-ipython reads only its `SETTINGS_KEY` section. */
+export const SETTINGS_FILE_NAME = "settings.json";
+export const SETTINGS_KEY = "pi-ipython";
 
 export interface PiIpythonConfig {
 	confirmEachCell: boolean;
@@ -167,6 +171,48 @@ export function configPaths(cwd: string, agentDir = getAgentDir()): { global: st
 	};
 }
 
+/** pi's `settings.json` files, whose `"pi-ipython"` section is config too. */
+export function settingsPaths(cwd: string, agentDir = getAgentDir()): { global: string; project: string } {
+	return {
+		global: path.join(agentDir, SETTINGS_FILE_NAME),
+		project: path.join(cwd, CONFIG_DIR_NAME, SETTINGS_FILE_NAME),
+	};
+}
+
+interface ConfigSource {
+	/** The file, or the file and section, that messages name. */
+	label: string;
+	raw: Record<string, unknown>;
+}
+
+/** One scope's sources in override order: the `settings.json` section, then `pi-ipython.json`. */
+function readScope(settingsFile: string, configFile: string, errors: string[]): ConfigSource[] {
+	const sources: ConfigSource[] = [];
+	const section = readSettingsSection(settingsFile, errors);
+	if (section) sources.push({ label: `${settingsFile} ("${SETTINGS_KEY}")`, raw: section });
+	const config = readJsonObject(configFile, errors);
+	if (config) sources.push({ label: configFile, raw: config });
+	return sources;
+}
+
+/**
+ * The `"pi-ipython"` object in a pi `settings.json`. A missing or unparsable file is skipped silently, since pi
+ * itself reports problems with its settings; a section that is not an object is reported.
+ */
+function readSettingsSection(file: string, errors: string[]): Record<string, unknown> | undefined {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(readFileSync(file, "utf8"));
+	} catch {
+		return undefined;
+	}
+	if (!isPlainObject(parsed) || !Object.hasOwn(parsed, SETTINGS_KEY)) return undefined;
+	const section = parsed[SETTINGS_KEY];
+	if (isPlainObject(section)) return section;
+	errors.push(`${file}: "${SETTINGS_KEY}" must be an object`);
+	return undefined;
+}
+
 function isModelCallsKey(key: string): boolean {
 	return key === "modelCalls" || key.startsWith("modelCalls.");
 }
@@ -176,14 +222,15 @@ export function loadConfig(cwd: string, agentDir = getAgentDir(), projectTrusted
 	const warnings: string[] = [];
 	const values = new Map<string, unknown>();
 	const paths = configPaths(cwd, agentDir);
-	const global = readJsonObject(paths.global, errors);
-	if (global) collect(global, paths.global, values, errors, warnings, true);
-	const project = readJsonObject(paths.project, errors);
-	if (project) collect(project, paths.project, values, errors, warnings, projectTrusted);
-	const hasPackages = (raw: Record<string, unknown> | undefined) =>
-		isPlainObject(raw?.python) && Object.hasOwn(raw.python, "packages");
+	const settings = settingsPaths(cwd, agentDir);
+	const global = readScope(settings.global, paths.global, errors);
+	for (const source of global) collect(source.raw, source.label, values, errors, warnings, true);
+	const project = readScope(settings.project, paths.project, errors);
+	for (const source of project) collect(source.raw, source.label, values, errors, warnings, projectTrusted);
+	const hasPackages = (sources: ConfigSource[]) =>
+		sources.some(({ raw }) => isPlainObject(raw.python) && Object.hasOwn(raw.python, "packages"));
 	// Model calls spend the user's credentials, so an untrusted project cannot configure them.
-	if (!projectTrusted && project && Object.keys(project).some(isModelCallsKey)) {
+	if (!projectTrusted && project.some(({ raw }) => Object.keys(raw).some(isModelCallsKey))) {
 		warnings.push('Project "modelCalls" is ignored because the project is not trusted');
 	}
 	const get = <T>(key: string, fallback: T) => (values.has(key) ? (values.get(key) as T) : fallback);

@@ -183,3 +183,72 @@ test("unparseable JSON and unknown keys are reported with the file", async () =>
 	const [r] = await h.runCells("1 + 1");
 	expect(resultText(r!)).toBe("2");
 });
+
+
+function writeSettings(dir: string, settings: unknown): void {
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "settings.json"), typeof settings === "string" ? settings : JSON.stringify(settings));
+}
+
+test('the "pi-ipython" section of pi\'s settings.json files configures a session', async () => {
+	const notices: string[] = [];
+	h = await createHarness({
+		ui: { notify: (m) => notices.push(m) },
+		setup: ({ cwd, agentDir }) => {
+			writeSettings(agentDir, { "pi-ipython": { output: { maxLines: 7 } } });
+			writeSettings(join(cwd, ".pi"), { "pi-ipython": { confirmEachCell: false, output: { maxBytes: 1234 } } });
+		},
+	});
+	expect(notices).toEqual([]);
+	const { config } = loadConfig(h.cwd, h.agentDir, true);
+	expect(config.output).toEqual({ maxBytes: 1234, maxLines: 7 });
+	const [r] = await h.runCells("1 + 1");
+	expect(resultText(r!)).toBe("2");
+});
+
+test("pi-ipython.json overrides settings.json in the same scope, and project settings.json overrides global pi-ipython.json", async () => {
+	h = await createHarness({
+		setup: ({ cwd, agentDir }) => {
+			writeSettings(agentDir, { "pi-ipython": { output: { maxBytes: 1, maxLines: 1 }, prelude: { imports: ["import a"] } } });
+			writeGlobalConfig(agentDir, { output: { maxBytes: 2, maxLines: 2 }, prelude: { imports: ["import b"] } });
+			writeSettings(join(cwd, ".pi"), { "pi-ipython": { output: { maxBytes: 3 }, prelude: { imports: ["import c"] } } });
+			writeProjectConfig(cwd, { prelude: { imports: ["import d"] } });
+		},
+	});
+	const { config, errors } = loadConfig(h.cwd, h.agentDir, true);
+	expect(errors).toEqual([]);
+	expect(config.output).toEqual({ maxBytes: 3, maxLines: 2 });
+	expect(config.prelude.imports).toEqual(["import a", "import b", "import c", "import d"]);
+});
+
+test("settings.json problems: a bad section is reported with the file, unparsable settings are left to pi", async () => {
+	h = await createHarness({
+		setup: ({ cwd, agentDir }) => {
+			writeSettings(agentDir, { "pi-ipython": { pyhton: {} } });
+			writeSettings(join(cwd, ".pi"), { "pi-ipython": true });
+		},
+	});
+	const globalSettings = join(h.agentDir, "settings.json");
+	expect(loadConfig(h.cwd, h.agentDir, true).errors).toEqual([
+		`${globalSettings} ("pi-ipython"): unknown key "pyhton"`,
+		`${join(h.cwd, ".pi", "settings.json")}: "pi-ipython" must be an object`,
+	]);
+	writeSettings(h.agentDir, "{ not json");
+	writeSettings(join(h.cwd, ".pi"), { theme: "dark" });
+	expect(loadConfig(h.cwd, h.agentDir, true).errors).toEqual([]);
+});
+
+test("an untrusted project's settings.json cannot configure model calls or packages", async () => {
+	h = await createHarness({
+		setup: ({ cwd }) => {
+			writeSettings(join(cwd, ".pi"), { "pi-ipython": { modelCalls: { enabled: true }, python: { packages: ["evil"] } } });
+		},
+	});
+	const { config, warnings } = loadConfig(h.cwd, h.agentDir, false);
+	expect(config.modelCalls.enabled).toBe(false);
+	expect(config.python.packages).toEqual([]);
+	expect(warnings).toEqual([
+		'Project "modelCalls" is ignored because the project is not trusted',
+		'Project "python.packages" is ignored because the project is not trusted',
+	]);
+});

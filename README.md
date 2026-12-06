@@ -134,10 +134,26 @@ The model reads the full rules with `help(pi.context)`. [ADR 0009](docs/adr/0009
 
 ## Configuration
 
-pi-ipython reads `~/.pi/agent/pi-ipython.json` and then `.pi/pi-ipython.json`. Project values override global values key by key, with these exceptions:
+pi-ipython reads its config from these sources, in order. Later sources override earlier ones key by key:
 
-- `prelude.imports` and `python.packages` combine the global and project lists.
-- In a project that pi doesn't trust, pi-ipython ignores the project's `python.packages` and `modelCalls.*` keys.
+1. The `"pi-ipython"` section of `~/.pi/agent/settings.json`
+2. `~/.pi/agent/pi-ipython.json`
+3. The `"pi-ipython"` section of `.pi/settings.json`
+4. `.pi/pi-ipython.json`
+
+For example, `.pi/settings.json` can hold pi's settings and pi-ipython's together:
+
+```jsonc
+{
+	"theme": "dark",
+	"pi-ipython": { "confirmEachCell": true, "output": { "maxLines": 500 } }
+}
+```
+
+Exceptions to the override rule:
+
+- `prelude.imports` and `python.packages` combine the lists from all sources.
+- In a project that pi doesn't trust, pi-ipython ignores the project's `python.packages` and `modelCalls.*` keys, from either project file.
 
 pi-ipython warns about invalid values and unknown keys, and skips them.
 
