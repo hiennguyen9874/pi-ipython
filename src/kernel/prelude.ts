@@ -1,6 +1,8 @@
 // The prelude: import statements the Kernel bootstrap runs on every Kernel start, before any Cell,
 // so a Cell can use common modules without importing them first.
 
+import { DEFAULT_PACKAGE_PRELUDE } from "./packages.ts";
+
 /** Stdlib only: cheap to import and present in every venv. `subprocess` is left out: programs go through `bash()`. */
 export const DEFAULT_PRELUDE: readonly string[] = [
 	"import json, os, re, sys, time, math, shutil, itertools, functools, collections, textwrap",
@@ -54,15 +56,55 @@ export function preludeNames(statements: readonly string[]): string[] {
 	return [...new Set(statements.flatMap((statement) => preludeStatementNames(statement) ?? []))];
 }
 
+/**
+ * The `[module, name]` bindings of a default-package statement that the Kernel imports lazily, or undefined to
+ * run it as written. Lazy imports keep numpy and pandas (about 0.25 s of CPU) off every Kernel start: a missing
+ * module still fails at startup, and the module loads on first attribute access.
+ */
+function lazyBindings(statement: string): [string, string][] | undefined {
+	if (!DEFAULT_PACKAGE_PRELUDE.includes(statement)) return undefined;
+	const plain = IMPORT_STATEMENT.exec(statement.trim());
+	if (!plain) return undefined;
+	const bindings: [string, string][] = [];
+	for (const item of plain[1]!.split(",").map((i) => i.trim())) {
+		const match = IMPORT_ITEM.exec(item);
+		if (!match || match[1]!.includes(".")) return undefined;
+		bindings.push([match[1]!, match[2] ?? match[1]!]);
+	}
+	return bindings;
+}
+
 /** Bootstrap code running each statement on its own: a failure goes to stderr and the rest still run. */
 export function preludeCode(statements: readonly string[]): string {
 	if (statements.length === 0) return "";
+	const steps = statements.map((statement) => [statement, lazyBindings(statement) ?? []]);
 	return `
-for _pi_ipython_statement in ${JSON.stringify(statements)}:
+def _pi_ipython_lazy_import(module):
+    import importlib.util
+    loaded = _pi_ipython_sys.modules.get(module)
+    if loaded is not None:
+        return loaded
+    spec = importlib.util.find_spec(module)
+    if spec is None or spec.loader is None:
+        raise ModuleNotFoundError(f"No module named {module!r}", name=module)
     try:
-        exec(_pi_ipython_statement, globals())
+        spec.loader = importlib.util.LazyLoader(spec.loader)
+    except TypeError:
+        return importlib.import_module(module)
+    loaded = importlib.util.module_from_spec(spec)
+    _pi_ipython_sys.modules[module] = loaded
+    spec.loader.exec_module(loaded)
+    return loaded
+for _pi_ipython_statement, _pi_ipython_lazy in ${JSON.stringify(steps)}:
+    try:
+        if not _pi_ipython_lazy:
+            exec(_pi_ipython_statement, globals())
+        else:
+            for _pi_ipython_module, _pi_ipython_name in _pi_ipython_lazy:
+                globals()[_pi_ipython_name] = _pi_ipython_lazy_import(_pi_ipython_module)
     except Exception as _pi_ipython_error:
         print(f"{_pi_ipython_statement!r} failed: {type(_pi_ipython_error).__name__}: {_pi_ipython_error}", file=_pi_ipython_sys.stderr)
-del _pi_ipython_statement
+_pi_ipython_module = _pi_ipython_name = None
+del _pi_ipython_statement, _pi_ipython_lazy, _pi_ipython_lazy_import, _pi_ipython_module, _pi_ipython_name
 `.trim();
 }

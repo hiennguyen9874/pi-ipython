@@ -34,6 +34,16 @@ test.skipIf(process.platform === "win32")("the prelude runs again after a Kernel
 	expect(resultText(fresh!)).toBe(defaultsResult);
 });
 
+test("the default packages are bound at start but load on first use, as the modules a later import returns", async () => {
+	h = await createHarness();
+	const [before, used] = await h.runCells(
+		"(type(np).__name__, type(pd).__name__)",
+		"import numpy, pandas\n(pd.DataFrame({'a': np.arange(3)}).a.sum().item(), numpy is np, pandas is pd, type(np).__name__, yaml.safe_load('a: 1'))",
+	);
+	expect(resultText(before!)).toBe("('_LazyModule', '_LazyModule')");
+	expect(resultText(used!)).toBe("(3, True, True, 'module', {'a': 1})");
+});
+
 test("the system prompt names the default prelude, scoped to the REPL", async () => {
 	h = await createHarness();
 	let prompt = "";
