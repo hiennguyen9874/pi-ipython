@@ -10,6 +10,7 @@
 
 - `outline()` works with `tree-sitter-language-pack` 2.x while retaining support for the previous API.
 - `outline()` gives first-time parser downloads up to 30 seconds (was 10) and shows how to cache a parser ahead of time if the download times out.
+- `outline()` preserves multiline C function signatures and leaves out function bodies, even when the body starts on the same line.
 
 ## [0.6.0] - 2026-12-06
 

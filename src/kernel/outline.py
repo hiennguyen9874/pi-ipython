@@ -58,9 +58,9 @@ def outline(path: str | os.PathLike[str]) -> str:
     legacy_load = getattr(_tslp, "get_language_with_deadline", None)
     try:
         if legacy_load is None:
-            _tslp.Pack.default().language_with_deadline(language, DOWNLOAD_TIMEOUT_SECONDS)
+            grammar = _tslp.Pack.default().language_with_deadline(language, DOWNLOAD_TIMEOUT_SECONDS)
         else:
-            legacy_load(language, DOWNLOAD_TIMEOUT_SECONDS)
+            grammar = legacy_load(language, DOWNLOAD_TIMEOUT_SECONDS)
     except Exception as error:
         if isinstance(error, getattr(_tslp, "AcquisitionTimeoutError", ())):
             raise RuntimeError(
@@ -84,7 +84,19 @@ def outline(path: str | os.PathLike[str]) -> str:
         config = _tslp.ProcessConfig(
             language=language, structure=True, imports=True, exports=False, symbols=True, diagnostics=True,
         )
-    return _render(source.encode("utf-8"), _line_count(source), _tslp.process(source, config))
+    source_bytes = source.encode("utf-8")
+    result = _tslp.process(source, config)
+    # C entries may have neither a signature nor a body span. Use the grammar's
+    # body field rather than guessing where a multiline declaration ends.
+    c_root = None
+    if language == "c" and any(
+        _kind(item.kind) == "function" and not item.signature and item.body_span is None
+        for item in result.structure
+    ):
+        from tree_sitter import Parser
+
+        c_root = Parser(grammar).parse(source_bytes).root_node
+    return _render(source_bytes, _line_count(source), result, c_root)
 
 
 def _too_large(path: str) -> ValueError:
@@ -128,13 +140,28 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _signature(item: Any, source: bytes) -> str:
+def _c_signature_end(root: Any, span: Any) -> int | None:
+    node = root.named_descendant_for_byte_range(span.start_byte, span.end_byte)
+    if node is None or node.byte_range != (span.start_byte, span.end_byte):
+        return None
+    if node.type == "declaration":
+        return node.end_byte  # Prototype: no body to trim.
+    if node.type == "function_definition":
+        body = node.child_by_field_name("body")
+        if body is not None:
+            return body.start_byte
+    return None
+
+
+def _signature(item: Any, source: bytes, c_root: Any) -> str:
     """The declaration up to its body: the parser's signature, else the source before the body."""
     text = item.signature
     if not text and item.span is not None:
-        end = item.body_span.start_byte if item.body_span is not None else item.span.end_byte
-        text = source[item.span.start_byte : end].decode("utf-8", errors="replace")
-        if item.body_span is None:
+        end = item.body_span.start_byte if item.body_span is not None else None
+        if end is None and c_root is not None and _kind(item.kind) == "function":
+            end = _c_signature_end(c_root, item.span)
+        text = source[item.span.start_byte : item.span.end_byte if end is None else end].decode("utf-8", errors="replace")
+        if end is None:
             text = text.split("\n", 1)[0]
     lines = [line for line in (text or "").split("\n")]
     while len(lines) > 1 and (_PREAMBLE.match(lines[0]) or not lines[0].strip()):
@@ -146,14 +173,14 @@ def _signature(item: Any, source: bytes) -> str:
     return _clip(text or name or "", MAX_SIGNATURE_CHARS)
 
 
-def _item_lines(item: Any, source: bytes, indent: str) -> list[str]:
+def _item_lines(item: Any, source: bytes, indent: str, c_root: Any) -> list[str]:
     if not item.name or item.span is None:
         return []
     decorators = [f"{indent}{_clip(_compact(d), MAX_LINE_CHARS)}" for d in item.decorators or []]
-    lines = [*decorators, f"{indent}{_signature(item, source)} {_range(_first(item.span), _last(item.span))}"]
+    lines = [*decorators, f"{indent}{_signature(item, source, c_root)} {_range(_first(item.span), _last(item.span))}"]
     if _kind(item.kind) in _CONTAINERS:
         for child in item.children or []:
-            lines.extend(_item_lines(child, source, indent + "  "))
+            lines.extend(_item_lines(child, source, indent + "  ", c_root))
     return lines
 
 
@@ -164,7 +191,7 @@ def _inside(span: Any, items: list[Any]) -> bool:
     )
 
 
-def _render(source: bytes, line_count: int, result: Any) -> str:
+def _render(source: bytes, line_count: int, result: Any, c_root: Any) -> str:
     out = [f"{line_count} lines"]
     errors = [d for d in result.diagnostics if _kind(d.severity) == "error"]
     if errors:
@@ -199,13 +226,13 @@ def _render(source: bytes, line_count: int, result: Any) -> str:
         if items:
             out += ["", f"{header}:"]
             for item in items:
-                out.extend(_item_lines(item, source, "  "))
+                out.extend(_item_lines(item, source, "  ", c_root))
     known = {kind for _, kinds in _SECTIONS for kind in kinds}
     rest = [item for item in structure if _kind(item.kind) not in known]
     if rest:
         out += ["", "other:"]
         for item in rest:
-            out.extend(_item_lines(item, source, "  "))
+            out.extend(_item_lines(item, source, "  ", c_root))
 
     if len(out) == (2 if errors else 1):
         out.append("No imports, constants, types, or functions found; read the file instead.")

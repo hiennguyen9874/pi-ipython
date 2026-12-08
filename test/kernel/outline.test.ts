@@ -44,6 +44,20 @@ static int double_it(int x) {
 int main(void) {
     return double_it(21);
 }
+
+static int
+triple_it(
+    int x
+) {
+    return x * 3;
+}
+
+typedef int count_t;
+count_t
+count(void) { return 1; }
+
+int
+forward(int x);
 `;
 
 // The errors Cell uses mkfifo.
@@ -89,7 +103,7 @@ test.skipIf(process.platform === "win32")("with tree-sitter-language-pack instal
 		].join("\n"),
 	);
 	expect(resultText(outlinedC!)).toBe([
-		"9 lines",
+		"23 lines",
 		"",
 		"types:",
 		"  struct point {int x;}; [1]",
@@ -97,6 +111,12 @@ test.skipIf(process.platform === "win32")("with tree-sitter-language-pack instal
 		"fns:",
 		"  static int double_it(int x) [3-5]",
 		"  int main(void) [7-9]",
+		"  static int triple_it(int x) [11-16]",
+		"  count_t count(void) [19-20]",
+		"  int forward(int x); [22-23]",
+		"",
+		"other:",
+		"  typedef int count_t; [18]",
 	].join("\n"));
 	expect(resultText(outlined!)).toBe([
 		"21 lines",
