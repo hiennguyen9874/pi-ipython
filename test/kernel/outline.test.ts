@@ -35,20 +35,33 @@ def process(data: list) -> dict:
     return {}
 `;
 
+const C_SOURCE = `struct point { int x; };
+
+static int double_it(int x) {
+    return x * 2;
+}
+
+int main(void) {
+    return double_it(21);
+}
+`;
+
 // The errors Cell uses mkfifo.
-test.skipIf(process.platform === "win32")("with tree-sitter-language-pack installed, outline() lists a file's structure and the prompt says to use it", async () => {
+test.skipIf(process.platform === "win32")("with tree-sitter-language-pack installed, outline() lists C and Python structure and the prompt says to use it", async () => {
 	h = await createHarness({
 		setup: (dirs) => {
 			writeConfigs(dirs, { python: { defaultPackages: false, packages: ["tree-sitter-language-pack"] } });
 			mkdirSync(join(dirs.cwd, "pkg"));
 			writeFileSync(join(dirs.cwd, "pkg", "repo.py"), SOURCE);
+			writeFileSync(join(dirs.cwd, "pkg", "sample.c"), C_SOURCE);
 			writeFileSync(join(dirs.cwd, "pkg", "broken.py"), "def ok(a):\n    return a\n\ndef broken(:\n    pass\n");
 			writeFileSync(join(dirs.cwd, "pkg", "notes.unknownext"), "hello\n");
 			writeFileSync(join(dirs.cwd, "pkg", "big.py"), "x = 1\n".repeat(400_000));
 			execFileSync("mkfifo", [join(dirs.cwd, "pkg", "pipe.py")]);
 		},
 	});
-	const [outlined, broken, errors] = await h.runCells(
+	const [outlinedC, outlined, broken, errors] = await h.runCells(
+		"print(outline('pkg/sample.c'))",
 		"print(outline('pkg/repo.py'))",
 		"print(outline(Path('pkg/broken.py')))",
 		[
@@ -59,6 +72,16 @@ test.skipIf(process.platform === "win32")("with tree-sitter-language-pack instal
 			"        print(type(e).__name__, e)",
 		].join("\n"),
 	);
+	expect(resultText(outlinedC!)).toBe([
+		"9 lines",
+		"",
+		"types:",
+		"  struct point {int x;}; [1]",
+		"",
+		"fns:",
+		"  static int double_it(int x) [3-5]",
+		"  int main(void) [7-9]",
+	].join("\n"));
 	expect(resultText(outlined!)).toBe([
 		"21 lines",
 		"",

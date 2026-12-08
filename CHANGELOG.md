@@ -6,6 +6,10 @@
 
 - Trim duplicate wording from the `<ipython>` section and the `ipython` tool description; no rule is added or removed.
 
+### Fixed
+
+- `outline()` works with `tree-sitter-language-pack` 2.x while retaining support for the previous API.
+
 ## [0.6.0] - 2026-12-06
 
 ### Changed

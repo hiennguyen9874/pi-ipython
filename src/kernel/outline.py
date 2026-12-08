@@ -54,8 +54,13 @@ def outline(path: str | os.PathLike[str]) -> str:
     language = _tslp.detect_language_from_path(path)
     if not language:
         raise ValueError(f"outline() does not support {path}: unknown language. Read the file instead.")
+    # In 2.x the deadline API moved onto Pack, and ProcessConfig takes a feature list.
+    legacy_load = getattr(_tslp, "get_language_with_deadline", None)
     try:
-        _tslp.get_language_with_deadline(language, DOWNLOAD_TIMEOUT_SECONDS)
+        if legacy_load is None:
+            _tslp.Pack.default().language_with_deadline(language, DOWNLOAD_TIMEOUT_SECONDS)
+        else:
+            legacy_load(language, DOWNLOAD_TIMEOUT_SECONDS)
     except Exception as error:
         raise RuntimeError(
             f"outline() could not load the {language} parser ({type(error).__name__}: {error}). Read the file instead."
@@ -66,11 +71,13 @@ def outline(path: str | os.PathLike[str]) -> str:
     if len(data) > MAX_FILE_BYTES:
         raise _too_large(path)
     source = data.decode("utf-8", errors="replace")
-    result = _tslp.process(
-        source,
-        _tslp.ProcessConfig(language=language, structure=True, imports=True, exports=False, symbols=True, diagnostics=True),
-    )
-    return _render(source.encode("utf-8"), _line_count(source), result)
+    if legacy_load is None:
+        config = _tslp.ProcessConfig(language=language, features=["structure", "imports", "symbols", "diagnostics"])
+    else:
+        config = _tslp.ProcessConfig(
+            language=language, structure=True, imports=True, exports=False, symbols=True, diagnostics=True,
+        )
+    return _render(source.encode("utf-8"), _line_count(source), _tslp.process(source, config))
 
 
 def _too_large(path: str) -> ValueError:
