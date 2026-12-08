@@ -59,7 +59,16 @@ The Kernel environment includes requests, httpx, pyyaml, tomli, python-dotenv, p
 
 ### Outline (experimental)
 
-To give the model `outline(path)`, add `tree-sitter-language-pack` to `python.packages`. `outline` returns a source file's imports, classes, and functions with signatures and line ranges, so the model reads only the lines it needs. Parsers download on first use into `~/.cache/tree-sitter-language-pack/`. [#63](https://github.com/hiennguyen9874/pi-ipython/issues/63) tracks whether it ships on by default.
+To give the model `outline(path)`, add `tree-sitter-language-pack` to `python.packages`. `outline` returns a source file's imports, classes, and functions with signatures and line ranges, so the model reads only the lines it needs. Parsers download on first use (up to 30 seconds) and are cached under `~/.cache/tree-sitter-language-pack/` by default. [#63](https://github.com/hiennguyen9874/pi-ipython/issues/63) tracks whether it ships on by default.
+
+To avoid a download during `outline()`, run this once in a Kernel Cell while online. List only the languages you need; future Cells and Kernels using the same cache can reuse them.
+
+```python
+from tree_sitter_language_pack import get_language
+
+for language in ("c", "python"):
+    get_language(language)
+```
 
 ### Fix `No module named 'hatchling'`
 

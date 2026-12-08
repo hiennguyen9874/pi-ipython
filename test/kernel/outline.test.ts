@@ -60,7 +60,7 @@ test.skipIf(process.platform === "win32")("with tree-sitter-language-pack instal
 			execFileSync("mkfifo", [join(dirs.cwd, "pkg", "pipe.py")]);
 		},
 	});
-	const [outlinedC, outlined, broken, errors] = await h.runCells(
+	const [outlinedC, outlined, broken, errors, timeout] = await h.runCells(
 		"print(outline('pkg/sample.c'))",
 		"print(outline('pkg/repo.py'))",
 		"print(outline(Path('pkg/broken.py')))",
@@ -70,6 +70,22 @@ test.skipIf(process.platform === "win32")("with tree-sitter-language-pack instal
 			"        outline(p)",
 			"    except Exception as e:",
 			"        print(type(e).__name__, e)",
+		].join("\n"),
+		[
+			"import tree_sitter_language_pack as pack",
+			"from types import SimpleNamespace",
+			"from unittest.mock import Mock, patch",
+			"load = Mock(side_effect=pack.AcquisitionTimeoutError('fixture'))",
+			"if hasattr(pack, 'get_language_with_deadline'):",
+			"    stub = patch.object(pack, 'get_language_with_deadline', load)",
+			"else:",
+			"    stub = patch.object(pack, 'Pack', SimpleNamespace(default=lambda: SimpleNamespace(language_with_deadline=load)))",
+			"with stub:",
+			"    try:",
+			"        outline('pkg/sample.c')",
+			"    except RuntimeError as error:",
+			"        print(error)",
+			"load.assert_called_once_with('c', 30.0)",
 		].join("\n"),
 	);
 	expect(resultText(outlinedC!)).toBe([
@@ -106,6 +122,11 @@ test.skipIf(process.platform === "win32")("with tree-sitter-language-pack instal
 		"ValueError pkg/big.py is too large to outline (over 2097152 bytes); read the lines you need instead.",
 		"ValueError outline() takes a regular file: pkg/pipe.py",
 	].join("\n"));
+
+	expect(resultText(timeout!)).toBe(
+		"outline() timed out after 30s loading the c parser. Retry or download it ahead of time in the Kernel with " +
+		"`from tree_sitter_language_pack import get_language; get_language('c')`. If offline, read the file instead.",
+	);
 
 	const prompt = await systemPrompt(h);
 	expect(prompt).toContain(`- Batch steps whose intermediate results you do not need to see. Print just enough: slices, counts.\n${OUTLINE_RULE}\n- Edit by replacing text that occurs exactly once`);

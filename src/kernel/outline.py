@@ -18,7 +18,7 @@ import tree_sitter_language_pack as _tslp
 __all__ = ["outline"]
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
-DOWNLOAD_TIMEOUT_SECONDS = 10.0
+DOWNLOAD_TIMEOUT_SECONDS = 30.0
 MAX_SIGNATURE_CHARS = 160
 MAX_LINE_CHARS = 120
 
@@ -62,6 +62,13 @@ def outline(path: str | os.PathLike[str]) -> str:
         else:
             legacy_load(language, DOWNLOAD_TIMEOUT_SECONDS)
     except Exception as error:
+        if isinstance(error, getattr(_tslp, "AcquisitionTimeoutError", ())):
+            raise RuntimeError(
+                f"outline() timed out after {DOWNLOAD_TIMEOUT_SECONDS:g}s loading the {language} parser. "
+                "Retry or download it ahead of time in the Kernel with "
+                f"`from tree_sitter_language_pack import get_language; get_language({language!r})`. "
+                "If offline, read the file instead."
+            ) from None
         raise RuntimeError(
             f"outline() could not load the {language} parser ({type(error).__name__}: {error}). Read the file instead."
         ) from None
