@@ -232,11 +232,12 @@ test("with only deferred MCP tools the description gains the pi section once the
 
 // Compact listing (piTools.compact, #144).
 
-const COMPACT_INTRO = "Pi tools you can call from Python with `await pi.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count.";
-const SEARCH_HINT = "List a namespace's tools with `await pi.search(query, namespace=name)`.";
-const TOOLS_HINT = "List a namespace's tools with `[t for t in await pi.tools() if t[\"namespace\"] == name]`.";
+const COMPACT_INTRO = "Pi tools you can call from Python with `await pi.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await pi.tools()` lists every callable tool.";
+const NAMESPACE_HINT = "List a namespace's tools with `[t for t in await pi.tools() if t[\"namespace\"] == name]`";
+const SEARCH_HINT = `${NAMESPACE_HINT}; find matching ones with \`await pi.search(query, namespace=name)\`.`;
+const TOOLS_HINT = `${NAMESPACE_HINT}.`;
 /** Only in the full (per-tool) listing. */
-const FULL_LIST_HINT = "This list may be incomplete";
+const FULL_LIST_HINT = "`await pi.describe(name)` shows a tool's parameters";
 const DOCS_LINE = "- `mcp__docs` (3 tools): Docs server.";
 
 /** Describes and calls a direct, a codemode, a deferred, and a deferred MCP tool. */
@@ -250,12 +251,15 @@ const CONTRACT_CELL = [
 
 test("compact listing: mixed tools get names and namespace lines, deferred MCP namespaces included, with the same calls and Call contracts", async () => {
 	const run = async (compact: boolean) => {
+		// Gated so the MCP server registers only once the Cell starts, never before the first request.
+		let gate = "";
 		const harness = await createHarness({
 			setup: (dirs) => {
-				writeMcpConfig(dirs.agentDir);
+				gate = join(dirs.agentDir, "mcp-ready");
+				writeMcpConfig(dirs.agentDir, gate);
 				writeConfigs(dirs, { piTools: { compact } });
 			},
-			extensions: [exposures, { name: "mcp", builtin: true, factory: createMcpExtension() }],
+			extensions: [exposures, { name: "mcp", builtin: true, factory: gatedMcp(() => gate) }],
 		});
 		h = harness;
 		const seen = await descriptionsSeen(harness, CONTRACT_CELL);
@@ -323,21 +327,32 @@ test.each([true, false])("compact listing: entries over the budget are counted, 
 		setup: (dirs) => writeConfigs(dirs, { piTools: { compact: true, search } }),
 		extensions: [many],
 	});
-	const [description] = await descriptionsSeen(h, "print(len(await pi.tools()), await pi.tool('server_59_b'), await pi.tool('plain_299'))");
+	// Discover an omitted namespace's tools through the advertised lookups, get their Call contracts, then call them.
+	const cell = [
+		"ns = sorted(t['name'] for t in await pi.tools() if t['namespace'] == 'server_59')",
+		search ? "found = sorted(t['name'] for t in await pi.search('deferred tool', namespace='server_59'))" : "found = ns",
+		"d, p = await pi.describe(found[-1]), await pi.describe('plain_299')",
+		"print(len(await pi.tools()), ns, found, d['name'], await pi.tool(d['name']), p['name'], await pi.tool(p['name']))",
+	].join("\n");
+	const [description] = await descriptionsSeen(h, cell);
 	const section = description!.slice(description!.indexOf(COMPACT_INTRO));
 	expect(section.length).toBeLessThanOrEqual(4000);
 	expect(section.split("\n")[0]).toBe(`${COMPACT_INTRO} ${search ? SEARCH_HINT : TOOLS_HINT}`);
 	const namespaces = section.match(/^- `server_\d+` \(2 tools\): x+…$/gm)?.length ?? 0;
 	const names = section.match(/`plain_\d+`/g)?.length ?? 0;
-	const omitted = section.match(/^(?:(\d+) namespaces? )?(?:and )?(?:(\d+) tools? )?not listed; `await pi\.tools\(\)` lists every callable tool\.$/m);
+	const omitted = section.match(/^(?:(\d+) namespaces? )?(?:and )?(?:(\d+) tools? )?not listed\.$/m);
 	expect(omitted).not.toBeNull();
 	expect(namespaces).toBeGreaterThan(0);
 	expect(namespaces + Number(omitted![1] ?? 0)).toBe(60);
 	expect(names + Number(omitted![2] ?? 0)).toBe(300);
 	expect(section).not.toContain("not the first line");
 	expect(section).not.toContain("secret");
+	expect(section).not.toContain("server_59");
+	expect(section).not.toContain("plain_299");
 	if (!search) expect(description).not.toContain("pi.search");
-	expect(resultText(h.session.messages.find((m) => m.role === "toolResult")!)).toBe("420 server_59_b ran plain_299 ran");
+	expect(resultText(h.session.messages.find((m) => m.role === "toolResult")!)).toBe(
+		"420 ['server_59_a', 'server_59_b'] ['server_59_a', 'server_59_b'] server_59_b server_59_b ran plain_299 plain_299 ran",
+	);
 });
 
 test("compact listing: piTools.list false still leaves the list out", async () => {

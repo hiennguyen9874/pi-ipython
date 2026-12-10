@@ -17,9 +17,9 @@ const CHARS_PER_TOKEN = 4;
 
 export interface PiToolListOptions {
 	/** `piTools.compact`: names and one line per namespace instead of a line per tool. */
-	compact?: boolean;
-	/** `piTools.search`: whether the compact listing's lookup hint may use `pi.search`. */
-	search?: boolean;
+	compact: boolean;
+	/** `piTools.search`: whether the compact listing's lookup hint may mention `pi.search`. */
+	search: boolean;
 }
 
 interface Entry {
@@ -42,9 +42,9 @@ interface Group {
 export function listPiTools(
 	loadout: ToolLoadout,
 	bridged: ReadonlySet<string>,
-	options: PiToolListOptions = {},
+	options: PiToolListOptions,
 ): string | undefined {
-	if (options.compact) return listPiToolsCompactly(loadout, bridged, options.search ?? true);
+	if (options.compact) return listPiToolsCompactly(loadout, bridged, options.search);
 	const groups = new Map<string, Group>([["", { namespace: undefined, entries: [] }]]);
 	let count = 0;
 	for (const tool of loadout.callable) {
@@ -90,10 +90,11 @@ export function listPiTools(
 /**
  * The compact listing (`piTools.compact`, #144): the names of namespace-less `direct` and `codemode` tools on one
  * line, then one line per namespace holding any callable tool (`deferred` ones included, such as MCP servers) with
- * its tool count and the first line of its description, and one shared hint for finding a namespace's tools. Tools
- * inside a namespace are not enumerated. Everything fits `COMPACT_PI_TOOL_LIST_BUDGET`; namespace lines are placed
- * before names, and what does not fit is counted on a last line pointing at `pi.tools()`. Undefined when there is
- * nothing to list.
+ * its tool count and the first line of its description, and one shared hint for listing a namespace's tools. Tools
+ * inside a namespace and namespace-less `deferred` tools are not named, so the intro always marks the list as
+ * possibly incomplete and points at `pi.tools()`, which enumerates (`pi.search` only ranks matches). Everything
+ * fits `COMPACT_PI_TOOL_LIST_BUDGET`; namespace lines are placed before names, and what does not fit is counted on
+ * a last line. Undefined when there is nothing to list.
  */
 function listPiToolsCompactly(loadout: ToolLoadout, bridged: ReadonlySet<string>, search: boolean): string | undefined {
 	const names: string[] = [];
@@ -111,12 +112,11 @@ function listPiToolsCompactly(loadout: ToolLoadout, bridged: ReadonlySet<string>
 	if (names.length === 0 && namespaces.size === 0) return undefined;
 
 	const name = (n: string) => `\`${n}\``;
-	const lookup = search
-		? "`await pi.search(query, namespace=name)`"
-		: "`[t for t in await pi.tools() if t[\"namespace\"] == name]`";
+	const lookup = "List a namespace's tools with `[t for t in await pi.tools() if t[\"namespace\"] == name]`"
+		+ (search ? "; find matching ones with `await pi.search(query, namespace=name)`." : ".");
 	const intro = [
-		"Pi tools you can call from Python with `await pi.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count.",
-		...(namespaces.size > 0 ? [`List a namespace's tools with ${lookup}.`] : []),
+		"Pi tools you can call from Python with `await pi.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await pi.tools()` lists every callable tool.",
+		...(namespaces.size > 0 ? [lookup] : []),
 	].join(" ");
 	const namespaceLines = [...namespaces.values()]
 		.sort((a, b) => a.namespace.name.localeCompare(b.namespace.name))
@@ -132,7 +132,7 @@ function listPiToolsCompactly(loadout: ToolLoadout, bridged: ReadonlySet<string>
 			...(groups > 0 ? [`${groups} namespace${groups === 1 ? "" : "s"}`] : []),
 			...(tools > 0 ? [`${tools} tool${tools === 1 ? "" : "s"}`] : []),
 		];
-		return `${parts.join(" and ")} not listed; \`await pi.tools()\` lists every callable tool.`;
+		return `${parts.join(" and ")} not listed.`;
 	};
 	let remaining = COMPACT_PI_TOOL_LIST_BUDGET * CHARS_PER_TOKEN - intro.length
 		- (2 + omissionLine(names.length, namespaceLines.length).length);
