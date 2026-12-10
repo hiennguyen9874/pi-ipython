@@ -25,8 +25,9 @@ __all__ = [
 class ToolError(RuntimeError):
     """A Bridged call failed: unknown or excluded tool, invalid arguments, a blocking hook, or the tool's own error.
 
-    ``result`` is the failed tool's structured result (a dict) when it declares an output
-    schema and its error result carries one, otherwise None.
+    ``result`` is the error result's structuredContent dict when the tool declares an
+    output schema and supplies one, otherwise None (including hook blocks, invalid
+    arguments, unknown tools, and calls after the Cell finished).
     """
 
     def __init__(self, message: str, result: dict[str, Any] | None = None) -> None:
@@ -149,9 +150,10 @@ async def _model_call(data: dict[str, Any]) -> Any:
 async def tool(name: str, args: dict[str, Any] | None = None) -> Any:
     """Call the Pi tool ``name`` with ``args``.
 
-    Returns the tool's structured result (a dict) when it declares an output schema,
+    Returns structuredContent when the tool declares an output schema and supplies it,
     otherwise its text content as one str. Raises ToolError when the call fails; its
-    ``result`` holds a failed structured tool's result.
+    ``result`` is the error result's structuredContent dict when the tool declares an
+    output schema and supplies one, otherwise None.
     """
     if not isinstance(name, str) or not name:
         raise TypeError("name must be a non-empty str")

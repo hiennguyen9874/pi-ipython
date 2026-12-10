@@ -118,8 +118,10 @@ function outputSchema(ctx: ExtensionToolContext, name: string): unknown {
 }
 
 /**
- * As codemode: `structuredContent` for tools with an output schema, else the text; images become a marker.
- * An error outcome rejects with its text, carrying `structuredContent` as `pi.ToolError.result` on the same terms.
+ * Successful calls return `structuredContent` when the tool declares an output schema and supplies it,
+ * else the text; images become a marker. Errors raise `pi.ToolError` with their text and, when available
+ * from a tool with an output schema, a structured dict in `result`. Unlike pi codemode, we also raise
+ * for failed structured calls rather than returning their structured result.
  */
 function toPythonValue(name: string, { result, isError }: ToolOutcome, structured: boolean): unknown {
 	const blocks = result.content ?? [];
