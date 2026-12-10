@@ -52,6 +52,10 @@ _Avoid_: host tool, extension tool
 One call a Cell makes to a Pi tool, subject to pi's tool hooks and permission checks.
 _Avoid_: nested call, host request, tool bridge call
 
+**Call contract**:
+What the model needs to know before its first call to a Pi tool: the parameters it takes, its usage guidelines, and the shape of what it returns.
+_Avoid_: schema, signature, tool spec
+
 **Model call**:
 One request a Cell makes to a model outside the session's conversation, with no tools and no Kernel of its own: either a chat model answering a prompt (text, optionally with images) with text, or a classifier answering typed questions about given data.
 _Avoid_: sub-call, LLM call, subagent, Bridged call (that is a Pi tool's)
