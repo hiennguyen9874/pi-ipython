@@ -54,7 +54,12 @@ export async function answerHostRequest(
 			if (!found) throw new Error(`Namespace ${namespace} not found`);
 			tools = callable.filter((tool) => tool.namespace?.name === found.name);
 		}
-		const matches = new Bm25Ranker().rank(query, tools.map(createToolSearchDocument), limit as number);
+		const documents = tools.map((tool) => {
+			const document = createToolSearchDocument(tool);
+			// Within a namespace its shared metadata cannot distinguish tools and should not match them.
+			return namespace == null ? document : { ...document, namespaceText: undefined };
+		});
+		const matches = new Bm25Ranker().rank(query, documents, limit as number);
 		return matches.map((match) => toolEntry(tools.find((tool) => tool.name === match.name)!));
 	}
 	if (data.type === PI_DESCRIBE_NAMESPACE_REQUEST) {

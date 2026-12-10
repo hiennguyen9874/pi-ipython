@@ -128,6 +128,43 @@ test("pi.search(namespace=) ranks only that namespace's tools, by name or alias,
 	]);
 });
 
+test("pi.search(namespace=) ignores shared namespace metadata but ranks tool fields", async () => {
+	const server: ExtensionFactory = (pi) => {
+		for (const [name, description, parameters] of [
+			["alpha", "General operation.", Type.Object({})],
+			["beta", "Find a crimson item.", Type.Object({})],
+			["gamma", "Another operation.", Type.Object({ crimson: Type.String({ description: "A color" }) })],
+			["crimson", "General operation.", Type.Object({})],
+		] as const) {
+			pi.registerTool({
+				name: `mcp__docs__${name}`,
+				label: name,
+				description,
+				namespace: { name: "mcp__docs", aliases: ["docs"], description: "Internal server", instructions: "Confidential guidance" },
+				parameters,
+				execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+			});
+		}
+	};
+	h = await createHarness({ extensions: [server] });
+	const [r] = await h.runCells([
+		"names = lambda ts: [t['name'] for t in ts]",
+		"print(names(await pi.search('internal', namespace='docs')))",
+		"print(names(await pi.search('confidential', namespace='mcp__docs')))",
+		"print(names(await pi.search('internal')))",
+		"print(names(await pi.search('confidential')))",
+		"print(names(await pi.search('crimson', namespace='docs')))",
+	].join("\n"));
+	expect(r?.isError).toBe(false);
+	expect(resultText(r!).split("\n")).toEqual([
+		"[]",
+		"[]",
+		"['mcp__docs__alpha', 'mcp__docs__beta', 'mcp__docs__gamma', 'mcp__docs__crimson']",
+		"['mcp__docs__alpha', 'mcp__docs__beta', 'mcp__docs__gamma', 'mcp__docs__crimson']",
+		"['mcp__docs__crimson', 'mcp__docs__beta', 'mcp__docs__gamma']",
+	]);
+});
+
 test("pi.search() raises pi.ToolError when piTools.search is false", async () => {
 	h = await createHarness({
 		setup: ({ cwd }) => {
