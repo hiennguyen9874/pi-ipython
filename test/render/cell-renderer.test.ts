@@ -31,7 +31,7 @@ function renderRow(h: Harness, result: ToolResultMessage, { expanded = false, sh
 	row.markExecutionStarted();
 	row.setArgsComplete();
 	row.updateResult({ content: result.content, details: result.details, isError: result.isError });
-	return row.render(width);
+	return [...row.render(width)];
 }
 
 /** The theme pi is rendering with, to compare styled spans. */

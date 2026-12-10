@@ -74,8 +74,8 @@ test.each(["direct", "codemode", "deferred"])("builtin:mcp tools with %s exposur
 	]);
 	expect(JSON.parse(lines[2]!)).toEqual({
 		name: "mcp__docs",
-		// pi's MCP extension sets a namespace description only from the server's configured description.
-		description: null,
+		// pi 1.9 derives the description from the first line of server instructions.
+		description: "Docs server.",
 		instructions: "Docs server.\nSearch before you look up a page.",
 	});
 	expect([lines[1], ...lines.slice(3)]).toEqual([

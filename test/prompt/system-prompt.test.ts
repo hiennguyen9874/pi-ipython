@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Context, fauxAssistantMessage, fauxToolCall, getCurrentTools, getSystemMessageText } from "@earendil-works/pi-ai";
-import { type ExtensionAPI, type ToolExposure } from "@earendil-works/pi-coding-agent";
+import { createCodemodeExtension, type ExtensionAPI, type ToolExposure } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test } from "vitest";
 import { Type } from "typebox";
 import { createHarness, type Harness, resultText, systemPrompt, writeConfigs } from "../harness.ts";
@@ -13,6 +13,7 @@ afterEach(async () => {
 });
 
 interface ProviderRequest {
+	tools: string[];
 	prompt: string;
 	/** The `ipython` description. */
 	description: string;
@@ -23,6 +24,7 @@ function seen(context: Context): ProviderRequest {
 	const system = context.messages.find((m) => m.role === "system");
 	const tool = getCurrentTools(context.messages).find((t) => t.name === "ipython");
 	return {
+		tools: getCurrentTools(context.messages).map((t) => t.name),
 		prompt: system ? getSystemMessageText(system) : "",
 		description: tool?.description ?? "",
 		parameters: tool?.parameters,
@@ -108,6 +110,25 @@ test("the prompt names no tool other than ipython and warns against magics and !
 	// Pin the default ipython section without optional Background-command guidance.
 	const baseline = readFileSync(new URL("../fixtures/no-pi-tools-prompt.txt", import.meta.url), "utf8");
 	expect(`${section(prompt, "ipython")}\n`).toBe(baseline);
+});
+
+test.each(["before", "after"] as const)("codemode loaded %s ipython does not leak its inventory into the request", async (order) => {
+	const codemode = createCodemodeExtension();
+	const other: (pi: ExtensionAPI) => void = (pi) => {
+		pi.registerTool({ name: "inventory_direct", label: "Direct", description: "Unique direct capability.", parameters: Type.Object({}), execute: async () => ({ content: [{ type: "text", text: "ok" }], details: undefined }) });
+		pi.registerTool({ name: "inventory_script", label: "Script", description: "Unique script capability.", exposure: "codemode", parameters: Type.Object({}), execute: async () => ({ content: [{ type: "text", text: "ok" }], details: undefined }) });
+	};
+	h = await createHarness({
+		tools: ["ipython", "codemode", "inventory_direct", "inventory_script"],
+		...(order === "before" ? { extensionsBefore: [codemode, other] } : { extensions: [codemode, other] }),
+	});
+	const { prompt, description, tools } = await providerRequest(h);
+	expect(tools).toEqual(["ipython"]);
+	expect(prompt).not.toContain("<codemode>");
+	for (const text of ["inventory_direct", "inventory_script", "Unique direct capability.", "Unique script capability."]) {
+		expect(prompt).not.toContain(text);
+		expect(description).toContain(text);
+	}
 });
 
 const PARALLEL_RULES = [

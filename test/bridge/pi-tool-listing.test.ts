@@ -125,7 +125,7 @@ test("MCP tools with direct exposure are listed under their server's namespace",
 		extensions: [{ name: "mcp", builtin: true, factory: createMcpExtension() }],
 	});
 	const [description] = await descriptionsSeen(h);
-	expect(description).toContain("## mcp__docs\n- `mcp__docs__echo`: Docs echo.\n- `mcp__docs__hidden`: Docs hidden.\n- `mcp__docs__guarded`: Docs guarded.");
+	expect(description).toContain("## mcp__docs\nDocs server.\n- `mcp__docs__echo`: Docs echo.\n- `mcp__docs__hidden`: Docs hidden.\n- `mcp__docs__guarded`: Docs guarded.");
 });
 
 test("tools over the 3000-token budget are dropped round-robin and their namespace is marked", async () => {

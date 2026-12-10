@@ -10,7 +10,11 @@ pi-ipython no longer builds its own system prompt. In `before_agent_start` it ta
 
 ## Consequences
 
-- The prompt is forced, so it stays fixed for the whole run and pi's per-section patching is off. Everything that can change within a run (whether any Pi tool is callable, and the `pi` API) is in the `ipython` tool description, which `prepareLoadout` refreshes every turn.
+- The prompt is forced, so it stays fixed for the whole run and pi's per-section patching is off. Everything that can change within a run (whether any Pi tool is callable, and the `pi` API) is in the `ipython` tool description, which `prepareLoadout` refreshes when pi applies the loadout.
 - Later edits to `sections` or `promptGuidelines` do not change the forced text. A later handler can replace it by returning a prompt that ignores `event.systemPrompt`, or restore structured rendering by clearing `forceSystemPrompt`. Extensions that edit `event.systemPrompt` compose in either order.
 - The session transcript records pi's structured prompt without the inserted sections. `ctx.getSystemPrompt()` during a run returns the forced text.
 - The insertion point is configurable (`systemPrompt.ipythonAfter`, then `systemPrompt.ipythonBefore`). The default stays "before `<docs>`". An extension that inserts at the same marker lands before or after `<ipython>` depending on load order. `ipythonAfter: ["rules"]` anchors `<ipython>` to the end of `<rules>` instead, ahead of extensions that insert before `<docs>`. A later handler can still insert directly after `</rules>`. Pi 1.5.2 reapplies the forced prompt after `context_with_system`, so that hook cannot correct the final order.
+
+## Pi 1.9
+
+Pi still reapplies a forced prompt after `context_with_system`; changing that hook cannot reorder the final text. Its `prepareLoadout` hooks receive the same initial loadout, and their hidden declarations are combined for provider requests. They run when the loadout is applied, not as a guaranteed per-turn callback. Codemode now writes its inventory to a `codemode` prompt section in `before_agent_start` when active. pi-ipython deactivates codemode when enforcing its exclusive loadout; provider-facing tests cover both extension orders and an initially active codemode, so its inventory is not delivered alongside the `ipython` description.

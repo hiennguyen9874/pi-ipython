@@ -28,7 +28,7 @@ For unfamiliar repositories, untrusted prompts, or untrusted data, run pi in a c
 
 ## Install
 
-You need pi and [uv](https://docs.astral.sh/uv/) on your `PATH`. uv downloads Python for you.
+You need pi 1.9.0 or later and [uv](https://docs.astral.sh/uv/) on your `PATH`. uv downloads Python for you.
 
 ```bash
 pi install npm:pi-ipython     # all sessions

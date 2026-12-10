@@ -183,7 +183,7 @@ class TailPreview implements Component {
 				truncateToWidth(expandHint(`${skippedCount} earlier lines`, this.theme, this.context), width, "..."),
 				...visualLines,
 			]
-			: visualLines;
+			: [...visualLines];
 		this.cache = { width, lines };
 		return lines;
 	}
