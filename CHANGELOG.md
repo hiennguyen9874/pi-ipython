@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `piTools.compact` (default `false`, #144): an experimental compact Listed Pi tools for the #132 eval. The `ipython` description names namespace-less `direct` and `codemode` tools on one line, then gives one line per namespace holding any callable tool, `deferred` ones (such as MCP servers) included, with its tool count and the first line of its description, plus one shared hint for listing a namespace's tools: `pi.search(query, namespace=name)`, or a `pi.tools()` filter while `piTools.search` is off. Tools inside namespaces are not enumerated. The listing fits 1000 estimated tokens; namespace lines are placed first, and omitted namespaces and tools are counted on a line pointing at `pi.tools()`. Exposure, permissions, callability, and Call contracts are unchanged; `piTools.list: false` still leaves the listing out. With the option off the description is unchanged.
+
 ### Changed
 
 - Trim duplicate wording from the `<ipython>` section and the `ipython` tool description; no rule is added or removed.

@@ -9,7 +9,18 @@ import type { ToolLoadout, ToolNamespace } from "@earendil-works/pi-coding-agent
 
 /** Fixed budget for the listed tool entries, in estimated tokens. */
 export const PI_TOOL_LIST_BUDGET = 3000;
+/** Budget for the whole compact listing (`piTools.compact`), intro and omission line included, in estimated tokens. */
+export const COMPACT_PI_TOOL_LIST_BUDGET = 1000;
+/** Characters kept of a namespace's first description line in the compact listing. */
+const COMPACT_SUMMARY_CHARS = 160;
 const CHARS_PER_TOKEN = 4;
+
+export interface PiToolListOptions {
+	/** `piTools.compact`: names and one line per namespace instead of a line per tool. */
+	compact?: boolean;
+	/** `piTools.search`: whether the compact listing's lookup hint may use `pi.search`. */
+	search?: boolean;
+}
 
 interface Entry {
 	name: string;
@@ -25,9 +36,15 @@ interface Group {
 /**
  * The listing appended to the `ipython` description, or undefined when no callable tool has `direct` or
  * `codemode` exposure. `bridged` holds the names Cells may call; `deferred` tools are never listed, so
- * tools registering late with that exposure (MCP by default) leave the description unchanged.
+ * tools registering late with that exposure (MCP by default) leave the description unchanged. With `compact`
+ * (`piTools.compact`, off by default) the listing is `listPiToolsCompactly` instead.
  */
-export function listPiTools(loadout: ToolLoadout, bridged: ReadonlySet<string>): string | undefined {
+export function listPiTools(
+	loadout: ToolLoadout,
+	bridged: ReadonlySet<string>,
+	options: PiToolListOptions = {},
+): string | undefined {
+	if (options.compact) return listPiToolsCompactly(loadout, bridged, options.search ?? true);
 	const groups = new Map<string, Group>([["", { namespace: undefined, entries: [] }]]);
 	let count = 0;
 	for (const tool of loadout.callable) {
@@ -68,6 +85,86 @@ export function listPiTools(loadout: ToolLoadout, bridged: ReadonlySet<string>):
 		if (lines.length > 0) sections.push(lines.join("\n"));
 	}
 	return sections.join("\n\n");
+}
+
+/**
+ * The compact listing (`piTools.compact`, #144): the names of namespace-less `direct` and `codemode` tools on one
+ * line, then one line per namespace holding any callable tool (`deferred` ones included, such as MCP servers) with
+ * its tool count and the first line of its description, and one shared hint for finding a namespace's tools. Tools
+ * inside a namespace are not enumerated. Everything fits `COMPACT_PI_TOOL_LIST_BUDGET`; namespace lines are placed
+ * before names, and what does not fit is counted on a last line pointing at `pi.tools()`. Undefined when there is
+ * nothing to list.
+ */
+function listPiToolsCompactly(loadout: ToolLoadout, bridged: ReadonlySet<string>, search: boolean): string | undefined {
+	const names: string[] = [];
+	const namespaces = new Map<string, { namespace: ToolNamespace; tools: number }>();
+	for (const tool of loadout.callable) {
+		const exposure = loadout.getExposure(tool.name);
+		if (!bridged.has(tool.name) || exposure === "hidden") continue;
+		const namespace = loadout.getNamespace(tool.name);
+		if (namespace) {
+			const entry = namespaces.get(namespace.name) ?? { namespace, tools: 0 };
+			entry.tools++;
+			namespaces.set(namespace.name, entry);
+		} else if (exposure === "direct" || exposure === "codemode") names.push(tool.name);
+	}
+	if (names.length === 0 && namespaces.size === 0) return undefined;
+
+	const name = (n: string) => `\`${n}\``;
+	const lookup = search
+		? "`await pi.search(query, namespace=name)`"
+		: "`[t for t in await pi.tools() if t[\"namespace\"] == name]`";
+	const intro = [
+		"Pi tools you can call from Python with `await pi.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count.",
+		...(namespaces.size > 0 ? [`List a namespace's tools with ${lookup}.`] : []),
+	].join(" ");
+	const namespaceLines = [...namespaces.values()]
+		.sort((a, b) => a.namespace.name.localeCompare(b.namespace.name))
+		.map(({ namespace, tools }) => {
+			const summary = clip(namespace.description?.trim().split(/\r?\n/)[0]?.trim() ?? "", COMPACT_SUMMARY_CHARS);
+			return `- ${name(namespace.name)} (${tools} tool${tools === 1 ? "" : "s"})${summary ? `: ${summary}` : ""}`;
+		});
+	const namesPrefix = "- Tools: ";
+
+	// Reserve room for the largest possible omission line, then place namespace lines before names.
+	const omissionLine = (tools: number, groups: number) => {
+		const parts = [
+			...(groups > 0 ? [`${groups} namespace${groups === 1 ? "" : "s"}`] : []),
+			...(tools > 0 ? [`${tools} tool${tools === 1 ? "" : "s"}`] : []),
+		];
+		return `${parts.join(" and ")} not listed; \`await pi.tools()\` lists every callable tool.`;
+	};
+	let remaining = COMPACT_PI_TOOL_LIST_BUDGET * CHARS_PER_TOKEN - intro.length
+		- (2 + omissionLine(names.length, namespaceLines.length).length);
+	const shownNamespaces: string[] = [];
+	for (const line of namespaceLines) {
+		if (line.length + 1 > remaining) break;
+		shownNamespaces.push(line);
+		remaining -= line.length + 1;
+	}
+	const shownNames: string[] = [];
+	remaining -= namesPrefix.length + 1;
+	for (const n of names) {
+		const cost = name(n).length + (shownNames.length > 0 ? 2 : 0);
+		if (cost > remaining) break;
+		shownNames.push(name(n));
+		remaining -= cost;
+	}
+
+	const lines = [
+		...(shownNames.length > 0 ? [`${namesPrefix}${shownNames.join(", ")}`] : []),
+		...shownNamespaces,
+	];
+	const omittedTools = names.length - shownNames.length;
+	const omittedNamespaces = namespaceLines.length - shownNamespaces.length;
+	if (omittedTools > 0 || omittedNamespaces > 0) lines.push(omissionLine(omittedTools, omittedNamespaces));
+	return [intro, lines.join("\n")].join("\n\n");
+}
+
+/** `text` cut to at most `max` characters, ending with "…" when cut. */
+function clip(text: string, max: number): string {
+	const chars = [...text];
+	return chars.length <= max ? text : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
 }
 
 /**

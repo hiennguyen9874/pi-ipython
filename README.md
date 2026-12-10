@@ -95,6 +95,7 @@ await pi.tool("tool_name", {"arg": "value"})  # call a tool
 - `pi.tool` returns a dict when the tool declares an output schema, as every MCP tool does. Other tools return text.
 - A failed call raises `pi.ToolError`. For a tool with an output schema, `e.result` holds the structured error result.
 - The `ipython` description lists `direct` and `codemode` tools, up to about 3000 tokens. `pi.tools()` and `pi.search()` also find `deferred` tools. Nothing can call `hidden` tools.
+- With `piTools.compact` on, the description instead names tools without a namespace and gives one line per namespace, `deferred` ones included; `pi.search(query, namespace=...)` (or `pi.tools()` with search off) lists a namespace's tools.
 
 ### MCP
 
@@ -176,7 +177,7 @@ Defaults:
 	"python": { "source": "uv", "version": "3.13", "defaultPackages": true, "packages": [] },
 	"output": { "maxBytes": 51200, "maxLines": 2000 },
 	"commandLog": { "maxBytes": 33554432 },
-	"piTools": { "list": true, "search": true },
+	"piTools": { "list": true, "search": true, "compact": false },
 	"prelude": { "defaults": true, "imports": [], "prompt": true },
 	"systemPrompt": {
 		"ipythonAfter": [],
@@ -204,6 +205,7 @@ Defaults:
 | `prelude.prompt` | `true` | Lists the pre-imported names in the system prompt. |
 | `piTools.list` | `true` | Lists callable tools in the `ipython` description. |
 | `piTools.search` | `true` | Turns on `pi.search()`. |
+| `piTools.compact` | `false` | Experimental. Lists tools compactly: names of tools without a namespace, then one line per namespace (including namespaces of `deferred` tools such as MCP servers) with its tool count and summary, within about 1000 tokens. Needs `piTools.list`. |
 | `systemPrompt.ipythonAfter` | `[]` | Section tags. `<ipython>` goes right after the first one present. Checked before `ipythonBefore`. |
 | `systemPrompt.ipythonBefore` | `["docs", "addendum", "project_context", "skills", "cwd"]` | Section tags. `<ipython>` goes before the first one present, or at the end if none is present. |
 | `modelCalls.enabled` | `false` | Turns on `pi.ask` and `pi.classify`. |

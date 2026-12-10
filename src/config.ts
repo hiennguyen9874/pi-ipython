@@ -27,7 +27,8 @@ export interface PiIpythonConfig {
 	output: { maxBytes: number; maxLines: number };
 	/** A `bash()` Command log holds at most `maxBytes` per file before rotating to `.1`. */
 	commandLog: { maxBytes: number };
-	piTools: { list: boolean; search: boolean };
+	/** `compact` (default off, #144) swaps the per-tool listing for names and one line per namespace; needs `list`. */
+	piTools: { list: boolean; search: boolean; compact: boolean };
 	/** `imports` concatenates global then project entries instead of the project winning. */
 	prelude: { defaults: boolean; imports: string[]; prompt: boolean };
 	/**
@@ -136,6 +137,7 @@ const FIELDS: Record<string, { valid: (v: unknown) => boolean; expected: string;
 	"commandLog.maxBytes": { valid: isPositiveInt, expected: "a positive integer" },
 	"piTools.list": { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	"piTools.search": { valid: (v) => typeof v === "boolean", expected: "true or false" },
+	"piTools.compact": { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	"prelude.defaults": { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	"prelude.imports": { valid: Array.isArray, expected: "an array of import statements" },
 	"prelude.prompt": { valid: (v) => typeof v === "boolean", expected: "true or false" },
@@ -253,7 +255,7 @@ export function loadConfig(cwd: string, agentDir = getAgentDir(), projectTrusted
 			python: { source, version: get("python.version", DEFAULT_PYTHON_VERSION), defaultPackages: get("python.defaultPackages", true), packages },
 			output: { maxBytes: get("output.maxBytes", DEFAULT_MAX_BYTES), maxLines: get("output.maxLines", DEFAULT_MAX_LINES) },
 			commandLog: { maxBytes: get("commandLog.maxBytes", DEFAULT_COMMAND_LOG_MAX_BYTES) },
-			piTools: { list: get("piTools.list", true), search: get("piTools.search", true) },
+			piTools: { list: get("piTools.list", true), search: get("piTools.search", true), compact: get("piTools.compact", false) },
 			prelude: { defaults: get("prelude.defaults", true), imports: get<string[]>("prelude.imports", []), prompt: get("prelude.prompt", true) },
 			systemPrompt: {
 				ipythonAfter: invalidPlacement ? [] : get<string[]>(PROMPT_AFTER, []),

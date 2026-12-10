@@ -228,3 +228,148 @@ test("with only deferred MCP tools the description gains the pi section once the
 	expect(seen[1]).not.toContain(LIST_INTRO);
 	expect(resultText(h.session.messages.find((m) => m.role === "toolResult")!)).toBe("3");
 });
+
+
+// Compact listing (piTools.compact, #144).
+
+const COMPACT_INTRO = "Pi tools you can call from Python with `await pi.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count.";
+const SEARCH_HINT = "List a namespace's tools with `await pi.search(query, namespace=name)`.";
+const TOOLS_HINT = "List a namespace's tools with `[t for t in await pi.tools() if t[\"namespace\"] == name]`.";
+/** Only in the full (per-tool) listing. */
+const FULL_LIST_HINT = "This list may be incomplete";
+const DOCS_LINE = "- `mcp__docs` (3 tools): Docs server.";
+
+/** Describes and calls a direct, a codemode, a deferred, and a deferred MCP tool. */
+const CONTRACT_CELL = [
+	"import json",
+	"for n in ['echo', 'stats', 'archive', 'mcp__docs__echo']:",
+	"    print(json.dumps(await pi.describe(n), sort_keys=True))",
+	"print(await pi.tool('echo'), await pi.tool('stats'), await pi.tool('archive'))",
+	"print(json.dumps(await pi.tool('mcp__docs__echo', {'text': 'hi'}), sort_keys=True))",
+].join("\n");
+
+test("compact listing: mixed tools get names and namespace lines, deferred MCP namespaces included, with the same calls and Call contracts", async () => {
+	const run = async (compact: boolean) => {
+		const harness = await createHarness({
+			setup: (dirs) => {
+				writeMcpConfig(dirs.agentDir);
+				writeConfigs(dirs, { piTools: { compact } });
+			},
+			extensions: [exposures, { name: "mcp", builtin: true, factory: createMcpExtension() }],
+		});
+		h = harness;
+		const seen = await descriptionsSeen(harness, CONTRACT_CELL);
+		const result = resultText(harness.session.messages.find((m) => m.role === "toolResult")!);
+		await harness.dispose();
+		h = undefined;
+		return { seen, result };
+	};
+	const full = await run(false);
+	const compact = await run(true);
+	expect(compact.result).toBe(full.result);
+	expect(compact.result).toContain('"name": "mcp__docs__echo"');
+	expect(compact.result).toContain("echo ran stats ran archive ran");
+	expect(compact.result).toContain("docs: hi");
+
+	const [before, after] = compact.seen;
+	expect(before).toContain(PI_SECTION);
+	expect(before).toContain("Before first using a tool, call `await pi.describe(name)`");
+	expect(before!.endsWith([
+		`${COMPACT_INTRO} ${SEARCH_HINT}`,
+		"- Tools: `echo`\n- `data` (1 tool): Data helpers.",
+	].join("\n\n"))).toBe(true);
+	expect(after!.endsWith("- `data` (1 tool): Data helpers.\n" + DOCS_LINE)).toBe(true);
+	for (const description of compact.seen) {
+		expect(description).not.toContain(FULL_LIST_HINT);
+		expect(description).not.toContain("Echo text back");
+		expect(description).not.toContain("`stats`");
+		expect(description).not.toContain("archive");
+		expect(description).not.toContain("mcp__docs__");
+	}
+});
+
+test("compact listing: only deferred MCP tools get their namespace line once they register", async () => {
+	let gate = "";
+	h = await createHarness({
+		setup: (dirs) => {
+			gate = join(dirs.agentDir, "mcp-ready");
+			writeMcpConfig(dirs.agentDir, gate);
+			writeConfigs(dirs, { piTools: { compact: true } });
+		},
+		extensions: [{ name: "mcp", builtin: true, factory: gatedMcp(() => gate) }],
+	});
+	const seen = await descriptionsSeen(h, "print(await pi.tool('mcp__docs__echo', {'text': 'hi'}))");
+	expect(seen[0]).toBe(baseDescription(h));
+	expect(seen[1]!.startsWith(`${baseDescription(h)}${PI_SECTION}`)).toBe(true);
+	expect(seen[1]!.endsWith(`${COMPACT_INTRO} ${SEARCH_HINT}\n\n${DOCS_LINE}`)).toBe(true);
+	expect(seen[1]).not.toContain("- Tools:");
+	expect(resultText(h.session.messages.find((m) => m.role === "toolResult")!)).toContain("docs: hi");
+});
+
+test.each([true, false])("compact listing: entries over the budget are counted, never dropped silently (search %s)", async (search) => {
+	const many: ExtensionFactory = (pi) => {
+		for (let i = 0; i < 60; i++) {
+			const name = `server_${String(i).padStart(2, "0")}`;
+			for (const t of ["a", "b"]) {
+				pi.registerTool(tool(`${name}_${t}`, "Deferred tool.", {
+					exposure: "deferred", namespace: { name, description: `${"x".repeat(200)}\nnot the first line` },
+				}));
+			}
+		}
+		for (let i = 0; i < 300; i++) pi.registerTool(tool(`plain_${String(i).padStart(3, "0")}`, "Plain."));
+		pi.registerTool(tool("hidden_tool", "Hidden.", { exposure: "hidden", namespace: { name: "secret" } }));
+	};
+	h = await createHarness({
+		setup: (dirs) => writeConfigs(dirs, { piTools: { compact: true, search } }),
+		extensions: [many],
+	});
+	const [description] = await descriptionsSeen(h, "print(len(await pi.tools()), await pi.tool('server_59_b'), await pi.tool('plain_299'))");
+	const section = description!.slice(description!.indexOf(COMPACT_INTRO));
+	expect(section.length).toBeLessThanOrEqual(4000);
+	expect(section.split("\n")[0]).toBe(`${COMPACT_INTRO} ${search ? SEARCH_HINT : TOOLS_HINT}`);
+	const namespaces = section.match(/^- `server_\d+` \(2 tools\): x+…$/gm)?.length ?? 0;
+	const names = section.match(/`plain_\d+`/g)?.length ?? 0;
+	const omitted = section.match(/^(?:(\d+) namespaces? )?(?:and )?(?:(\d+) tools? )?not listed; `await pi\.tools\(\)` lists every callable tool\.$/m);
+	expect(omitted).not.toBeNull();
+	expect(namespaces).toBeGreaterThan(0);
+	expect(namespaces + Number(omitted![1] ?? 0)).toBe(60);
+	expect(names + Number(omitted![2] ?? 0)).toBe(300);
+	expect(section).not.toContain("not the first line");
+	expect(section).not.toContain("secret");
+	if (!search) expect(description).not.toContain("pi.search");
+	expect(resultText(h.session.messages.find((m) => m.role === "toolResult")!)).toBe("420 server_59_b ran plain_299 ran");
+});
+
+test("compact listing: piTools.list false still leaves the list out", async () => {
+	h = await createHarness({
+		setup: (dirs) => {
+			writeMcpConfig(dirs.agentDir);
+			writeConfigs(dirs, { piTools: { compact: true } }, { piTools: { list: false } });
+		},
+		extensions: [exposures, { name: "mcp", builtin: true, factory: createMcpExtension() }],
+	});
+	const seen = await descriptionsSeen(h, "print(await pi.tool('echo'), await pi.tool('mcp__docs__echo', {'text': 'hi'}))");
+	for (const description of seen) {
+		expect(description).toContain(PI_SECTION);
+		expect(description).not.toContain(LIST_INTRO);
+		expect(description).not.toContain("mcp__docs");
+	}
+	expect(resultText(h.session.messages.find((m) => m.role === "toolResult")!)).toContain("echo ran");
+});
+
+test("an invalid piTools.compact is reported and the full list stays on", async () => {
+	const notices: string[] = [];
+	let file = "";
+	h = await createHarness({
+		ui: { notify: (m) => notices.push(m) },
+		setup: ({ agentDir }) => {
+			file = join(agentDir, "pi-ipython.json");
+			writeFileSync(file, JSON.stringify({ piTools: { compact: "yes" } }));
+		},
+		extensions: [exposures],
+	});
+	expect(notices).toEqual([`pi-ipython config: ${file}: "piTools.compact" must be true or false, got "yes"`]);
+	const [description] = await descriptionsSeen(h);
+	expect(description).toContain("- `echo`: Echo text back.");
+	expect(description).not.toContain(COMPACT_INTRO);
+});
