@@ -291,7 +291,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 					...(config.contextManagement.enabled ? [contextHintLine(config.contextManagement.collapse)] : []),
 				].join("\n");
 				if (api === "") return undefined;
-				const listed = callable && config.piTools.list ? listPiTools(loadout, bridged, config.piTools.search) : undefined;
+				const listed = callable && config.piTools.list ? listPiTools(loadout, bridged) : undefined;
 				return [api, ...(listed ? [listed] : [])].join("\n\n");
 			},
 			startModelCalls: (ctx, signal, onChange) => new CellModelCalls(() => config.modelCalls, ctx, signal, onChange),

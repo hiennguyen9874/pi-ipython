@@ -83,7 +83,7 @@ function baseDescription(harness: Harness): string {
 	return harness.session.getAllTools().find((t) => t.name === "ipython")!.description;
 }
 
-test("direct and codemode tools are listed by namespace after the pi section; deferred MCP namespaces appear after registration", async () => {
+test("direct and codemode tools are listed by namespace after the pi section; deferred and default MCP tools are not, and MCP registration leaves it unchanged", async () => {
 	let gate = "";
 	h = await createHarness({
 		setup: ({ agentDir }) => {
@@ -99,24 +99,22 @@ test("direct and codemode tools are listed by namespace after the pi section; de
 		"- `echo`: Echo text back.",
 		"## data\nData helpers.\n- `stats`: Count items.",
 	].join("\n\n"))).toBe(true);
-	expect(after).toContain('- mcp__docs: Docs server. — `await pi.search(query, namespace="mcp__docs")`');
-	// The deferred tools themselves are not listed.
-	expect(after).not.toContain("- `mcp__docs__echo`");
+	expect(after).toBe(before);
+	// The MCP tools registered during the Cell and are callable, just not listed.
 	const result = h.session.messages.find((m) => m.role === "toolResult");
 	expect(resultText(result!)).toBe("['archive', 'echo', 'mcp__docs__echo', 'mcp__docs__guarded', 'mcp__docs__hidden', 'stats']");
 });
 
-test.each(["codemode", "deferred"])("MCP tools with %s exposure (deferred Pi tools) get a deferred namespace line", async (exposure) => {
+test.each(["codemode", "deferred"])("MCP tools with %s exposure (deferred Pi tools) get the pi section but are not listed", async (exposure) => {
 	h = await createHarness({
 		setup: ({ agentDir }) => writeMcpConfig(agentDir, undefined, exposure),
 		extensions: [{ name: "mcp", builtin: true, factory: createMcpExtension() }],
 	});
 	const seen = await descriptionsSeen(h, "print(len(await pi.tools()))");
 	expect(seen[1]!.startsWith(`${baseDescription(h)}${PI_SECTION}`)).toBe(true);
-	for (const description of seen.slice(1)) {
+	for (const description of seen) {
 		expect(description).not.toContain(LIST_INTRO);
-		expect(description).toContain('- mcp__docs: Docs server. — `await pi.search(query, namespace="mcp__docs")`');
-		expect(description).not.toContain("- `mcp__docs__echo`");
+		expect(description).not.toContain("mcp__docs");
 	}
 	expect(resultText(h.session.messages.find((m) => m.role === "toolResult")!)).toBe("3");
 });
@@ -215,7 +213,7 @@ test("with no callable Pi tools the description has no list", async () => {
 	expect(seen[0]).not.toContain("asyncio");
 });
 
-test("with only deferred MCP tools the description gains the deferred namespace once tools register", async () => {
+test("with only deferred MCP tools the description gains the pi section once they register, and no list", async () => {
 	let gate = "";
 	h = await createHarness({
 		setup: ({ agentDir }) => {
@@ -227,42 +225,6 @@ test("with only deferred MCP tools the description gains the deferred namespace 
 	const seen = await descriptionsSeen(h, "print(len(await pi.tools()))");
 	expect(seen[0]).toBe(baseDescription(h));
 	expect(seen[1]!.startsWith(`${baseDescription(h)}${PI_SECTION}`)).toBe(true);
-	expect(seen[1]).toContain("Deferred Pi tool namespaces:");
-	expect(seen[1]).toContain("- mcp__docs: Docs server.");
+	expect(seen[1]).not.toContain(LIST_INTRO);
 	expect(resultText(h.session.messages.find((m) => m.role === "toolResult")!)).toBe("3");
-});
-
-
-test.each([true, false])("deferred namespaces obey the budget and use available discovery (search %s)", async (search) => {
-	const many: ExtensionFactory = (pi) => {
-		for (let i = 0; i < 80; i++) {
-			const name = `server_${String(i).padStart(2, "0")}`;
-			pi.registerTool(tool(`${name}_tool`, "Deferred tool.", {
-				exposure: "deferred", namespace: { name, description: `${"x".repeat(80)}\nnot the first line` },
-			}));
-		}
-		pi.registerTool(tool("hidden_tool", "Hidden.", { exposure: "hidden", namespace: { name: "secret" } }));
-	};
-	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, {}, { piTools: { search } }), extensions: [many] });
-	const [description] = await descriptionsSeen(h);
-	const section = description!.slice(description!.indexOf("Deferred Pi tool namespaces:"));
-	const visible = section.match(/^- server_/gm)?.length ?? 0;
-	const omitted = Number(section.match(/(\d+) namespaces? not listed/)?.[1]);
-	expect(visible).toBeGreaterThan(0);
-	expect(visible + omitted).toBe(80);
-	expect(section.length).toBeLessThanOrEqual(4000);
-	expect(section).not.toContain("not the first line");
-	expect(section).not.toContain("secret");
-	expect(section).toContain(search ? 'await pi.search(query, namespace="server_00")' : 'await pi.tools() if t["namespace"] == "server_00"');
-	if (!search) expect(section).not.toContain("pi.search");
-});
-
-test("piTools.list false hides deferred namespaces too", async () => {
-	const deferred: ExtensionFactory = (pi) => pi.registerTool(tool("fetch", "Fetch.", {
-		exposure: "deferred", namespace: { name: "docs", description: "Documentation." },
-	}));
-	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, {}, { piTools: { list: false } }), extensions: [deferred] });
-	const [description] = await descriptionsSeen(h);
-	expect(description).toContain(PI_SECTION);
-	expect(description).not.toContain("Deferred Pi tool namespaces:");
 });
