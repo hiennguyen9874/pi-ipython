@@ -94,7 +94,7 @@ await pi.tool("tool_name", {"arg": "value"})  # call a tool
 
 - `pi.tool` returns a dict when the tool declares an output schema, as every MCP tool does. Other tools return text.
 - A failed call raises `pi.ToolError`. For a tool with an output schema, `e.result` holds the structured error result.
-- The `ipython` description lists `direct` and `codemode` tools, up to about 3000 tokens. `pi.tools()` and `pi.search()` also find `deferred` tools. Nothing can call `hidden` tools.
+- The `ipython` description lists `direct` and `codemode` tools, up to about 3000 tokens. Namespaces containing `deferred` tools are summarized separately within a 1000-token budget; `pi.tools()` and `pi.search()` find their tools. Nothing can call `hidden` tools.
 
 ### MCP
 
