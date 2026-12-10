@@ -102,10 +102,10 @@ function schemaText(schema: unknown, root: unknown, parts: string[], seen: Set<u
  * Search text of a tool: the description and the schema descriptions and property names, and
  * separately the namespace name, description, and instructions. The ranker reads the name from `name`.
  */
-export function createToolSearchDocument(tool: Pick<ToolInfo, "name" | "description" | "parameters" | "namespace">): ToolSearchDocument {
+export function createToolSearchDocument(tool: Pick<ToolInfo, "name" | "description" | "parameters" | "namespace">, includeNamespace = true): ToolSearchDocument {
 	const parts = [tool.description];
 	schemaText(tool.parameters, tool.parameters, parts, new Set([tool.parameters]));
-	const namespace = tool.namespace;
+	const namespace = includeNamespace ? tool.namespace : undefined;
 	const namespaceText = namespace
 		? [namespace.name, namespace.description ?? "", namespace.instructions ?? ""].join(" ")
 		: "";

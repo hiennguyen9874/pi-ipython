@@ -128,6 +128,50 @@ test("pi.search(namespace=) ranks only that namespace's tools, by name or alias,
 	]);
 });
 
+test("pi.search(namespace=) leaves namespace metadata out of ranking while global search keeps it", async () => {
+	const docsTools: ExtensionFactory = (pi) => {
+		for (const [name, description, parameters] of [
+			["fetch", "Retrieve a document.", Type.Object({ slug: Type.String({ description: "Article identifier." }) })],
+			["list", "List available pages.", Type.Object({ section: Type.String({ description: "Chapter title." }) })],
+		] as const) {
+			pi.registerTool({
+				name: `mcp__docs__${name}`,
+				label: name,
+				description,
+				exposure: "deferred",
+				namespace: { name: "mcp__docs", aliases: ["docs"], description: "Internal documents.", instructions: "Use the catalogue." },
+				parameters,
+				execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+			});
+		}
+	};
+	h = await createHarness({ extensions: [docsTools] });
+	const [r] = await h.runCells([
+		"names = lambda ts: sorted(t['name'] for t in ts)",
+		"print(names(await pi.search('internal')))",
+		"print(names(await pi.search('catalogue')))",
+		"print(names(await pi.search('internal', namespace='docs')))",
+		"print(names(await pi.search('catalogue', namespace='mcp__docs')))",
+		"print(names(await pi.search('fetch', namespace='docs')))",
+		"print(names(await pi.search('available', namespace='mcp__docs')))",
+		"print(names(await pi.search('slug', namespace='docs')))",
+		"print(names(await pi.search('chapter', namespace='mcp__docs')))",
+		"print(names(await pi.search('internal article', namespace='docs')))",
+	].join("\n"));
+	expect(r?.isError).toBe(false);
+	expect(resultText(r!).split("\n")).toEqual([
+		"['mcp__docs__fetch', 'mcp__docs__list']",
+		"['mcp__docs__fetch', 'mcp__docs__list']",
+		"[]",
+		"[]",
+		"['mcp__docs__fetch']",
+		"['mcp__docs__list']",
+		"['mcp__docs__fetch']",
+		"['mcp__docs__list']",
+		"['mcp__docs__fetch']",
+	]);
+});
+
 test("pi.search() raises pi.ToolError when piTools.search is false", async () => {
 	h = await createHarness({
 		setup: ({ cwd }) => {
