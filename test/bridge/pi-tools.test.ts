@@ -286,6 +286,12 @@ test("pi.describe() returns a tool's guidelines and output schema", async () => 
 	});
 });
 
+test("the description's batched pi.describe example runs as written", async () => {
+	h = await createHarness({ extensions });
+	const [r] = await h.runCells("names = ['echo', 'stats']\nimport asyncio; ds = await asyncio.gather(*(pi.describe(n) for n in names))\nprint([d['description'] for d in ds])");
+	expect(resultText(r!)).toBe("['Echo text back.', 'Count items.']");
+});
+
 test("pi.describe_namespace() describes a callable tool's namespace by name or alias; unknown names raise pi.ToolError", async () => {
 	h = await createHarness({ extensions });
 	const [r] = await h.runCells([

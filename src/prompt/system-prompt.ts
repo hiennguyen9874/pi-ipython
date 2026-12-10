@@ -49,7 +49,8 @@ const PI_TOOLS_CALLS = [
 /** With parallelWorkPrompt on. */
 const PI_CONCURRENCY_LINE = "  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(pi.tool(a, x), pi.tool(b, y))`.";
 
-const PI_DESCRIBE_FIRST_LINE = "  - Before first using a tool, call `await pi.describe(name)` to read its schema, guidelines, and returns.";
+/** Batched read-only discovery (#136), with or without parallelWorkPrompt: the baseline the #132 eval compares `pi.api` to. */
+const PI_DESCRIBE_FIRST_LINE = "  - Before first using a tool, call `await pi.describe(name)` to read its schema, guidelines, and returns; for several tools, `import asyncio; ds = await asyncio.gather(*(pi.describe(n) for n in names))`.";
 
 /** With piTools.api on (#136): `pi.api` replaces `pi.tools`, `pi.search`, `pi.describe` and `pi.describe_namespace`. */
 const PI_API_LINE_START = "  - `print(await pi.api(*items))`: Call contracts as Python stubs. An item is a tool name (its whole contract), a namespace such as an MCP server (its tools' signatures, or only their names when it is large)";

@@ -1,6 +1,6 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test } from "vitest";
-import { API_CALL_LINE, API_NAMESPACE_BUDGET, API_RESULT_CHARS } from "../../src/bridge/pi-api.ts";
+import { API_CALL_LINE, API_CUT_LINE, API_NAMESPACE_BUDGET, API_RESULT_CHARS } from "../../src/bridge/pi-api.ts";
 import { createHarness, extensions, type Harness, resultText, writeConfigs } from "../harness.ts";
 
 let h: Harness | undefined;
@@ -160,6 +160,47 @@ test("pi.api() derives Python stubs from JSON schemas: required first, defaults,
 	].join("\n\n"));
 });
 
+/** Arguments composed with `allOf` and `anyOf`, or required without a property: a stub never hides a required argument. */
+const composed: ExtensionFactory = (pi) => {
+	const add = (name: string, parameters: unknown) => pi.registerTool({
+		name,
+		label: name,
+		description: "Composed arguments.",
+		exposure: "codemode",
+		parameters: parameters as never,
+		execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+	});
+	add("folders", {
+		type: "object",
+		$defs: { Depth: { properties: { depth: { type: "integer", default: 1 } } } },
+		allOf: [{ properties: { folder: { type: "string", description: "Folder path." } }, required: ["folder"] }, { $ref: "#/$defs/Depth" }],
+	});
+	add("either_id", { type: "object", properties: { id: { type: "string" }, slug: { type: "string" } }, anyOf: [{ required: ["id"] }, { required: ["slug"] }] });
+	add("bare", { type: "object", required: ["token"], additionalProperties: { type: "string" } });
+	add("guessless", { type: "object", allOf: [{ properties: { a: { type: "string" } } }, { not: { required: ["a"] } }] });
+};
+
+test("pi.api() stubs keep required arguments from allOf, anyOf, and required names without a property", async () => {
+	h = await createHarness({ extensions: [composed] });
+	const [full, hits] = await h.runCells(
+		"print(await pi.api('folders', 'either_id', 'bare', 'guessless'))",
+		"print('\\n'.join(l for l in (await pi.api({'query': 'composed arguments', 'limit': 4})).splitlines() if not l.startswith(('async def', ' ', '#'))))",
+	);
+	expect(resultText(full!)).toBe([
+		API_CALL_LINE,
+		'async def folders(folder: str, depth: int = 1) -> str:\n    """Composed arguments.\n\n    folder: Folder path\n    """',
+		'async def either_id(args: {"id": str, "slug": str = ...} | {"slug": str, "id": str = ...}) -> str:\n    """Composed arguments."""',
+		'async def bare(token: str, **kwargs: str) -> str:\n    """Composed arguments."""',
+		'async def guessless(args: Any) -> str:\n    """Composed arguments."""',
+	].join("\n\n"));
+	// Past the first two hits, one line each with the same arguments.
+	const briefs = resultText(hits!).split("\n").filter(Boolean);
+	expect(briefs).toHaveLength(2);
+	for (const line of briefs) {
+		expect(["folders(folder, depth=...)", "either_id(args)", "bare(token)", "guessless(args)"].map((call) => `${call}  # Composed arguments.`)).toContain(line);
+	}
+});
+
 /** `medium`: 30 tools too long to show whole but short enough as first sentences; `big`: 120 tools, too many for either. */
 const namespaces: ExtensionFactory = (pi) => {
 	const add = (ns: string, i: number, instructions?: string) => pi.registerTool({
@@ -181,7 +222,7 @@ test("pi.api() collapses a namespace to first sentences, then to names past the 
 		"print(await pi.api('medium'))",
 		"print(await pi.api('big'))",
 		"print(await pi.api({'query': 'invoices', 'namespace': 'big', 'limit': 3}))",
-		"r = await pi.api(*[f'{ns}__t{i:03}' for ns in ['medium', 'big'] for i in range(30)])\nprint(len(r))\nprint(r[-200:])",
+		`r = await pi.api(*[f'{ns}__t{i:03}' for ns in ['medium', 'big'] for i in range(30)])\nprint(len(r), r.startswith(${JSON.stringify(`${API_CUT_LINE}\n${API_CALL_LINE}\n`)}), repr(r[-1]))`,
 	);
 	const mediumText = resultText(medium!);
 	expect(mediumText.startsWith([
@@ -212,13 +253,73 @@ test("pi.api() collapses a namespace to first sentences, then to names past the 
 	expect(lines.at(-2)).toMatch(/^big__t\d{3}\(id\)  # Tool \d+ of big handles invoices\.$/);
 	expect(lines.at(-1)).toBe('# whole Call contracts: pi.api("<name>", ...)');
 
-	const cutText = resultText(cut!);
-	const cutLine = `# Cut at ${API_RESULT_CHARS} characters: ask for fewer items at once.`;
-	// At most API_RESULT_CHARS, "…" included (trailing whitespace is trimmed before it), then the cut line.
-	const length = Number(cutText.slice(0, cutText.indexOf("\n")));
-	expect(length).toBeLessThanOrEqual(API_RESULT_CHARS + 1 + cutLine.length);
-	expect(length).toBeGreaterThan(API_RESULT_CHARS - 10 + 1 + cutLine.length);
-	expect(cutText.endsWith(`…\n${cutLine}`)).toBe(true);
+	// The cut line leads; the whole answer, "…" last, is at most API_RESULT_CHARS (trailing whitespace is trimmed before "…").
+	const [length, leads, last] = resultText(cut!).split(" ");
+	expect(Number(length)).toBeLessThanOrEqual(API_RESULT_CHARS);
+	expect(Number(length)).toBeGreaterThan(API_RESULT_CHARS - 10);
+	expect([leads, last]).toEqual(["True", "'…'"]);
+});
+
+/** 30 namespaces of 40 tools: their names together are too long for one answer. */
+const crowded: ExtensionFactory = (pi) => {
+	for (let n = 0; n < 30; n++) {
+		const ns = `ns${String(n).padStart(2, "0")}`;
+		for (let i = 0; i < 40; i++) {
+			pi.registerTool({
+				name: `${ns}__a_fairly_long_tool_name_number_${String(i).padStart(3, "0")}`,
+				label: ns,
+				description: "Crowded tool.",
+				exposure: "deferred",
+				namespace: { name: ns, description: `${ns} server.` },
+				parameters: { type: "object", properties: {} } as never,
+				execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+			});
+		}
+	}
+	pi.registerTool({
+		name: "plain",
+		label: "plain",
+		description: "Plain tool.",
+		parameters: { type: "object", properties: {} } as never,
+		execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+	});
+};
+
+test("pi.api() with no items lists every namespace, without its tools' names when they do not fit one answer", async () => {
+	h = await createHarness({ extensions: [crowded] });
+	const [r] = await h.runCells([
+		"index = await pi.api()",
+		"print(len(index) <= 20000, 'Cut at' in index, '__a_fairly' in index)",
+		"print('\\n'.join(index.splitlines()[:4]))",
+		"print(index.splitlines()[-1])",
+		"ns = await pi.api('ns29')",
+		"print(all(f'ns29__a_fairly_long_tool_name_number_{i:03}' in ns for i in range(40)), 'Cut at' in ns)",
+	].join("\n"));
+	expect(resultText(r!)).toBe([
+		"True False False",
+		'# Every callable Pi tool; namespaces with their tool count, too many to name here. pi.api("<namespace>") names a namespace\'s tools; pi.api("<tool>") shows a Call contract.',
+		"Tools: plain",
+		"# ns00 (40 tools): ns00 server.",
+		"# ns01 (40 tools): ns01 server.",
+		"# ns29 (40 tools): ns29 server.",
+		"True False",
+	].join("\n"));
+});
+
+test("pi.api() searches a namespace small enough to show whole by showing it, saying so, unless the search has a limit", async () => {
+	h = await createHarness({ extensions });
+	const [whole, none, ranked] = await h.runCells(
+		"print(await pi.api({'query': 'zzz', 'namespace': 'docs'}))",
+		"print(await pi.api({'query': 'zzz', 'namespace': 'docs', 'limit': 1}))",
+		"print(await pi.api({'query': 'page', 'namespace': 'docs', 'limit': 1}))",
+	);
+	expect(resultText(whole!)).toBe([
+		API_CALL_LINE,
+		'# docs is small, so all of its tools rather than matches for "zzz"; with "limit", only the best matches',
+		`${DOCS_HEADER}\n${LOOKUP}`,
+	].join("\n\n"));
+	expect(resultText(none!)).toBe('# nothing matches "zzz" in docs');
+	expect(resultText(ranked!)).toBe(`${API_CALL_LINE}\n\n# best matches for "page" in docs\n${DOCS_HEADER}\n${LOOKUP}`);
 });
 
 test("with piTools.search false, pi.api() still answers names, namespaces, and the index, and never searches", async () => {

@@ -43,6 +43,12 @@ const MAX_REF_EXPANSIONS = 32;
 /** Tools a bare name may mean (`get_me` for `mcp__github__get_me`) are listed up to this many. */
 const MAX_NAME_MATCHES = 5;
 
+/**
+ * Leads an answer cut at `API_RESULT_CHARS`, which then ends with "…". `pi.tools()` returns its list uncut, so a cut
+ * index still has a complete fallback.
+ */
+export const API_CUT_LINE = `# Cut at ${API_RESULT_CHARS} characters, where "…" ends it: ask for fewer items at once; \`await pi.tools()\` returns every callable tool as data.`;
+
 /** Leads every answer that shows a signature: how a stub maps to a Bridged call. */
 export const API_CALL_LINE = '# Call: await pi.tool("<name>", {"<param>": value, ...}); "= ..." marks an optional parameter.';
 
@@ -62,7 +68,7 @@ export function answerApi(callable: readonly ToolInfo[], items: readonly unknown
 		if (isObject(item)) {
 			const query = typeof item.query === "string" ? item.query.trim() : "";
 			const namespace = typeof item.namespace === "string" && item.namespace !== "" ? item.namespace : undefined;
-			const limit = Number.isInteger(item.limit) && (item.limit as number) > 0 ? item.limit as number : API_SEARCH_LIMIT;
+			const limit = Number.isInteger(item.limit) && (item.limit as number) > 0 ? item.limit as number : undefined;
 			if (query !== "") answer.search(query, namespace, limit);
 			else if (namespace !== undefined) answer.namespace(namespace);
 			else answer.line('# pi.api() takes tool and namespace names, {"query": ..., "namespace": ...} and {"namespace": ...}');
@@ -111,24 +117,33 @@ class Answer {
 			this.line(`# no namespace or tool named "${name}"; pi.api() lists every callable tool`);
 			return;
 		}
-		this.search(name, undefined, API_SEARCH_LIMIT, `# no namespace or tool named "${name}"`);
+		this.search(name, undefined, undefined, `# no namespace or tool named "${name}"`);
 	}
 
-	/** Every callable tool by name: tools without a namespace, then each namespace with its count and summary. */
+	/**
+	 * Every callable tool by name: tools without a namespace, then each namespace with its count, summary, and tool
+	 * names. When the names of namespaced tools would not fit one answer, namespaces are listed without them, so every
+	 * namespace stays visible and `pi.api(namespace)` names its tools.
+	 */
 	index(): void {
-		const lines = ['# Every callable Pi tool. pi.api("<tool>") shows its Call contract; pi.api("<namespace>") a namespace\'s tools.'];
 		const plain = this.tools.filter((tool) => !tool.namespace).map((tool) => tool.name);
-		if (plain.length > 0) lines.push(`Tools: ${plain.join(", ")}`);
-		for (const namespace of [...this.namespaces].sort((a, b) => a.name.localeCompare(b.name))) {
-			const tools = this.toolsOf(namespace);
-			const summary = clip(oneLine(namespace.description), SUMMARY_CHARS);
-			lines.push(
-				`# ${namespace.name} (${count(tools.length, "tool")})${summary ? `: ${summary}` : ""}`,
-				tools.map((tool) => tool.name).join(", "),
-			);
-		}
-		if (this.tools.length === 0) lines.push("# none");
-		this.blocks.push(lines.join("\n"));
+		const namespaces = [...this.namespaces].sort((a, b) => a.name.localeCompare(b.name));
+		const index = (names: boolean) => {
+			const lines = [names
+				? '# Every callable Pi tool. pi.api("<tool>") shows its Call contract; pi.api("<namespace>") a namespace\'s tools.'
+				: '# Every callable Pi tool; namespaces with their tool count, too many to name here. pi.api("<namespace>") names a namespace\'s tools; pi.api("<tool>") shows a Call contract.'];
+			if (plain.length > 0) lines.push(`Tools: ${plain.join(", ")}`);
+			for (const namespace of namespaces) {
+				const tools = this.toolsOf(namespace);
+				const summary = clip(oneLine(namespace.description), SUMMARY_CHARS);
+				lines.push(`# ${namespace.name} (${count(tools.length, "tool")})${summary ? `: ${summary}` : ""}`);
+				if (names) lines.push(tools.map((tool) => tool.name).join(", "));
+			}
+			if (this.tools.length === 0) lines.push("# none");
+			return lines.join("\n");
+		};
+		const whole = index(true);
+		this.blocks.push(chars(whole) <= API_RESULT_CHARS ? whole : index(false));
 	}
 
 	namespace(name: string): void {
@@ -181,9 +196,10 @@ class Answer {
 
 	/**
 	 * The best matches: the first few as stubs, the rest one line each. Within namespaces small enough to show whole,
-	 * those namespaces with their whole Call contracts instead. With search off, a namespace is shown instead.
+	 * and without an explicit `limit`, those namespaces with their whole Call contracts instead, saying so: as cheap,
+	 * and a first sentence can leave out what a call must get right. With search off, a namespace is shown instead.
 	 */
-	search(query: string, namespace: string | undefined, limit: number, unnamed?: string): void {
+	search(query: string, namespace: string | undefined, limit: number | undefined, unnamed?: string): void {
 		const within = namespace === undefined ? undefined : findNamespaces(this.namespaces, namespace);
 		if (within?.length === 0) {
 			this.line(`# no namespace named "${namespace}"`);
@@ -198,9 +214,10 @@ class Answer {
 			for (const candidate of within) this.namespaceView(candidate);
 			return;
 		}
-		if (within !== undefined) {
+		if (within !== undefined && limit === undefined) {
 			const probe = new Answer(this.tools, this.options);
 			if (within.every((candidate) => probe.fitting(candidate, "full"))) {
+				this.line(`# ${namespace} is small, so all of its tools rather than matches for "${query}"; with "limit", only the best matches`);
 				for (const candidate of within) this.fitting(candidate, "full");
 				return;
 			}
@@ -209,7 +226,7 @@ class Answer {
 		const pool = within === undefined
 			? this.tools
 			: this.tools.filter((tool) => within.some((candidate) => candidate.name === tool.namespace?.name));
-		const found = rankTools(pool, query, limit, within?.length === 1);
+		const found = rankTools(pool, query, limit ?? API_SEARCH_LIMIT, within?.length === 1);
 		if (found.length === 0) {
 			this.line(unnamed ? `${unnamed}, and nothing matches it` : `# nothing matches "${query}"${where}`);
 			return;
@@ -260,8 +277,9 @@ class Answer {
 	text(): string {
 		const declarations = this.types.text();
 		const text = [...(this.stubs ? [API_CALL_LINE] : []), ...(declarations ? [declarations] : []), ...this.blocks].join("\n\n");
-		if (text.length <= API_RESULT_CHARS) return text;
-		return `${clip(text, API_RESULT_CHARS)}\n# Cut at ${API_RESULT_CHARS} characters: ask for fewer items at once.`;
+		if (chars(text) <= API_RESULT_CHARS) return text;
+		// The notice leads, so the cut text can end with "…" and the whole answer still fits.
+		return clip(`${API_CUT_LINE}\n${text}`, API_RESULT_CHARS);
 	}
 }
 
@@ -303,11 +321,11 @@ export function stub(tool: ToolInfo, detail: Detail, outputSchema: unknown, type
 
 /** A search hit past the first few: `name(a, b=...)  # summary`. */
 function brief(tool: ToolInfo): string {
-	const schema = isObject(tool.parameters) ? tool.parameters : {};
-	const required = new Set(Array.isArray(schema.required) ? schema.required : []);
-	const params = Object.keys(isObject(schema.properties) ? schema.properties : {})
-		.sort((a, b) => Number(required.has(b)) - Number(required.has(a)))
-		.map((name) => (required.has(name) ? name : `${name}=...`));
+	const schema = argumentsObject(tool.parameters);
+	const required = new Set(schema && Array.isArray(schema.required) ? schema.required : []);
+	const params = schema === undefined
+		? ["args"]
+		: memberNames(schema).map((name) => (required.has(name) ? name : `${name}=...`));
 	const summary = firstSentence(tool.description?.trim() ?? "");
 	return `${tool.name}(${params.join(", ")})${summary ? `  # ${summary}` : ""}`;
 }
@@ -362,18 +380,29 @@ function pyIdentifier(name: string): string {
  */
 function parameters(schema: unknown, context: RenderContext): string {
 	context.root = schema;
-	const resolved = isObject(schema) && typeof schema.$ref === "string" ? resolveSchemaRef(schema.$ref, schema) : schema;
-	if (!isObject(resolved) || !(resolved.type === "object" || (resolved.type === undefined && isObject(resolved.properties)))) {
+	const object = argumentsObject(schema);
+	if (object === undefined) {
+		const resolved = isObject(schema) && typeof schema.$ref === "string" ? resolveSchemaRef(schema.$ref, schema) : schema;
 		return `args: ${type(resolved, 0, context, "args")}`;
 	}
-	const properties = isObject(resolved.properties) ? Object.entries(resolved.properties) : [];
-	if (properties.some(([name]) => !PY_IDENTIFIER.test(name) || PY_KEYWORDS.has(name))) {
-		return `args: ${type(resolved, 0, context, "args")}`;
-	}
-	const params = members(resolved, 0, context, "").map(({ name, type, optional }) => `${name}: ${type}${optional}`);
-	const extra = extraProperties(resolved, 0, context, "");
+	const params = members(object, 0, context, "").map(({ name, type, optional }) => `${name}: ${type}${optional}`);
+	const extra = extraProperties(object, 0, context, "");
 	if (extra !== undefined) params.push(`**kwargs: ${extra}`);
 	return params.join(", ");
+}
+
+/**
+ * The arguments object as one object schema whose members can be Python parameters, `allOf` object parts merged in;
+ * undefined when it is anything else: not an object, alternatives (`anyOf`, `oneOf`), or a member name that is not
+ * an identifier. Required members are never dropped, so a stub cannot advertise fewer arguments than a call needs.
+ */
+function argumentsObject(schema: unknown): Record<string, unknown> | undefined {
+	let resolved = isObject(schema) && typeof schema.$ref === "string" ? resolveSchemaRef(schema.$ref, schema) : schema;
+	if (isObject(resolved) && Array.isArray(resolved.allOf)) resolved = mergeAllOf(resolved, schema);
+	if (!isObject(resolved) || Array.isArray(resolved.anyOf) || Array.isArray(resolved.oneOf)) return undefined;
+	if (!(resolved.type === "object" || (resolved.type === undefined && isObject(resolved.properties)))) return undefined;
+	if (memberNames(resolved).some((name) => !PY_IDENTIFIER.test(name) || PY_KEYWORDS.has(name))) return undefined;
+	return resolved;
 }
 
 function render(schema: unknown, context: RenderContext): string {
@@ -388,8 +417,14 @@ function type(schema: unknown, depth: number, context: RenderContext, path: stri
 	if (typeof schema.$ref === "string") return reference(schema.$ref, depth, context, path);
 	if ("const" in schema) return literal([schema.const]);
 	if (Array.isArray(schema.enum)) return literal(schema.enum);
-	const variants = Array.isArray(schema.anyOf) ? schema.anyOf : Array.isArray(schema.oneOf) ? schema.oneOf : undefined;
-	if (variants !== undefined) return union(variants.map((variant) => type(variant, depth, context, path)));
+	const key = Array.isArray(schema.anyOf) ? "anyOf" : Array.isArray(schema.oneOf) ? "oneOf" : undefined;
+	if (key !== undefined) {
+		// Keywords beside the alternatives apply to each of them: `{"type": "object", "properties": ..., "anyOf":
+		// [{"required": ["a"]}, {"required": ["b"]}]}` is one object type per alternative.
+		const { [key]: variants, ...base } = schema;
+		const shared = Object.keys(base).some((name) => !ANNOTATIONS.has(name));
+		return union((variants as unknown[]).map((variant) => type(shared ? withBase(base, variant) : variant, depth, context, path)));
+	}
 	if (Array.isArray(schema.allOf)) return allOf(schema, depth, context, path);
 	const kind = schema.type;
 	if (Array.isArray(kind)) return union(kind.map((entry) => type({ ...schema, type: entry }, depth, context, path)));
@@ -438,22 +473,58 @@ function reference(ref: string, depth: number, context: RenderContext, path: str
 
 /** `allOf` of object schemas merged into one object; anything else is shown as `Any` rather than guessed. */
 function allOf(schema: Record<string, unknown>, depth: number, context: RenderContext, path: string): string {
-	const parts = (schema.allOf as unknown[]).map((part) =>
-		isObject(part) && typeof part.$ref === "string" ? resolveSchemaRef(part.$ref, context.root) : part
-	);
+	const parts = schema.allOf as unknown[];
+	// Unresolved, so a `$ref` goes through `reference` and its cycle and expansion caps.
 	if (parts.length === 1 && !isObject(schema.properties)) return type(parts[0], depth, context, path);
-	if (!parts.every((part) => isObject(part) && (part.type === "object" || isObject(part.properties)))) return "Any";
+	const merged = mergeAllOf(schema, context.root);
+	return merged === undefined ? "Any" : object(merged, depth, context, path);
+}
+
+/** Keywords that do not constrain a value. */
+const ANNOTATIONS = new Set([
+	"title", "description", "default", "examples", "$comment", "$schema", "$id", "$defs", "definitions", "deprecated",
+	"readOnly", "writeOnly",
+]);
+/** Keywords an `allOf` part may not have to be merged as part of an object. */
+const NOT_OBJECT_PART = ["anyOf", "oneOf", "allOf", "not", "if", "$ref", "enum", "const", "items", "prefixItems"];
+
+/**
+ * A schema and its `allOf` parts (local `$ref`s resolved) merged into one object schema: properties, required names
+ * and the last `additionalProperties`. Undefined unless every part only describes an object, so nothing is guessed.
+ */
+function mergeAllOf(schema: Record<string, unknown>, root: unknown): Record<string, unknown> | undefined {
+	const { allOf: parts, ...base } = schema;
+	const resolved = (parts as unknown[]).map((part) =>
+		isObject(part) && typeof part.$ref === "string" ? resolveSchemaRef(part.$ref, root) : part
+	);
+	const all = [base, ...resolved];
+	if (!all.every((part) => isObject(part) && (part.type === "object" || part.type === undefined) && !NOT_OBJECT_PART.some((key) => key in part))) {
+		return undefined;
+	}
 	const merged: Record<string, unknown> = { type: "object", properties: {}, required: [] };
-	for (const part of [schema, ...parts] as Record<string, unknown>[]) {
+	for (const part of all as Record<string, unknown>[]) {
 		if (isObject(part.properties)) Object.assign(merged.properties as object, part.properties);
 		if (Array.isArray(part.required)) (merged.required as unknown[]).push(...part.required);
+		if ("additionalProperties" in part) merged.additionalProperties = part.additionalProperties;
 	}
-	return object(merged, depth, context, path);
+	return merged;
+}
+
+/** One alternative of `anyOf`/`oneOf` with the keywords beside them; a `$ref` stays one, under its cycle cap. */
+function withBase(base: Record<string, unknown>, variant: unknown): unknown {
+	if (!isObject(variant) || typeof variant.$ref === "string") return variant;
+	const merged: Record<string, unknown> = { ...base, ...variant };
+	if (isObject(base.properties) || isObject(variant.properties)) {
+		merged.properties = { ...(isObject(base.properties) ? base.properties : {}), ...(isObject(variant.properties) ? variant.properties : {}) };
+	}
+	if (Array.isArray(base.required) || Array.isArray(variant.required)) {
+		merged.required = [...(Array.isArray(base.required) ? base.required : []), ...(Array.isArray(variant.required) ? variant.required : [])];
+	}
+	return merged;
 }
 
 function object(schema: Record<string, unknown>, depth: number, context: RenderContext, path: string): string {
-	const properties = isObject(schema.properties) ? Object.keys(schema.properties) : [];
-	if (properties.length === 0) {
+	if (memberNames(schema).length === 0) {
 		const extra = extraProperties(schema, depth, context, path);
 		return extra === undefined ? "dict" : `dict[str, ${extra}]`;
 	}
@@ -529,11 +600,24 @@ function extraProperties(schema: Record<string, unknown>, depth: number, context
 	return undefined;
 }
 
-/** An object's properties, required ones first, with notes added to `context.out` as they are drawn. */
+/**
+ * An object's member names, required ones first: its properties, and required names without a property (typed by
+ * `additionalProperties`, else `Any`).
+ */
+function memberNames(schema: Record<string, unknown>): string[] {
+	const required = new Set((Array.isArray(schema.required) ? schema.required : []).filter((name): name is string => typeof name === "string"));
+	const names = [...new Set([...Object.keys(isObject(schema.properties) ? schema.properties : {}), ...required])];
+	return names.sort((a, b) => Number(required.has(b)) - Number(required.has(a)));
+}
+
+/** An object's members, required ones first, with notes added to `context.out` as they are drawn. */
 function members(schema: Record<string, unknown>, depth: number, context: RenderContext, path: string) {
 	const required = new Set(Array.isArray(schema.required) ? schema.required : []);
-	const properties = Object.entries(isObject(schema.properties) ? schema.properties : {})
-		.sort(([a], [b]) => Number(required.has(b)) - Number(required.has(a)));
+	const declared = isObject(schema.properties) ? schema.properties : {};
+	const properties = memberNames(schema).map((name): [string, unknown] => [
+		name,
+		Object.hasOwn(declared, name) ? declared[name] : isObject(schema.additionalProperties) ? schema.additionalProperties : undefined,
+	]);
 	return properties.map(([name, property]) => {
 		const at = path ? `${path}.${name}` : name;
 		const index = context.out.length;
@@ -632,6 +716,13 @@ function oneLine(text: string | undefined): string {
 function clip(text: string, max: number): string {
 	const chars = [...text];
 	return chars.length <= max ? text : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
+}
+
+/** Characters as Python counts them (code points). */
+function chars(text: string): number {
+	let n = 0;
+	for (const _ of text) n++;
+	return n;
 }
 
 function count(n: number, noun: string): string {

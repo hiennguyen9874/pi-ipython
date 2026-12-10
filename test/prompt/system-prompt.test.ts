@@ -369,7 +369,7 @@ test.each(["direct", "codemode", "deferred"] as const)("the ipython description 
 	const section = piSection(description)!;
 	expect(section).toContain("await pi.tool(");
 	expect(section).toContain("await pi.tools()");
-	expect(section.endsWith("Before first using a tool, call `await pi.describe(name)` to read its schema, guidelines, and returns.")).toBe(true);
+	expect(section.endsWith("Before first using a tool, call `await pi.describe(name)` to read its schema, guidelines, and returns; for several tools, `import asyncio; ds = await asyncio.gather(*(pi.describe(n) for n in names))`.")).toBe(true);
 	expect(section).toContain("await pi.describe_namespace(name)");
 	expect(description.split("describe_namespace")).toHaveLength(2);
 	expect(section).toContain("await pi.search(query: str, limit: int = 8, namespace: str | None = None)");
