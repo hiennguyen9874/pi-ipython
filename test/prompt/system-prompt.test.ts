@@ -122,6 +122,10 @@ test.each(["before", "after"] as const)("codemode loaded %s ipython does not lea
 		tools: ["ipython", "codemode", "inventory_direct", "inventory_script"],
 		...(order === "before" ? { extensionsBefore: [codemode, other] } : { extensions: [codemode, other] }),
 	});
+	// Startup already took codemode out of the loadout. Re-enable it before either run hook.
+	h.session.setActiveToolsByName(["ipython", "codemode", "inventory_direct"]);
+	expect(h.session.getActiveToolNames()).toContain("codemode");
+
 	const { prompt, description, tools } = await providerRequest(h);
 	expect(tools).toEqual(["ipython"]);
 	expect(prompt).not.toContain("<codemode>");

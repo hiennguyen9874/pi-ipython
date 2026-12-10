@@ -371,6 +371,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 		const message = notices.onRunStart(event, () => ctx.abort());
 		const packageLabels = await warmPackageLabels;
 		const options = event.systemPromptOptions;
+		// An earlier codemode hook may have listed tools before we deactivated it.
+		delete options.sections.codemode;
 		// pi reconciles the hook's snapshot with the live loadout only after this handler returns.
 		if (options.forceSystemPrompt === undefined) {
 			options.selectedTools = pi.getActiveTools();
