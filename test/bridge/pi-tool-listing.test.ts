@@ -388,3 +388,117 @@ test("an invalid piTools.compact is reported and the full list stays on", async 
 	expect(description).toContain("- `echo`: Echo text back.");
 	expect(description).not.toContain(COMPACT_INTRO);
 });
+
+
+// pi.api in the prompt (piTools.api, #136), alone and with the compact listing (#144).
+
+const API_SECTION = (search: boolean) => [
+	"- `pi`: the session's other tools (extension tools such as subagents or MCP servers), callable from Python",
+	`  - \`print(await pi.api(*items))\`: Call contracts as Python stubs. An item is a tool name (its whole contract), a namespace such as an MCP server (its tools' signatures, or only their names when it is large)${search ? ", or \`{\"query\": \"what you want to do\", \"namespace\": name}\` to search (\`namespace\` optional)" : ""}; no items lists every callable tool. Ask for everything you need in one call; "…" marks text cut short.`,
+	"  - `await pi.tool(name, args: dict | None = None)`: call a tool with its parameters as `args`; returns a dict for tools with an output schema, otherwise text, and raises `pi.ToolError` on failure",
+	"  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(pi.tool(a, x), pi.tool(b, y))`.",
+	"  - Before first using a tool, read its Call contract with `print(await pi.api(name))`; batch every name you need in that call.",
+].join("\n");
+const API_LIST_INTRO = "Pi tools you can call from Python with `await pi.tool(name, args)`; `await pi.api(name)` shows a tool's Call contract. This list may be incomplete: `await pi.api()` lists every callable tool.";
+const API_COMPACT_INTRO = "Pi tools you can call from Python with `await pi.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await pi.api()` lists every callable tool.";
+const API_NAMESPACE_HINT = (search: boolean) => "`await pi.api(name)` with a namespace's name shows its tools"
+	+ (search ? "; `await pi.api({\"query\": query, \"namespace\": name})` finds matching ones." : ".");
+/** The discovery calls piTools.api replaces in the prompt; they stay callable. */
+const LEGACY_CALLS = ["pi.tools(", "pi.search(", "pi.describe(", "pi.describe_namespace("];
+
+test.each([true, false])("piTools.api teaches pi.api in place of the separate discovery calls, with the full listing (search %s)", async (search) => {
+	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { piTools: { api: true, search } }), extensions: [exposures] });
+	const [description] = await descriptionsSeen(h);
+	expect(description).toBe([
+		baseDescription(h),
+		API_SECTION(search),
+		API_LIST_INTRO,
+		"- `echo`: Echo text back.",
+		"## data\nData helpers.\n- `stats`: Count items.",
+	].join("\n\n"));
+	for (const call of LEGACY_CALLS) expect(description).not.toContain(call);
+});
+
+/** Gets Call contracts and makes calls through pi.api and the legacy calls alike, for every listing configuration. */
+const API_CELL = [
+	"import json",
+	"print(await pi.api('echo', 'stats', 'archive', 'mcp__docs'))",
+	"for n in ['echo', 'stats', 'archive', 'mcp__docs__echo']:",
+	"    print(json.dumps(await pi.describe(n), sort_keys=True))",
+	"print(await pi.tool('echo'), await pi.tool('stats'), await pi.tool('archive'))",
+	"print(json.dumps(await pi.tool('mcp__docs__echo', {'text': 'hi'}), sort_keys=True))",
+].join("\n");
+
+test("piTools.api with piTools.compact: the compact listing points at pi.api; contracts and calls match every other configuration", async () => {
+	const run = async (piTools: { compact: boolean; api: boolean }) => {
+		let gate = "";
+		const harness = await createHarness({
+			setup: (dirs) => {
+				gate = join(dirs.agentDir, "mcp-ready");
+				writeMcpConfig(dirs.agentDir, gate);
+				writeConfigs(dirs, { piTools });
+			},
+			extensions: [exposures, { name: "mcp", builtin: true, factory: gatedMcp(() => gate) }],
+		});
+		h = harness;
+		const seen = await descriptionsSeen(harness, API_CELL);
+		const result = resultText(harness.session.messages.find((m) => m.role === "toolResult")!);
+		const base = baseDescription(harness);
+		await harness.dispose();
+		h = undefined;
+		return { seen, result, base };
+	};
+	const baseline = await run({ compact: false, api: false });
+	const runs = [await run({ compact: true, api: false }), await run({ compact: false, api: true }), await run({ compact: true, api: true })];
+	for (const { result } of runs) expect(result).toBe(baseline.result);
+	expect(baseline.result).toContain("async def mcp__docs__echo(text: str) -> {\"content\": list[McpContent]");
+	expect(baseline.result.match(/^McpContent = \{/gm)).toHaveLength(1);
+	expect(baseline.result).toContain("async def archive() -> str:");
+	expect(baseline.result).toContain("echo ran stats ran archive ran");
+
+	const { seen: [before, after], base } = runs[2]!;
+	expect(before).toBe([
+		base,
+		API_SECTION(true),
+		`${API_COMPACT_INTRO} ${API_NAMESPACE_HINT(true)}`,
+		"- Tools: `echo`\n- `data` (1 tool): Data helpers.",
+	].join("\n\n"));
+	expect(after).toBe(`${before}\n${DOCS_LINE}`);
+	for (const description of runs[2]!.seen) {
+		for (const call of LEGACY_CALLS) expect(description).not.toContain(call);
+		expect(description).not.toContain("mcp__docs__");
+	}
+});
+
+test.each([true, false])("piTools.api with piTools.compact: an omitted namespace is found and described through pi.api (search %s)", async (search) => {
+	const many: ExtensionFactory = (pi) => {
+		for (let i = 0; i < 60; i++) {
+			const name = `server_${String(i).padStart(2, "0")}`;
+			for (const t of ["a", "b"]) {
+				pi.registerTool(tool(`${name}_${t}`, "Deferred tool.", {
+					exposure: "deferred", namespace: { name, description: `${"x".repeat(200)}\nnot the first line` },
+				}));
+			}
+		}
+		for (let i = 0; i < 300; i++) pi.registerTool(tool(`plain_${String(i).padStart(3, "0")}`, "Plain."));
+	};
+	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { piTools: { compact: true, api: true, search } }), extensions: [many] });
+	const cell = [
+		"index = await pi.api()",
+		"print('server_59_b' in index, 'plain_299' in index, 'Cut at' in index)",
+		search
+			? "found = await pi.api({'query': 'deferred tool', 'namespace': 'server_59'})"
+			: "found = await pi.api('server_59')",
+		"print('async def server_59_a() -> str:' in found, 'async def server_59_b() -> str:' in found)",
+		"print(await pi.tool('server_59_b'), await pi.tool('plain_299'))",
+	].join("\n");
+	const [description] = await descriptionsSeen(h, cell);
+	const section = description!.slice(description!.indexOf(API_COMPACT_INTRO));
+	expect(section.split("\n")[0]).toBe(`${API_COMPACT_INTRO} ${API_NAMESPACE_HINT(search)}`);
+	expect(section).toMatch(/^\d+ namespaces? and \d+ tools? not listed\.$/m);
+	expect(section).not.toContain("server_59");
+	expect(section).not.toContain("plain_299");
+	for (const call of LEGACY_CALLS) expect(description).not.toContain(call);
+	if (!search) expect(description).not.toContain("query");
+	expect(resultText(h.session.messages.find((m) => m.role === "toolResult")!)).toBe("True True False\nTrue True\nserver_59_b ran plain_299 ran");
+});

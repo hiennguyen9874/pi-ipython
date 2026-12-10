@@ -51,6 +51,13 @@ const PI_CONCURRENCY_LINE = "  - Fan out calls that touch separate files and sta
 
 const PI_DESCRIBE_FIRST_LINE = "  - Before first using a tool, call `await pi.describe(name)` to read its schema, guidelines, and returns.";
 
+/** With piTools.api on (#136): `pi.api` replaces `pi.tools`, `pi.search`, `pi.describe` and `pi.describe_namespace`. */
+const PI_API_LINE_START = "  - `print(await pi.api(*items))`: Call contracts as Python stubs. An item is a tool name (its whole contract), a namespace such as an MCP server (its tools' signatures, or only their names when it is large)";
+const PI_API_QUERY = ", or `{\"query\": \"what you want to do\", \"namespace\": name}` to search (`namespace` optional)";
+const PI_API_LINE_END = "; no items lists every callable tool. Ask for everything you need in one call; \"…\" marks text cut short.";
+const PI_API_TOOL_LINE = "  - `await pi.tool(name, args: dict | None = None)`: call a tool with its parameters as `args`; returns a dict for tools with an output schema, otherwise text, and raises `pi.ToolError` on failure";
+const PI_API_FIRST_LINE = "  - Before first using a tool, read its Call contract with `print(await pi.api(name))`; batch every name you need in that call.";
+
 const ENVIRONMENT_LINE = "- Run each project in its own environment (`uv run`, `.venv/bin/python`, or its documented commands); Kernel packages serve Cells only.";
 
 const CELL_RULES_HEAD = [
@@ -152,9 +159,19 @@ export function ipythonSection({ prelude, backgroundNotices = false, parallelWor
 
 /**
  * The `pi` API, for the `ipython` description while a Pi tool is callable: it can change within a run,
- * which the forced prompt cannot. `search` is whether `pi.search` is on.
+ * which the forced prompt cannot. `search` is whether `pi.search` is on; `api` (`piTools.api`) teaches
+ * `pi.api` instead of the separate discovery calls.
  */
-export function piToolsSection(search: boolean, parallelWorkPrompt = true): string {
+export function piToolsSection(search: boolean, parallelWorkPrompt = true, api = false): string {
+	if (api) {
+		return [
+			PI_TOOLS_HEAD[0],
+			`${PI_API_LINE_START}${search ? PI_API_QUERY : ""}${PI_API_LINE_END}`,
+			PI_API_TOOL_LINE,
+			...(parallelWorkPrompt ? [PI_CONCURRENCY_LINE] : []),
+			PI_API_FIRST_LINE,
+		].join("\n");
+	}
 	return [
 		...PI_TOOLS_HEAD,
 		...(search ? [PI_SEARCH_LINE] : []),

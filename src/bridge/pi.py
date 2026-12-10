@@ -17,8 +17,8 @@ from typing import Any
 from rlm import repl as _repl
 
 __all__ = [
-    "ContextError", "ModelCallError", "ToolError", "ask", "classify", "context", "describe", "describe_namespace",
-    "search", "tool", "tools",
+    "ApiText", "ContextError", "ModelCallError", "ToolError", "api", "ask", "classify", "context", "describe",
+    "describe_namespace", "search", "tool", "tools",
 ]
 
 
@@ -210,6 +210,59 @@ async def describe_namespace(name: str) -> dict[str, Any]:
     if not isinstance(name, str) or not name:
         raise TypeError("name must be a non-empty str")
     return await _request({"type": "pi.describe_namespace", "name": name})
+
+
+class ApiText(str):
+    """What ``pi.api()`` returns: a str whose repr is the text itself, so a Cell's last expression shows it readably."""
+
+    def __repr__(self) -> str:
+        return str(self)
+
+
+_API_KEYS = frozenset({"query", "namespace", "limit"})
+
+
+async def api(*items: Any) -> ApiText:
+    """Call contracts of Pi tools in one lookup, as compact Python stubs; returns printable text.
+
+    Each item is one of:
+
+    - a tool name: the tool's whole Call contract (description, parameters, guidelines, and return type);
+    - a namespace name (or alias), such as an MCP server: its description and instructions, and its tools' stubs, or
+      only their names when the namespace is large;
+    - ``{"query": str, "namespace": str | None, "limit": int}``: a search (best matches first; the first two as
+      stubs). Needs ``piTools.search``; with it off a ``namespace`` is shown instead.
+
+    Names may be written loosely (``"docs.lookup"`` for ``"mcp__docs__lookup"``); a name that matches nothing is
+    searched for. With no items, every callable tool by name, grouped by namespace. Answers follow the order of
+    ``items`` (a list or tuple item counts as its elements). Text cut short ends with "…".
+
+    A stub reads ``async def name(param: type, opt: type = ...) -> returns``; ``= ...`` marks an optional parameter
+    without a default. Call the tool with ``await pi.tool(name, {"param": value})``.
+    """
+    flat: list[Any] = []
+    for item in items:
+        flat.extend(item if isinstance(item, (list, tuple)) else [item])
+    for item in flat:
+        if isinstance(item, str):
+            if not item.strip():
+                raise TypeError("api() items must be non-empty str")
+        elif isinstance(item, dict):
+            unknown = set(item) - _API_KEYS
+            if unknown:
+                raise TypeError(f"api() dict items take query, namespace and limit, got {sorted(map(str, unknown))}")
+            query, namespace, limit = item.get("query"), item.get("namespace"), item.get("limit")
+            if query is not None and not isinstance(query, str):
+                raise TypeError(f"query must be a str or None, got {type(query).__name__}")
+            if namespace is not None and not isinstance(namespace, str):
+                raise TypeError(f"namespace must be a str or None, got {type(namespace).__name__}")
+            if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0):
+                raise TypeError(f"limit must be a positive int, got {limit!r}")
+            if not (query or "").strip() and not (namespace or "").strip():
+                raise TypeError("api() dict items need a non-empty query or namespace")
+        else:
+            raise TypeError(f"api() items must be str or dict, got {type(item).__name__}")
+    return ApiText(await _request({"type": "pi.api", "items": flat}))
 
 
 async def _request(data: dict[str, Any]) -> Any:

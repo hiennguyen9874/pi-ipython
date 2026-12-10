@@ -18,8 +18,10 @@ const CHARS_PER_TOKEN = 4;
 export interface PiToolListOptions {
 	/** `piTools.compact`: names and one line per namespace instead of a line per tool. */
 	compact: boolean;
-	/** `piTools.search`: whether the compact listing's lookup hint may mention `pi.search`. */
+	/** `piTools.search`: whether the compact listing's lookup hint may mention searching. */
 	search: boolean;
+	/** `piTools.api`: point the listing's lookups at `pi.api` instead of `pi.tools`, `pi.search` and `pi.describe`. */
+	api: boolean;
 }
 
 interface Entry {
@@ -44,7 +46,7 @@ export function listPiTools(
 	bridged: ReadonlySet<string>,
 	options: PiToolListOptions,
 ): string | undefined {
-	if (options.compact) return listPiToolsCompactly(loadout, bridged, options.search);
+	if (options.compact) return listPiToolsCompactly(loadout, bridged, options);
 	const groups = new Map<string, Group>([["", { namespace: undefined, entries: [] }]]);
 	let count = 0;
 	for (const tool of loadout.callable) {
@@ -67,7 +69,9 @@ export function listPiTools(
 	);
 	const shown = selectEntries(ordered, PI_TOOL_LIST_BUDGET);
 	const sections = [
-		"Pi tools you can call from Python with `await pi.tool(name, args)`; `await pi.describe(name)` shows a tool's parameters. This list may be incomplete: `await pi.tools()` lists every callable tool.",
+		options.api
+			? "Pi tools you can call from Python with `await pi.tool(name, args)`; `await pi.api(name)` shows a tool's Call contract. This list may be incomplete: `await pi.api()` lists every callable tool."
+			: "Pi tools you can call from Python with `await pi.tool(name, args)`; `await pi.describe(name)` shows a tool's parameters. This list may be incomplete: `await pi.tools()` lists every callable tool.",
 	];
 	for (const { namespace, entries } of ordered) {
 		const visible = entries.filter((entry) => shown.has(entry.name));
@@ -92,11 +96,16 @@ export function listPiTools(
  * line, then one line per namespace holding any callable tool (`deferred` ones included, such as MCP servers) with
  * its tool count and the first line of its description, and one shared hint for listing a namespace's tools. Tools
  * inside a namespace and namespace-less `deferred` tools are not named, so the intro always marks the list as
- * possibly incomplete and points at `pi.tools()`, which enumerates (`pi.search` only ranks matches). Everything
+ * possibly incomplete and points at `pi.tools()`, which enumerates (`pi.search` only ranks matches), or with `api` at
+ * `pi.api()` and `pi.api(namespace)`, which enumerate (a `pi.api` query only ranks matches). Everything
  * fits `COMPACT_PI_TOOL_LIST_BUDGET`; namespace lines are placed before names, and what does not fit is counted on
  * a last line. Undefined when there is nothing to list.
  */
-function listPiToolsCompactly(loadout: ToolLoadout, bridged: ReadonlySet<string>, search: boolean): string | undefined {
+function listPiToolsCompactly(
+	loadout: ToolLoadout,
+	bridged: ReadonlySet<string>,
+	{ search, api }: PiToolListOptions,
+): string | undefined {
 	const names: string[] = [];
 	const namespaces = new Map<string, { namespace: ToolNamespace; tools: number }>();
 	for (const tool of loadout.callable) {
@@ -112,10 +121,13 @@ function listPiToolsCompactly(loadout: ToolLoadout, bridged: ReadonlySet<string>
 	if (names.length === 0 && namespaces.size === 0) return undefined;
 
 	const name = (n: string) => `\`${n}\``;
-	const lookup = "List a namespace's tools with `[t for t in await pi.tools() if t[\"namespace\"] == name]`"
-		+ (search ? "; find matching ones with `await pi.search(query, namespace=name)`." : ".");
+	const lookup = api
+		? "`await pi.api(name)` with a namespace's name shows its tools"
+			+ (search ? "; `await pi.api({\"query\": query, \"namespace\": name})` finds matching ones." : ".")
+		: "List a namespace's tools with `[t for t in await pi.tools() if t[\"namespace\"] == name]`"
+			+ (search ? "; find matching ones with `await pi.search(query, namespace=name)`." : ".");
 	const intro = [
-		"Pi tools you can call from Python with `await pi.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await pi.tools()` lists every callable tool.",
+		`Pi tools you can call from Python with \`await pi.tool(name, args)\`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: \`await ${api ? "pi.api()" : "pi.tools()"}\` lists every callable tool.`,
 		...(namespaces.size > 0 ? [lookup] : []),
 	].join(" ");
 	const namespaceLines = [...namespaces.values()]

@@ -1,16 +1,18 @@
 // Host side of Bridged calls: which Pi tools a Cell may call, and how a call's outcome reaches Python
-// (`src/bridge/pi.py` sends the `pi.tool`, `pi.tools`, `pi.search`, `pi.describe`, and `pi.describe_namespace`
-// host requests answered here).
+// (`src/bridge/pi.py` sends the `pi.tool`, `pi.tools`, `pi.search`, `pi.describe`, `pi.describe_namespace`, and
+// `pi.api` host requests answered here).
 
 import type { ExtensionToolContext, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { HostRequestError } from "../kernel/client.ts";
-import { Bm25Ranker, createToolSearchDocument } from "./tool-search.ts";
+import { answerApi } from "./pi-api.ts";
+import { rankTools } from "./tool-search.ts";
 
 export const PI_TOOL_REQUEST = "pi.tool";
 export const PI_TOOLS_REQUEST = "pi.tools";
 export const PI_SEARCH_REQUEST = "pi.search";
 export const PI_DESCRIBE_REQUEST = "pi.describe";
 export const PI_DESCRIBE_NAMESPACE_REQUEST = "pi.describe_namespace";
+export const PI_API_REQUEST = "pi.api";
 
 type ToolOutcome = Awaited<ReturnType<ExtensionToolContext["executeTool"]>>;
 
@@ -54,13 +56,12 @@ export async function answerHostRequest(
 			if (!found) throw new Error(`Namespace ${namespace} not found`);
 			tools = callable.filter((tool) => tool.namespace?.name === found.name);
 		}
-		const documents = tools.map((tool) => {
-			const document = createToolSearchDocument(tool);
-			// Within a namespace its shared metadata cannot distinguish tools and should not match them.
-			return namespace == null ? document : { ...document, namespaceText: undefined };
-		});
-		const matches = new Bm25Ranker().rank(query, documents, limit as number);
-		return matches.map((match) => toolEntry(tools.find((tool) => tool.name === match.name)!));
+		return rankTools(tools, query, limit as number, namespace != null).map(toolEntry);
+	}
+	if (data.type === PI_API_REQUEST) {
+		const { items } = data;
+		if (!Array.isArray(items)) throw new Error("items must be a list");
+		return answerApi(callable, items, { search, outputSchema: (name) => outputSchema(ctx, name) });
 	}
 	if (data.type === PI_DESCRIBE_NAMESPACE_REQUEST) {
 		const { name } = data;

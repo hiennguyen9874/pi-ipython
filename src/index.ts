@@ -287,12 +287,12 @@ export default function piIpython(pi: ExtensionAPI): void {
 				const bridged = new Set(bridgedTools(pi.getAllTools(), IPYTHON_TOOL_NAME).map((tool) => tool.name));
 				const callable = loadout.callable.some((tool) => bridged.has(tool.name));
 				const api = [
-					...(callable ? [piToolsSection(config.piTools.search, config.parallelWorkPrompt)] : []),
+					...(callable ? [piToolsSection(config.piTools.search, config.parallelWorkPrompt, config.piTools.api)] : []),
 					...(config.contextManagement.enabled ? [contextHintLine(config.contextManagement.collapse)] : []),
 				].join("\n");
 				if (api === "") return undefined;
 				const listed = callable && config.piTools.list
-					? listPiTools(loadout, bridged, { compact: config.piTools.compact, search: config.piTools.search })
+					? listPiTools(loadout, bridged, { compact: config.piTools.compact, search: config.piTools.search, api: config.piTools.api })
 					: undefined;
 				return [api, ...(listed ? [listed] : [])].join("\n\n");
 			},

@@ -53,7 +53,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** A local JSON pointer (`#/$defs/x`) resolved in `root`, or undefined. */
-function resolveSchemaRef(ref: string, root: unknown): unknown {
+export function resolveSchemaRef(ref: string, root: unknown): unknown {
 	if (ref !== "#" && !ref.startsWith("#/")) return undefined;
 	let current = root;
 	for (const segment of ref.slice(2).split("/").filter(Boolean)) {
@@ -110,6 +110,18 @@ export function createToolSearchDocument(tool: Pick<ToolInfo, "name" | "descript
 		? [namespace.name, namespace.description ?? "", namespace.instructions ?? ""].join(" ")
 		: "";
 	return { name: tool.name, text: parts.filter((part) => part.trim()).join(" "), namespaceText };
+}
+
+/**
+ * The `limit` tools that best match `query`, best first. With `withinNamespace` (every tool shares one namespace),
+ * the namespace text is left out: it cannot tell the tools apart and would match every one of them.
+ */
+export function rankTools(tools: readonly ToolInfo[], query: string, limit: number, withinNamespace: boolean): ToolInfo[] {
+	const documents = tools.map((tool) => {
+		const document = createToolSearchDocument(tool);
+		return withinNamespace ? { ...document, namespaceText: undefined } : document;
+	});
+	return new Bm25Ranker().rank(query, documents, limit).map((match) => tools.find((tool) => tool.name === match.name)!);
 }
 
 /** Lowercase with characters invalid in script identifiers as `_`, so `dev-radius` matches `dev_radius`. */

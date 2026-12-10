@@ -90,12 +90,15 @@ await pi.search("screenshot", limit=8)        # find tools by keyword
 await pi.describe("tool_name")                # parameters and docs for one tool
 await pi.describe_namespace("mcp__docs")      # docs for a namespace, such as an MCP server
 await pi.tool("tool_name", {"arg": "value"})  # call a tool
+print(await pi.api("tool_name", "mcp__docs", {"query": "screenshot"}))  # Call contracts as Python stubs
 ```
 
 - `pi.tool` returns a dict when the tool declares an output schema, as every MCP tool does. Other tools return text.
 - A failed call raises `pi.ToolError`. For a tool with an output schema, `e.result` holds the structured error result.
 - The `ipython` description lists `direct` and `codemode` tools, up to about 3000 tokens. `pi.tools()` and `pi.search()` also find `deferred` tools. Nothing can call `hidden` tools.
 - With `piTools.compact` on, the description instead names tools without a namespace and gives one line per namespace, `deferred` ones included. It says the list may be incomplete and points at `pi.tools()` (filtered by `namespace`) to list a namespace's tools, and at `pi.search(query, namespace=...)` for matches when search is on.
+- `pi.api(*items)` answers several lookups in one call with printable text. A tool name gives the tool's whole Call contract as a Python stub: `async def name(param: type, opt: type = ...) -> returns` and a docstring with its description, parameter notes, guidelines, and return notes. A namespace name gives its tools' stubs, first sentences only past about 6000 characters, then only their names. `{"query": ..., "namespace": ...}` searches. With no items it lists every callable tool by name. Names may be loosely spelled (`docs.lookup`), and answers are cut at 20000 characters with `…`.
+- With `piTools.api` on, the description teaches `pi.api` and `pi.tool` instead of `pi.tools`, `pi.search`, `pi.describe` and `pi.describe_namespace`, and the tool listing (full or compact) points at `pi.api`. The other calls keep working.
 
 ### MCP
 
@@ -177,7 +180,7 @@ Defaults:
 	"python": { "source": "uv", "version": "3.13", "defaultPackages": true, "packages": [] },
 	"output": { "maxBytes": 51200, "maxLines": 2000 },
 	"commandLog": { "maxBytes": 33554432 },
-	"piTools": { "list": true, "search": true, "compact": false },
+	"piTools": { "list": true, "search": true, "compact": false, "api": false },
 	"prelude": { "defaults": true, "imports": [], "prompt": true },
 	"systemPrompt": {
 		"ipythonAfter": [],
@@ -206,6 +209,7 @@ Defaults:
 | `piTools.list` | `true` | Lists callable tools in the `ipython` description. |
 | `piTools.search` | `true` | Turns on `pi.search()`. |
 | `piTools.compact` | `false` | Experimental. Lists tools compactly: names of tools without a namespace, then one line per namespace (including namespaces of `deferred` tools such as MCP servers) with its tool count and summary, within about 1000 tokens. Needs `piTools.list`. |
+| `piTools.api` | `false` | Experimental. The description teaches `pi.api()` for discovery and Call contracts instead of `pi.tools()`, `pi.search()`, `pi.describe()` and `pi.describe_namespace()`, which stay callable. Works with `piTools.compact`. |
 | `systemPrompt.ipythonAfter` | `[]` | Section tags. `<ipython>` goes right after the first one present. Checked before `ipythonBefore`. |
 | `systemPrompt.ipythonBefore` | `["docs", "addendum", "project_context", "skills", "cwd"]` | Section tags. `<ipython>` goes before the first one present, or at the end if none is present. |
 | `modelCalls.enabled` | `false` | Turns on `pi.ask` and `pi.classify`. |
