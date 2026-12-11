@@ -64,7 +64,19 @@ test.each([
 	expect(requests).toHaveLength(2);
 	const tool = requests[0]!.tools.find((tool) => tool.name === "ipython");
 	if (supportsGrammar) {
-		expect(tool).toMatchObject({ type: "custom", format: { type: "grammar", syntax: "lark" } });
+		// The faux provider does not enforce the grammar. Pin the wire definition:
+		// it must allow empty input and preserve whitespace, including newlines.
+		expect(tool).toMatchObject({
+			type: "custom",
+			format: {
+				type: "grammar",
+				syntax: "lark",
+				definition: String.raw`
+start: SOURCE?
+SOURCE: /[\s\S]+/
+`,
+			},
+		});
 		expect(tool).not.toHaveProperty("parameters");
 	} else {
 		expect(tool).toMatchObject({
