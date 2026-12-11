@@ -166,12 +166,14 @@ test.each([false, true])("disabling parallelWorkPrompt leaves out the parallel-w
 	else expect(ipython).not.toContain("bash-done");
 });
 
-test("the provider sees raw-string examples in the ipython code parameter", async () => {
+test("the provider sees Cell-writing guidance only in the ipython tool description", async () => {
 	h = await createHarness();
-	const { parameters } = await providerRequest(h);
+	const { description, parameters, prompt } = await providerRequest(h);
 
 	for (const example of [String.raw`re.search(r'\.', text)`, String.raw`await bash(r"rg 'LetterBox\(' .")`]) {
-		expect(parameters).toHaveProperty("properties.code.description", expect.stringContaining(example));
+		expect(description).toContain(example);
+		expect(parameters).not.toHaveProperty("properties.code.description", expect.stringContaining(example));
+		expect(prompt).not.toContain(example);
 	}
 });
 
@@ -395,7 +397,7 @@ test("piTools.search false leaves pi.search out of the description and keeps the
 		extensions: [frobnicate],
 	});
 	const off = (await providerRequest(h)).description;
-	expect(off).not.toContain("search(");
+	expect(off).not.toContain("pi.search(");
 	expect(off).toContain("await pi.tools()");
 	const searchLine = on.split("\n").find((line) => line.includes("pi.search"))!;
 	expect(on.replace(`${searchLine}\n`, "")).toBe(off);

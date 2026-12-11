@@ -3,7 +3,7 @@
 pi-ipython tells the model how to use the Kernel through four layers, and each rule lives in exactly one of them:
 
 1. **`<ipython>` system prompt section** (always loaded, fixed for the run): the Cell and Kernel model, `bash()` and its handle and result, checking `.exit_code`, environments, and the workflow every task needs.
-2. **`ipython` tool description** (always loaded, refreshed each turn by `prepareLoadout`): what can change within a run, namely the `pi` API and Spill files. The `code` parameter description owns how to write Cell code (raw strings, `{{ }}` in f-strings).
+2. **`ipython` tool description** (always loaded, refreshed each turn by `prepareLoadout`): what can change within a run, namely the `pi` API and Spill files. It also owns how to write Cell code (raw strings, `{{ }}` in f-strings): both raw Python and JSON requests include the tool description, but only JSON requests include the `code` parameter schema.
 3. **Runtime notices** (only when the situation happens): the `[bash-done …]` notice says how to read the result, and the State-loss notice says what was lost.
 4. **Lookup** (`help()` on an object): full signatures the model rarely needs, such as `.kill(sig, grace)`.
 

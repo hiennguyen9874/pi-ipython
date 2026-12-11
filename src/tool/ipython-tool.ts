@@ -97,13 +97,17 @@ export const CELL_REJECTED_ERROR = "Cell rejected by user: it did not run.";
 export const CONFIRM_NO_UI_ERROR =
 	"Cell not run: confirmEachCell is on, but there is no UI to ask the user for approval.";
 
-const ipythonSchema = Type.Object({
-	code: Type.String({
-		description:
-			"Python code to run in the persistent Kernel. Use raw Python strings for regexes and shell commands with literal backslashes, for example " +
-			"`re.search(r'\\.', text)` or `await bash(r\"rg 'LetterBox\\(' .\")`. Use `rf'...'` when interpolating, or double backslashes in a non-raw string. In f-strings, double literal braces: `{{ }}`.",
-	}),
-});
+const ipythonSchema = Type.Object({ code: Type.String() });
+
+// Frame raw text only. The Kernel still decides what is valid Python.
+const CELL_CODE_GRAMMAR = String.raw`
+start: SOURCE?
+SOURCE: /[\s\S]+/
+`;
+
+const CELL_CODE_GUIDANCE =
+	"Use raw Python strings for regexes and shell commands with literal backslashes, for example " +
+	"`re.search(r'\\.', text)` or `await bash(r\"rg 'LetterBox\\(' .\")`. Use `rf'...'` when interpolating, or double backslashes in a non-raw string. In f-strings, double literal braces: `{{ }}`.";
 
 export interface IpythonToolDetails extends Omit<CellResult, "output"> {
 	/** Set when the text was truncated: the Spill file holding the full text. */
@@ -467,13 +471,16 @@ export function createIpythonTool({
 	describeModelCalls,
 }: IpythonToolOptions): ToolDefinition<typeof ipythonSchema, IpythonToolDetails> {
 	const description =
-		"Run Python code in a persistent Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end, with the full text saved to a Spill file. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result.";
+		"Run Python code in a persistent Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end, with the full text saved to a Spill file. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result." +
+		// Both transports include the description, but only JSON includes the code schema.
+		`\n\n${CELL_CODE_GUIDANCE}`;
 	return {
 		name: IPYTHON_TOOL_NAME,
 		label: "ipython",
 		description,
 		promptSnippet: "ipython - persistent Python Kernel for code, data, and state",
 		parameters: ipythonSchema,
+		constrainedSampling: { type: "grammar", variants: { openai_lark: CELL_CODE_GRAMMAR } },
 		// One Kernel runs one Cell at a time.
 		executionMode: "sequential",
 		// Cells can discover/call any Pi tool: let MCP finish registration before Python runs.
