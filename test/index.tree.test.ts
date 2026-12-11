@@ -56,7 +56,7 @@ test("Restart Kernel on /tree loses Python state and tells the model", async () 
 
 	await navigateToStart(h);
 	expect(prompts).toHaveLength(1);
-	expect(prompts[0]!.options).toEqual(["Keep Kernel", "Restart Kernel"]);
+	expect(prompts[0]!.options).toEqual(["Keep Kernel", "Restart Kernel", "Keep Kernel (no model notice)"]);
 	expect(notifications).toContain("Kernel stopped; earlier Python state is unavailable.");
 	expect(kernelPids()).not.toContain(pid);
 
@@ -94,6 +94,30 @@ test.each(["Keep Kernel", undefined])("keeping the Kernel (%s) preserves Python 
 	expect(seen).toContain(BRANCH_NOTICE);
 	expect(seen).not.toContain(SEEN_STATE_LOST);
 	expect(h.session.messages.find((message) => message.role === "custom" && message.content === BRANCH_NOTICE)).toMatchObject({ display: false });
+	expect(resultText(result)).toBe("42");
+});
+
+test.each([false, true])("keeping the Kernel without a notice (prior switch: %s)", async (priorSwitch) => {
+	const silent = "Keep Kernel (no model notice)";
+	let choice = priorSwitch ? "Keep Kernel" : silent;
+	const notifications: string[] = [];
+	h = await createHarness({ ui: {
+		select: async () => choice,
+		notify: (message: string) => { notifications.push(message); },
+	} });
+	await h.runCells("x = 41");
+	const leaf = h.session.sessionManager.getLeafId()!;
+
+	await navigateToStart(h);
+	if (priorSwitch) {
+		choice = silent;
+		expect((await h.session.navigateTree(leaf)).cancelled).toBe(false);
+	}
+
+	const { result, seen } = await runCellSeeing(h, "x + 1");
+	expect(seen).not.toContain(BRANCH_NOTICE);
+	expect(seen).not.toContain(SEEN_STATE_LOST);
+	expect(notifications).toEqual([]);
 	expect(resultText(result)).toBe("42");
 });
 

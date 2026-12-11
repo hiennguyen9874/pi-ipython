@@ -82,6 +82,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 	 * order; `sent` once a request has carried one.
 	 */
 	let pendingNotices: PendingNotice[] = [];
+	let pendingBranchNotice = false;
 	/** Cause of a Kernel replacement the model has not been told about. */
 	let unannouncedStateLoss: string | undefined;
 	/** Notices queued but never sent before they stopped being true (Kernel replaced): dropped from context. */
@@ -315,6 +316,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 
 	pi.on("session_start", (event, ctx) => {
 		pendingNotices = [];
+		pendingBranchNotice = false;
 		stagedCollapses.clear();
 		contextPressure.rearm();
 		cellTags.reset();
@@ -387,6 +389,10 @@ export default function piIpython(pi: ExtensionAPI): void {
 			parallelWorkPrompt: config.parallelWorkPrompt,
 			packageLabels,
 		}, { after: config.systemPrompt.ipythonAfter, before: config.systemPrompt.ipythonBefore });
+		if (pendingBranchNotice) {
+			pendingBranchNotice = false;
+			pi.sendMessage({ customType: BRANCH_NOTICE_TYPE, content: BRANCH_NOTICE, display: false }, { deliverAs: "nextTurn" });
+		}
 		return { systemPrompt, ...(message ? { message } : {}) };
 	});
 	/** What `pi.context.usage()` reports, as pi stands now. */
@@ -464,13 +470,15 @@ export default function piIpython(pi: ExtensionAPI): void {
 	});
 	// Python state follows the Kernel, not the conversation: on a branch switch the user decides whether it still fits.
 	pi.on("session_tree", async (_event, ctx) => {
+		// A second switch before the next turn supersedes the previous branch warning.
+		pendingBranchNotice = false;
 		voidPendingStateNotice();
 		// pi stored it on the branch left behind (a switch waits for idle), where it stays true: it is not voided.
 		pendingNotices = pendingNotices.filter((notice) => notice.customType !== COMPACTED_CELLS_TYPE);
 		stagedCollapses.clear();
 		if (!kernel?.isRunning) return;
 		const choice = ctx.mode === "tui" && ctx.hasUI
-			? await ctx.ui.select("Branch switched. Python state may not match this branch.", [KEEP_KERNEL, RESTART_KERNEL])
+			? await ctx.ui.select("Branch switched. Python state may not match this branch.", [KEEP_KERNEL, RESTART_KERNEL, KEEP_KERNEL_SILENTLY])
 			: KEEP_KERNEL;
 		if (choice === RESTART_KERNEL) {
 			notices.drop();
@@ -479,8 +487,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 			unannouncedStateLoss = undefined;
 			pi.sendMessage({ customType: STATE_LOST_TYPE, content: STATE_LOST_NOTICE, display: false }, { deliverAs: "nextTurn" });
 			ctx.ui.notify?.("Kernel stopped; earlier Python state is unavailable.", "info");
-		} else {
-			pi.sendMessage({ customType: BRANCH_NOTICE_TYPE, content: BRANCH_NOTICE, display: false }, { deliverAs: "nextTurn" });
+		} else if (choice !== KEEP_KERNEL_SILENTLY) {
+			pendingBranchNotice = true;
 		}
 	});
 	// Compaction summarises the conversation, but the Kernel keeps its namespace: tell the model what survived. Then name
@@ -634,6 +642,7 @@ function deferredNoticeId(m: { role: string; customType?: string; details?: unkn
 
 const KEEP_KERNEL = "Keep Kernel";
 const RESTART_KERNEL = "Restart Kernel";
+const KEEP_KERNEL_SILENTLY = "Keep Kernel (no model notice)";
 
 function mayContainEarlierState(branch: SessionEntry[]): boolean {
 	return branch.some(
