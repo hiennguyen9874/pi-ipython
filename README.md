@@ -49,7 +49,7 @@ To disable the extension, use `pi config`. For one project, use `pi config --loc
 
 ## Kernel packages
 
-The Kernel environment includes requests, httpx, pyyaml, tomli, python-dotenv, pandas, numpy, scipy, beautifulsoup4, lxml, pydantic, tyro, and pillow.
+The Kernel environment includes requests, httpx, pyyaml, tomli, python-dotenv, pandas, numpy, scipy, beautifulsoup4, lxml, pydantic, tyro, pillow, and matplotlib.
 
 - To add packages, list uv requirement strings in `python.packages`, such as `"polars"` or `"rich>=13"`.
 - To drop the defaults, set `python.defaultPackages: false`.
