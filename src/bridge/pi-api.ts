@@ -9,6 +9,7 @@
 // MIT License, see LICENSE.
 
 import type { ToolInfo } from "@earendil-works/pi-coding-agent";
+import { looselyNamed } from "./tool-names.ts";
 import { rankTools, resolveSchemaRef } from "./tool-search.ts";
 
 type Namespace = NonNullable<ToolInfo["namespace"]>;
@@ -688,12 +689,16 @@ function findNamespaces(namespaces: readonly Namespace[], name: string): Namespa
 /**
  * The tools `name` names in a looser spelling: by its full name (`docs.lookup` for `mcp__docs__lookup`); else with
  * its namespace in front (`billing.list_invoices` for `list_invoices` in `billing`); else tools whose name ends in
- * `__<name>` (`get_me` for `mcp__github__get_me`), so a spelling that fits several tools shows them all.
+ * `__<name>` (`get_me` for `mcp__github__get_me`), so a spelling that fits several tools shows them all. Between the
+ * first two, the loose spelling Bridged calls accept (`looseToolKey`: case and punctuation ignored).
  */
 function findTools(tools: readonly ToolInfo[], name: string): ToolInfo[] {
 	const wanted = looseName(name);
 	const named = tools.filter((tool) => looseName(tool.name) === wanted);
 	if (named.length > 0) return named;
+	// The spellings `pi.tool` accepts (#135), such as `Docs_Lookup` for `mcp__docs__lookup`.
+	const loose = looselyNamed(tools, name);
+	if (loose.length > 0) return loose.slice(0, MAX_NAME_MATCHES);
 	const prefixed = tools.filter((tool) =>
 		tool.namespace !== undefined && wanted === `${looseName(tool.namespace.name)}__${looseName(tool.name)}`
 	);

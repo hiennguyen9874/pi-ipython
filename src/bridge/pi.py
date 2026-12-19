@@ -154,6 +154,9 @@ async def tool(name: str, args: dict[str, Any] | None = None) -> Any:
     otherwise its text content as one str. Raises ToolError when the call fails; its
     ``result`` is the error result's structuredContent dict when the tool declares an
     output schema and supplies one, otherwise None.
+
+    ``name`` may be written loosely (``"github.get_me"`` for ``"mcp__github__get_me"``) when exactly one
+    tool fits; the call then runs under the tool's real name.
     """
     if not isinstance(name, str) or not name:
         raise TypeError("name must be a non-empty str")
@@ -196,7 +199,8 @@ async def describe(name: str) -> dict[str, Any]:
 
     ``description`` is the full text, ``parameters`` the arguments' JSON schema, ``guidelines``
     the tool's prompt guidelines (a list of str), and ``returns`` its output schema, or ``"str"``
-    when it has none. Raises ToolError when ``name`` is not a tool a Cell can call.
+    when it has none. ``name`` may be written loosely, as for ``tool()``; ``"name"`` is the real one.
+    Raises ToolError when ``name`` is not a tool a Cell can call.
     """
     if not isinstance(name, str) or not name:
         raise TypeError("name must be a non-empty str")

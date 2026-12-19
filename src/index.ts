@@ -280,7 +280,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 				}
 				const bridged = forceExclusive();
 				const callable = new Set(ctx.tools.map((tool) => tool.name));
-				return answerHostRequest(data, bridged.filter((tool) => callable.has(tool.name)), ctx, signal, config.piTools.search);
+				return answerHostRequest(data, bridged.filter((tool) => callable.has(tool.name)), ctx, signal, config.piTools.search, config.piTools.api);
 			},
 			// The pi API: its tool calls while a Pi tool is callable and the `pi.context` hint line while context
 			// management is on, then the Listed Pi tools.

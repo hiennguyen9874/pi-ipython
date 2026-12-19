@@ -339,6 +339,12 @@ test("with piTools.search false, pi.api() still answers names, namespaces, and t
 	].join("\n\n"));
 });
 
+test("pi.api() accepts the loose spellings pi.tool accepts, without needing search", async () => {
+	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { piTools: { search: false } }), extensions });
+	const [r] = await h.runCells("for n in ['Docs_Lookup', 'DocsLookup', 'MCP__Docs__Lookup']:\n    print(await pi.api(n))");
+	expect(resultText(r!)).toBe(Array(3).fill(`${API_CALL_LINE}\n\n${DOCS_HEADER}\n${LOOKUP}`).join("\n"));
+});
+
 test("pi.api() rejects items it cannot read before asking the host", async () => {
 	h = await createHarness({ extensions });
 	const [r] = await h.runCells([

@@ -6,6 +6,7 @@ import type { ExtensionToolContext, ToolInfo } from "@earendil-works/pi-coding-a
 import { HostRequestError } from "../kernel/client.ts";
 import { answerApi } from "./pi-api.ts";
 import { rankTools } from "./tool-search.ts";
+import { looselyNamed, looseToolKey } from "./tool-names.ts";
 
 export const PI_TOOL_REQUEST = "pi.tool";
 export const PI_TOOLS_REQUEST = "pi.tools";
@@ -33,7 +34,8 @@ export function bridgedTools(tools: readonly ToolInfo[], ipythonName: string): T
 
 /**
  * Answer one host request of a running Cell. Resolves with the value Python receives; rejects with the
- * error text `pi.ToolError` carries (and, for a failed structured tool, its `result`). `search` is whether `pi.search` is on (`piTools.search`).
+ * error text `pi.ToolError` carries (and, for a failed structured tool, its `result`). `search` is whether `pi.search` is on (`piTools.search`);
+ * `api` whether the prompt teaches `pi.api` (`piTools.api`), so lookup hints point at it instead of `pi.describe`.
  */
 export async function answerHostRequest(
 	data: Record<string, unknown>,
@@ -41,6 +43,7 @@ export async function answerHostRequest(
 	ctx: ExtensionToolContext,
 	signal: AbortSignal | undefined,
 	search: boolean,
+	api = false,
 ): Promise<unknown> {
 	if (data.type === PI_TOOLS_REQUEST) return callable.map(toolEntry);
 	if (data.type === PI_SEARCH_REQUEST) {
@@ -79,22 +82,66 @@ export async function answerHostRequest(
 	}
 	const { name, args } = data;
 	if (typeof name !== "string") throw new Error(`${data.type} name must be a string`);
-	const tool = callable.find((candidate) => candidate.name === name);
-	// Same text as pi's unknown tool, so an excluded tool is indistinguishable from a missing one.
-	if (!tool) throw new Error(`Tool ${name} not found`);
+	const tool = resolveTool(callable, name, api);
+	const real = tool.name;
 	if (data.type === PI_DESCRIBE_REQUEST) {
 		return {
-			name,
+			name: real,
 			description: tool.description,
 			namespace: tool.namespace?.name ?? null,
 			parameters: tool.parameters,
 			guidelines: [...(tool.promptGuidelines ?? [])],
 			// `ToolInfo` carries no output schema; the session's tools do.
-			returns: outputSchema(ctx, name) ?? "str",
+			returns: outputSchema(ctx, real) ?? "str",
 		};
 	}
-	const outcome = await ctx.executeTool(name, args ?? {}, { signal });
-	return toPythonValue(name, outcome, outputSchema(ctx, name) !== undefined);
+	// Under the real name, so `tool_call` hooks and permission checks see the tool they know.
+	const outcome = await ctx.executeTool(real, args ?? {}, { signal });
+	return toPythonValue(real, outcome, outputSchema(ctx, real) !== undefined);
+}
+
+/** Close candidates a "did you mean" hint or an ambiguity error names, at most. */
+const MAX_CANDIDATES = 5;
+
+/**
+ * The callable tool `name` means: the exact name first, else the one tool whose loose spelling (`looseToolKey`) fits. Only callable
+ * tools are searched, so an excluded tool never matches and gets the plain "not found" text of pi's unknown tool.
+ * Several loose matches run nothing: the error lists them. No match but close spellings gives a "did you mean" hint.
+ */
+function resolveTool(callable: readonly ToolInfo[], name: string, api: boolean): ToolInfo {
+	const exact = callable.find((candidate) => candidate.name === name);
+	if (exact) return exact;
+	const loose = looselyNamed(callable, name);
+	if (loose.length === 1) return loose[0]!;
+	if (loose.length > 1) {
+		const names = loose.map((tool) => tool.name);
+		throw new Error(`Tool ${name} matches several tools: ${quoteNames(names)}; call one by its exact name. ${contractHint(names, api)}`);
+	}
+	const wanted = looseToolKey(name);
+	const close = wanted === ""
+		? []
+		: callable
+			.filter((candidate) => {
+				const key = looseToolKey(candidate.name);
+				return key !== "" && (key.includes(wanted) || wanted.includes(key));
+			})
+			.slice(0, MAX_CANDIDATES)
+			.map((tool) => tool.name);
+	if (close.length === 0) throw new Error(`Tool ${name} not found`);
+	throw new Error(`Tool ${name} not found; did you mean ${quoteNames(close)}? ${contractHint(close, api)}`);
+}
+
+function quoteNames(names: readonly string[]): string {
+	return names.map((name) => `\`${name}\``).join(", ");
+}
+
+/** How to read the Call contracts of `names`: one `pi.api` call for all, else `pi.describe` per tool. */
+function contractHint(names: readonly string[], api: boolean): string {
+	const quoted = names.map((name) => JSON.stringify(name));
+	if (api) return `Read ${names.length === 1 ? "its Call contract" : "their Call contracts"} with await pi.api(${quoted.join(", ")}).`;
+	return names.length === 1
+		? `Read its Call contract with await pi.describe(${quoted[0]}).`
+		: `Read their Call contracts with await pi.describe("<name>").`;
 }
 
 /** Only namespaces of callable tools, matched by name or alias as codemode's describeNamespace(). */

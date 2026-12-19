@@ -6,7 +6,7 @@ import { type ExtensionAPI, type ExtensionFactory, type ExtensionUIContext } fro
 import { Type } from "typebox";
 import { afterEach, expect, test } from "vitest";
 import { venvPython } from "../../src/kernel/bootstrap.ts";
-import { createHarness, defaultKernelVenv, extensions, type Harness, resultText } from "../harness.ts";
+import { createHarness, defaultKernelVenv, extensions, type Harness, resultText, writeConfigs } from "../harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -64,6 +64,78 @@ test("blocked, unknown, invalid, excluded, and throwing calls raise pi.ToolError
 		"codemode -> pi.ToolError True: Tool codemode not found",
 		"ipython -> pi.ToolError True: Tool ipython not found",
 		"explode -> pi.ToolError True: kaboom",
+	]);
+});
+
+/** Two tools whose names differ only in case and punctuation, so a loose spelling fits both, and an `mcp_`-prefixed one. */
+const twins: ExtensionFactory = (pi) => {
+	for (const name of ["my_tool", "MyTool", "mcp_helper"]) {
+		pi.registerTool({
+			name,
+			label: name,
+			description: `The ${name} tool.`,
+			parameters: Type.Object({}),
+			execute: async () => ({ content: [{ type: "text", text: `${name} ran` }], details: {} }),
+		});
+	}
+};
+
+const tryLines = (calls: string) => [
+	"async def attempt(call):",
+	"    try:",
+	"        return await call",
+	"    except pi.ToolError as e:",
+	"        return f'ToolError: {e}'",
+	`for label, call in [${calls}]:`,
+	"    print(label, '->', await attempt(call))",
+].join("\n");
+
+test("pi.tool and pi.describe match names loosely: exact first, one loose match under its real name, never excluded or ambiguous tools", async () => {
+	h = await createHarness({ extensions: [...extensions, twins] });
+	const [r] = await h.runCells(tryLines([
+		"('Echo', pi.tool('Echo', {'text': 'hi'}))",
+		"('docs.lookup', pi.tool('docs.lookup', {'slug': 'intro'}))",
+		"('describe', pi.describe('MCP__Docs__Lookup'))",
+		"('Guarded', pi.tool('Guarded'))",
+		"('MyTool', pi.tool('MyTool'))",
+		"('my_tool', pi.tool('my_tool'))",
+		"('my-tool', pi.tool('my-tool'))",
+		"('Read', pi.tool('Read', {'path': 'x'}))",
+		"('Code_Mode', pi.tool('Code_Mode', {'code': '1'}))",
+		"('IPython', pi.describe('IPython'))",
+		"('nope', pi.tool('nope'))",
+		"('ech', pi.tool('ech', {'text': 'x'}))",
+		"('docs_lookups', pi.describe('docs_lookups'))",
+		"('helper', pi.tool('helper'))",
+	].join(", ")));
+	expect(r?.isError).toBe(false);
+	const lines = resultText(r!).split("\n");
+	expect(lines[2]).toMatch(/^describe -> \{'name': 'mcp__docs__lookup', /);
+	expect([...lines.slice(0, 2), ...lines.slice(3)]).toEqual([
+		"Echo -> echo: hi",
+		"docs.lookup -> # intro",
+		// The hook sees the real name, so the policy still blocks it.
+		"Guarded -> ToolError: guarded is blocked by policy",
+		"MyTool -> MyTool ran",
+		"my_tool -> my_tool ran",
+		'my-tool -> ToolError: Tool my-tool matches several tools: `my_tool`, `MyTool`; call one by its exact name. Read their Call contracts with await pi.describe("<name>").',
+		"Read -> ToolError: Tool Read not found",
+		"Code_Mode -> ToolError: Tool Code_Mode not found",
+		"IPython -> ToolError: Tool IPython not found",
+		"nope -> ToolError: Tool nope not found",
+		'ech -> ToolError: Tool ech not found; did you mean `echo`? Read its Call contract with await pi.describe("echo").',
+		'docs_lookups -> ToolError: Tool docs_lookups not found; did you mean `mcp__docs__lookup`? Read its Call contract with await pi.describe("mcp__docs__lookup").',
+		// Only MCP's `mcp__` is dropped, so `mcp_helper` is not `helper` spelled loosely.
+		'helper -> ToolError: Tool helper not found; did you mean `mcp_helper`? Read its Call contract with await pi.describe("mcp_helper").',
+	]);
+});
+
+test("with piTools.api, lookup hints point at pi.api", async () => {
+	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { piTools: { api: true } }), extensions: [...extensions, twins] });
+	const [r] = await h.runCells(tryLines("('my-tool', pi.tool('my-tool')), ('ech', pi.describe('ech'))"));
+	expect(resultText(r!).split("\n")).toEqual([
+		'my-tool -> ToolError: Tool my-tool matches several tools: `my_tool`, `MyTool`; call one by its exact name. Read their Call contracts with await pi.api("my_tool", "MyTool").',
+		'ech -> ToolError: Tool ech not found; did you mean `echo`? Read its Call contract with await pi.api("echo").',
 	]);
 });
 
