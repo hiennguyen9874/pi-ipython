@@ -157,6 +157,15 @@ running or queued, SIGINT and interrupt requests are ignored.
 `display` event. `emit(data)` takes one non-empty dict keyed by MIME type
 strings; the dict is forwarded verbatim as the event's `data`.
 
+When a cell awaits a `bash()` result that is not `ok` (nonzero exit or
+timeout), directly or through tasks it waits for, the runtime sends that cell
+one `display` event, tagged with the awaiting cell's id (not the command's
+creating cell), carrying
+`application/vnd.unharnessed.bash-status+json`:
+`{command, exitCode, duration}` plus `timeoutSeconds` when it timed out and
+`logPath`, `logRotated` when its output dropped the middle into a Command log.
+At most one per handle per cell; it never fails the cell.
+
 ## Host bridge
 
 `await rlm.repl.host_request(data)` ships a `host_request` event with a

@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateTail } from "@earendil-works/pi-coding-agent";
+import { type CommandStatus, commandStatusFromDisplay } from "./command-status.ts";
 import { type CellImage, ImageCollector } from "./images.ts";
 import { ORPHAN_JOURNAL_ENV, reapKernel, recordProcess } from "./orphans.ts";
 import { OutputBuffer } from "./output-buffer.ts";
@@ -81,6 +82,8 @@ export interface CellResult {
 	images: CellImage[];
 	/** Why images were dropped, if any were. */
 	imageNotice?: string;
+	/** Each `bash()` result this Cell awaited that exited nonzero or timed out, in order; absent when none. */
+	commandStatuses?: CommandStatus[];
 	/** The tail of Background output (stdout/stderr with no owning Cell) since the last Cell. */
 	backgroundOutput: string;
 	/** The full text of each stream, absent from results no Kernel produced. Dispose it after use. */
@@ -142,6 +145,7 @@ interface ActiveCell {
 	result?: string;
 	error?: CellError;
 	names?: string[];
+	commandStatuses: CommandStatus[];
 	/** Its tool call already returned (aborted); the Cell stays active until its `done`. */
 	settled: boolean;
 	/** Resolves when the Cell is no longer active. */
@@ -404,6 +408,8 @@ export class KernelClient {
 			this.notifyOutput(cell);
 		} else if (type === "result") cell.result = asString(event.text);
 		else if (type === "display" && cell.requestType === "execute") {
+			const status = commandStatusFromDisplay(event.data);
+			if (status) cell.commandStatuses.push(status);
 			for (const image of imagesFromDisplay(event.data)) this.images.push(image);
 		} else if (type === "error") {
 			cell.error = {
@@ -466,6 +472,7 @@ export class KernelClient {
 			result: cell.result,
 			error: cell.error,
 			names: cell.names,
+			...(cell.commandStatuses.length ? { commandStatuses: cell.commandStatuses } : {}),
 			status: cell.signal?.aborted ? "aborted" : status,
 			durationMs: Date.now() - cell.started,
 		};
@@ -550,6 +557,7 @@ export class KernelClient {
 				onOutput,
 				stdout: this.newBuffer(),
 				stderr: this.newBuffer(),
+				commandStatuses: [],
 				settled: false,
 				finished,
 				markFinished,

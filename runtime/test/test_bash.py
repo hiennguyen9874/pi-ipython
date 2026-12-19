@@ -121,6 +121,33 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
         awaited = await handle
         self.assertEqual(handle.poll(), awaited)
 
+    async def test_result_reports_ok_timed_out_and_log_path(self):
+        ok = await bash("echo hi")
+        self.assertTrue(ok.ok)
+        self.assertFalse(ok.timed_out)
+        self.assertIsNone(ok.log_path)
+
+        failed = await bash("echo misleading; exit 7")
+        self.assertEqual(failed.exit_code, 7)
+        self.assertFalse(failed.ok)
+        self.assertFalse(failed.timed_out)
+
+    @unittest.skipUnless(os.name == "posix", "SIGTERM trap is POSIX")
+    async def test_term_trapping_command_past_its_timeout_is_not_ok(self):
+        result = await asyncio.wait_for(
+            bash("trap 'exit 0' TERM; while :; do sleep 0.05; done", timeout=0.5), timeout=10
+        )
+        self.assertEqual(result.exit_code, 0)
+        self.assertTrue(result.timed_out)
+        self.assertFalse(result.ok)
+
+    async def test_log_path_is_set_only_when_the_middle_dropped(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"UNHARNESSED_BASH_LOG_DIR": tmp}):
+            big = bash("seq 1 400000")
+            result = await asyncio.wait_for(big, timeout=30)
+            self.assertEqual(result.log_path, os.path.join(tmp, f"{big._activity_id}.log"))
+            self.assertIsNone((await bash("echo small")).log_path)
+
     def test_construction_cleanup_uses_windows_signal_without_sigkill(self):
         failure = RuntimeError("task construction failed")
         loop = mock.Mock()

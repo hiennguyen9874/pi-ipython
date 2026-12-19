@@ -147,6 +147,22 @@ def current_cell_completion_context() -> tuple[asyncio.Event, asyncio.Task[Any] 
     return execution.finished, execution.owner
 
 
+def active_cell() -> tuple[str, asyncio.Task[Any]] | None:
+    """The id and body task of the cell executing right now, or None between cells."""
+    with _interrupt_lock:
+        task = _active["task"]
+        rid = _active["rid"]
+    if isinstance(task, asyncio.Task) and not task.done() and isinstance(rid, str):
+        return rid, task
+    return None
+
+
+def emit_to_cell(cell_id: str, data: dict[str, Any]) -> None:
+    """Like emit(), tagged with `cell_id` instead of the caller's cell context."""
+    _check_payload("display", data)
+    _send({"event": "display", "id": cell_id, "data": data})
+
+
 def active_cell_task() -> asyncio.Task[Any] | None:
     """The cell body task executing right now, or None between cells (global
     state, not the cell contextvar — detached tasks keep stale context copies)."""

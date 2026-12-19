@@ -981,6 +981,28 @@ class ReplTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f"bash child {pid} survived runtime shutdown")
 
+    def test_awaited_bash_failure_sends_one_command_status_to_the_awaiting_cell(self):
+        mime = "application/vnd.unharnessed.bash-status+json"
+
+        def statuses(events: list[dict], rid: str) -> list[dict]:
+            return [e["data"][mime] for e in events if e.get("event") == "display" and mime in e.get("data", {}) and e.get("id") == rid]
+
+        ok = self.repl.execute("st-ok", "from rlm import bash\n(await bash('true')).ok")
+        self.assertEqual(statuses(ok, "st-ok"), [])
+        failed = self.repl.execute("st-fail", "r = await bash('exit 7')\nr.ok")
+        self.assertEqual(one(failed, "result")["text"], "False")
+        [status] = statuses(failed, "st-fail")
+        self.assertEqual((status["command"], status["exitCode"]), ("exit 7", 7))
+        self.assertNotIn("timeoutSeconds", status)
+        self.assertEqual(one(failed, "done")["status"], "ok")
+
+        self.repl.execute("st-start", "h = bash('sleep 0.2; exit 3')\nh.pid")
+        later = self.repl.execute("st-later", "(await h).exit_code")
+        self.assertEqual([s["exitCode"] for s in statuses(later, "st-later")], [3])
+        # Awaited twice in one Cell: one line.
+        twice = self.repl.execute("st-twice", "await h\n(await h).exit_code")
+        self.assertEqual(len(statuses(twice, "st-twice")), 1)
+
     def test_async_bash_completion_notifies_only_after_an_unawaited_creating_cell(self):
         direct = self.repl.execute(
             "bash-direct", "from rlm import bash\n(await bash('printf direct')).exit_code"

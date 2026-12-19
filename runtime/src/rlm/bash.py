@@ -51,6 +51,8 @@ _COMPLETION_SUFFIX = b"\x1f"
 _CANCEL_TERM_GRACE = 0.5
 _CANCEL_KILL_WAIT = 2.0
 _COMPLETION_NOTICE_COMMAND_CAP = 1000
+# The Command-status line's display payload, for a result an awaiting cell got that is not ok.
+_COMMAND_STATUS_MIME = "application/vnd.unharnessed.bash-status+json"
 # A command still running after this many seconds is stopped like a panel stop,
 # so its notice wakes the model; bash(cmd, timeout=None) lifts the limit.
 _DEFAULT_TIMEOUT = 600.0
@@ -188,6 +190,14 @@ class BashResult:
     exit_code: int
     output: str
     duration: float
+    # Killed at its timeout; exit_code stays the process's own (a SIGTERM trap may exit 0).
+    timed_out: bool = False
+    # The Command log, set only when `output` dropped its middle.
+    log_path: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.exit_code == 0 and not self.timed_out
 
 
 class _BoundedBuffer:
@@ -353,6 +363,8 @@ class BashHandle:
         self._creating_cell_finished = completion_context[0] if completion_context else None
         self._creating_cell_task = completion_context[1] if completion_context else None
         self._awaited_by_creating_cell = False
+        # The last cell given this result's Command-status line.
+        self._status_reported_cell: str | None = None
         # Awaited before any other API use: a one-shot the awaiting cell owns.
         self._owned = False
         # Seen as a background command once: it stays one on the activity list.
@@ -802,6 +814,8 @@ class BashHandle:
                 exit_code=exit_code,
                 output=self._buffer.text() if output is None else output,
                 duration=time.monotonic() - self._started,
+                timed_out=self._timed_out,
+                log_path=self._buffer.log_info()[0],
             )
             self._done.set()
             callbacks = self._callbacks
@@ -1111,6 +1125,48 @@ class BashHandle:
                 self._awaited_by_creating_cell = True
             if completed:
                 self._note_result_consumed(current_task)
+                self._report_status(current_task)
+
+    def _report_status(self, awaiter: asyncio.Task[Any] | None) -> None:
+        """Send the Command-status line to the live cell that awaited a result
+        that is not ok, once per cell. It reports; it never fails the cell."""
+        result = self._result
+        if result is None or result.ok:
+            return
+        try:
+            from . import repl
+
+            if not repl.is_active():
+                return
+            live = repl.active_cell()
+            if live is None:
+                return
+            cell_id, owner = live
+            if not _creating_cell_waits_for(owner, awaiter):
+                return
+            with self._callback_lock:
+                if self._status_reported_cell == cell_id:
+                    return
+                self._status_reported_cell = cell_id
+            command = self.command
+            if len(command) > _COMPLETION_NOTICE_COMMAND_CAP:
+                command = command[:_COMPLETION_NOTICE_COMMAND_CAP] + "\n... [command truncated]"
+            log_path = result.log_path
+            log_rotated = self._buffer.log_info()[1]
+            repl.emit_to_cell(
+                cell_id,
+                {
+                    _COMMAND_STATUS_MIME: {
+                        "command": command,
+                        "exitCode": result.exit_code,
+                        "duration": result.duration,
+                        **({"timeoutSeconds": self._timeout} if result.timed_out else {}),
+                        **({"logPath": log_path, "logRotated": log_rotated} if log_path else {}),
+                    }
+                },
+            )
+        except (OSError, RuntimeError, ValueError):
+            return
 
     def _is_background(self) -> bool:
         """A command the agent left running: its handle API was used before

@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, getCapabilities, getImageDimensions, imageFallback, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import type { ModelCallsSummary } from "../bridge/model-calls.ts";
+import { formatCommandStatus } from "../kernel/command-status.ts";
 import type { IpythonToolDetails } from "../tool/ipython-tool.ts";
 
 const CODE_PREVIEW_LINES = 10;
@@ -75,6 +76,7 @@ export function renderCellResult(
 			container.addChild(expanded ? new Text(text, 0, 0) : new TailPreview(text, theme, context, heading));
 		}
 		if (d.status === "aborted") add(theme.fg("warning", "Cell aborted"));
+		for (const status of d.commandStatuses ?? []) add(theme.fg("warning", formatCommandStatus(status)));
 		if (d.imageNotice) add(theme.fg("warning", d.imageNotice));
 		if (d.outputWarning) add(theme.fg("warning", d.outputWarning));
 		else if (d.fullOutputPath) add(theme.fg("warning", `[Output truncated. Full output: ${d.fullOutputPath}]`));

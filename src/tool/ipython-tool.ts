@@ -28,6 +28,7 @@ import {
 import { Type } from "typebox";
 import { type CellModelCalls, type ModelCallsSummary, PI_ASK_REQUEST, PI_CLASSIFY_REQUEST } from "../bridge/model-calls.ts";
 import { type CellOutput, type CellResult, disposeCellOutput, type KernelClient, KernelBusyError } from "../kernel/client.ts";
+import { formatCommandStatus } from "../kernel/command-status.ts";
 import { countNewlines, OutputBuffer, writeAll } from "../kernel/output-buffer.ts";
 import { preludeCode } from "../kernel/prelude.ts";
 import { renderCellCall, renderCellResult } from "../render/cell-renderer.ts";
@@ -198,7 +199,8 @@ function cellSections(r: CellResult): { own: Segment[]; background?: OutputBuffe
 	}
 	if (r.status === "aborted") parts.push(["[Cell aborted]"]);
 	const background = o.background.totalBytes > 0 ? o.background : undefined;
-	if (!parts.length && !background) parts.push(["(no output)"]);
+	// A Command-status line is output enough.
+	if (!parts.length && !background && !r.commandStatuses?.length) parts.push(["(no output)"]);
 	return { own: parts.flatMap((part, i) => (i === 0 ? part : ["\n", ...part])), background };
 }
 
@@ -566,8 +568,9 @@ export function createIpythonTool({
 				disposeCellOutput(r.output);
 			}
 			const { output: _output, ...result } = r;
-			// Image notices stay visible whatever the output limits cut.
-			const text = r.imageNotice ? `${composed.text}\n\n${r.imageNotice}` : composed.text;
+			// Command-status lines and image notices stay visible whatever the output limits cut.
+			const notices = [...(r.commandStatuses ?? []).map(formatCommandStatus), ...(r.imageNotice ? [r.imageNotice] : [])];
+			const text = [composed.text, notices.join("\n")].filter(Boolean).join("\n\n");
 			const images: ImageContent[] = r.images.map((i) => ({ type: "image", ...i }));
 			const content: (TextContent | ImageContent)[] = [{ type: "text", text }, ...images];
 			return withModelCalls({

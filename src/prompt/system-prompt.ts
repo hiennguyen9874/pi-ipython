@@ -19,7 +19,7 @@ const CORE_PROMPT = `You have one tool, \`ipython\`. Each call runs a Cell in a 
 ## Shell commands
 
 - \`bash(command: str, timeout: float | None = 600) -> BashHandle\` starts a command in a new process and returns at once; after \`timeout\` seconds it is killed (\`None\`: no limit).
-  - \`r = await bash(cmd)\` waits and gives a \`BashResult\` of plain values: \`.exit_code\`, \`.output\`, \`.duration\`.
+  - \`r = await bash(cmd)\` waits and gives a \`BashResult\` of plain values: \`.exit_code\`, \`.output\`, \`.duration\`, \`.timed_out\`, \`.ok\` (exit 0 and not timed out).
   - \`h = bash(cmd)\` gives a live \`BashHandle\`: \`.running\`, \`.tail(n=50)\`, \`.output()\`, \`.poll() -> BashResult | None\`, \`.kill()\`, \`.pid\`, \`.command\`; \`await h\` gives its \`BashResult\`.
 - Write logic, loops, and parsing in Python; chain dependent shell steps with \`&&\`. \`os.chdir()\` and \`os.environ\` changes carry over to later \`bash()\` calls.
 - A build, test, or install passed only if its \`.exit_code\` is 0: check it before reporting success.`;
