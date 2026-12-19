@@ -45,6 +45,7 @@ To disable the extension, use `pi config`. For one project, use `pi config --loc
 - `ipython` is the only tool the model calls directly. Other tools work from Python. See [Call pi tools from Python](#call-pi-tools-from-python).
 - pi keeps its system prompt. pi-ipython adds an `<ipython>` section that explains the REPL, and a `<skills>` section when you have skills.
 - The Kernel starts on the first Cell. It stops when you quit, reload, or switch sessions.
+- The model edits files with `edit(path, old, new)`, a Kernel function that replaces `old` only if it occurs exactly once and returns a diff with line numbers (capped at 3,000 characters). Set `editHelper: false` to turn it off.
 - Every Kernel pre-imports `json`, `os`, `re`, `sys`, `time`, `math`, `shutil`, `itertools`, `functools`, `collections`, `textwrap`, `Path`, `datetime`, `timedelta`, `Counter`, and `defaultdict`. With the default packages, it also binds `np`, `pd`, `requests`, `httpx`, and `yaml`; those packages load on first use. Use the `prelude` settings to turn these imports off or add imports that run at Kernel start.
 
 ## Kernel packages
@@ -177,6 +178,7 @@ Defaults:
 	"confirmEachCell": false,
 	"backgroundNotices": true,
 	"parallelWorkPrompt": true,
+	"editHelper": true,
 	"python": { "source": "uv", "version": "3.13", "defaultPackages": true, "packages": [] },
 	"output": { "maxBytes": 51200, "maxLines": 2000 },
 	"commandLog": { "maxBytes": 33554432 },
@@ -196,6 +198,7 @@ Defaults:
 | `confirmEachCell` | `false` | Asks you to approve each Cell before it runs. |
 | `backgroundNotices` | `true` | Sends `[bash-done …]` notices. TUI and RPC modes only. |
 | `parallelWorkPrompt` | `true` | Adds prompt guidance for parallel commands, doing other work while one runs, and concurrent Bridged calls. The rule for waiting on a command is always in the prompt. |
+| `editHelper` | `true` | Binds `edit(path, old, new)` in the Kernel and tells the model to edit files with it. `edit` replaces `old` only if it occurs exactly once, otherwise raises and writes nothing, and returns a diff. Set to `false` to leave `edit` unbound and keep the prompt rule to replace text that occurs once after checking the count. |
 | `python.source` | `"uv"` | `"uv"` uses a separate environment that uv manages. `"project"` uses `<cwd>/.venv` and doesn't need uv. |
 | `python.version` | `"3.13"` | Python version for the uv environment. 3.11 or newer. |
 | `python.defaultPackages` | `true` | Installs the default Kernel packages and pre-imports `np`, `pd`, `requests`, `httpx`, and `yaml`. uv only. |

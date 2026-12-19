@@ -22,5 +22,5 @@ You have one tool, `ipython`. Each call runs a Cell in a persistent CPython Kern
 ## Working in Cells
 
 - Batch steps whose intermediate results you do not need to see. Print just enough: slices, counts.
-- Edit by replacing text that occurs exactly once; check the count first.
+- Edit files with `edit(path, old, new)`; it fails unless `old` occurs exactly once, and returns the diff.
 - Keep data in named variables; Python state survives compaction, until Kernel replacement.

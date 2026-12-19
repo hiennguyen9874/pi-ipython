@@ -4,7 +4,7 @@ import { type Context, fauxAssistantMessage, fauxToolCall, type ToolResultMessag
 import { afterEach, expect, test } from "vitest";
 import { PYTHON_STATE_TYPE } from "../src/index.ts";
 import { kernelTimeout } from "../src/kernel/test-timeouts.ts";
-import { createHarness, type Harness, resultText } from "./harness.ts";
+import { createHarness, type Harness, resultText, writeConfigs } from "./harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -60,6 +60,15 @@ test("after /compact, the next context lists the live Python names", async () =>
 	expect(seen).toContain("Your Python kernel persisted through compaction");
 	expect(seen).toContain("These names are still defined: a, b, base64, outline.");
 	expect(resultText(result)).toBe("2");
+});
+
+test.each([true, false])("with editHelper %s, edit is listed only as the user's own name", async (editHelper) => {
+	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { editHelper }) });
+	await h.runCells(editHelper ? "a = 1\nr = edit" : "a = 1\nedit = 4");
+
+	await compact(h);
+	const { seen } = await runCellSeeing(h, "a");
+	expect(seen).toContain(editHelper ? "These names are still defined: a, r." : "These names are still defined: a, edit.");
 });
 
 test("threshold compaction before a prompt puts the notice in that prompt's context", async () => {

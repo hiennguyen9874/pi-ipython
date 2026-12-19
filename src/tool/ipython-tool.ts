@@ -41,13 +41,27 @@ const PI_MODULE_PATH = fileURLToPath(new URL("../bridge/pi.py", import.meta.url)
 /** The repo-owned Outline module; `outline` is bound only when its optional Kernel package imports. */
 const OUTLINE_MODULE_PATH = fileURLToPath(new URL("../kernel/outline.py", import.meta.url));
 
+/** The repo-owned `edit()` module (#106); `edit` is bound unless `editHelper` is off. */
+const EDIT_MODULE_PATH = fileURLToPath(new URL("../kernel/edit.py", import.meta.url));
+
 /**
- * Run once in every new Kernel: binds `bash`, `asyncio`, `pi`, `outline` (when its package imports),
- * and the prelude's names into the namespace.
+ * Run once in every new Kernel: binds `bash`, `asyncio`, `pi`, `edit` (with `editHelper` on), `outline` (when its
+ * package imports), and the prelude's names into the namespace.
  */
-export function kernelBootstrapCode(prelude: readonly string[] = [], configuredImports: readonly string[] = []): string {
-	return [KERNEL_BOOTSTRAP_CODE, preludeCode(prelude, configuredImports)].filter(Boolean).join("\n\n");
+export function kernelBootstrapCode(
+	prelude: readonly string[] = [],
+	configuredImports: readonly string[] = [],
+	editHelper = true,
+): string {
+	return [KERNEL_BOOTSTRAP_CODE, editHelper ? EDIT_BOOTSTRAP_CODE : "", preludeCode(prelude, configuredImports)].filter(Boolean).join("\n\n");
 }
+
+const EDIT_BOOTSTRAP_CODE = `
+_pi_ipython_spec = _pi_ipython_importlib_util.spec_from_file_location("_pi_ipython_edit", ${JSON.stringify(EDIT_MODULE_PATH)})
+_pi_ipython_edit = _pi_ipython_importlib_util.module_from_spec(_pi_ipython_spec)
+_pi_ipython_spec.loader.exec_module(_pi_ipython_edit)
+edit = _pi_ipython_edit.edit
+`.trim();
 
 const KERNEL_BOOTSTRAP_CODE = `
 import asyncio

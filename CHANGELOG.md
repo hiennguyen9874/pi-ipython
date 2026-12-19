@@ -4,6 +4,7 @@
 
 ### Added
 
+- `edit(path, old, new)` in the Kernel (#106): replaces `old` only if it occurs exactly once (overlapping matches count), keeping the file's mode, CRLF newlines and non-UTF-8 bytes. On 0 or several matches it raises `EditError` naming the count, and for several the line numbers, and writes nothing; a 0-match error in a file with mixed line endings says to include the `\r`. It returns an `EditResult` (`path`, `line`, `diff`) whose repr is the diff: changed lines with line numbers and one line of context, capped at 3,000 characters with a note when cut (past 400 changed lines, old lines are listed before new ones instead of matched up, so a whole-file rewrite stays fast). Nothing is printed, so `_ = edit(...)` or an `edit` in a loop shows no diff. `edit` is left out of the Python-state notice. The `<ipython>` rule "Edit by replacing text that occurs exactly once; check the count first." becomes "Edit files with `edit(path, old, new)`; it fails unless `old` occurs exactly once, and returns the diff." `editHelper: false` leaves `edit` unbound and keeps the old rule.
 - The TUI branch-switch prompt now offers "Keep Kernel (no model notice)" to preserve Python state without sending a branch-switch warning to the model.
 
 - `ipython` accepts raw Python on models pi marks as grammar-capable (#140). Other models still send a JSON `code` string. Both run the same Cell; Python string literals still follow Python’s escaping rules.

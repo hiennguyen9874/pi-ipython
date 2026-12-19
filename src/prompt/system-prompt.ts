@@ -76,10 +76,13 @@ const CELL_RULES_HEAD = [
 /** With the Outline package installed (uv mode). */
 const OUTLINE_RULE = "- Before reading a large source file, call `print(outline(path))` for its signatures and 1-based line ranges, then read only the lines you need (`sed -n 'a,bp'`, or `splitlines()[a-1:b]`).";
 
-const CELL_RULES_TAIL = [
-	"- Edit by replacing text that occurs exactly once; check the count first.",
-	"- Keep data in named variables; Python state survives compaction, until Kernel replacement.",
-];
+/** With editHelper off. */
+const REPLACE_ONCE_RULE = "- Edit by replacing text that occurs exactly once; check the count first.";
+
+/** With editHelper on (#106): the runtime enforces the single match (ADR 0007), so the rule points at it. */
+const EDIT_RULE = "- Edit files with `edit(path, old, new)`; it fails unless `old` occurs exactly once, and returns the diff.";
+
+const KEEP_DATA_RULE = "- Keep data in named variables; Python state survives compaction, until Kernel replacement.";
 
 export interface PromptPrelude {
 	/** Whether the default stdlib prelude runs. */
@@ -139,12 +142,14 @@ export interface IpythonPromptOptions {
 	backgroundNotices?: boolean;
 	/** Adds fan-out and do-other-work guidance; the waiting rule is always present. */
 	parallelWorkPrompt?: boolean;
+	/** Points the edit rule at the Kernel's `edit()` instead of the replace-once rule (default on). */
+	editHelper?: boolean;
 	/** The Kernel packages (uv mode only; without it the prompt does not say how to install one). */
 	packageLabels?: readonly string[];
 }
 
 /** The `<ipython>` section: the REPL's functions and rules, joined line by line. */
-export function ipythonSection({ prelude, backgroundNotices = false, parallelWorkPrompt = true, packageLabels }: IpythonPromptOptions): string {
+export function ipythonSection({ prelude, backgroundNotices = false, parallelWorkPrompt = true, editHelper = true, packageLabels }: IpythonPromptOptions): string {
 	const shell = [
 		CORE_PROMPT,
 		...(parallelWorkPrompt ? PARALLEL_WORK_RULES : []),
@@ -160,7 +165,7 @@ export function ipythonSection({ prelude, backgroundNotices = false, parallelWor
 		...(prelude ? preludeLines(prelude) : []),
 		...(listedLabels ? [packagesLine(listedLabels, listsPackageImports(prelude))] : []),
 	];
-	const cells = [...CELL_RULES_HEAD, ...(outline ? [OUTLINE_RULE] : []), ...CELL_RULES_TAIL];
+	const cells = [...CELL_RULES_HEAD, ...(outline ? [OUTLINE_RULE] : []), editHelper ? EDIT_RULE : REPLACE_ONCE_RULE, KEEP_DATA_RULE];
 	return [shell.join("\n"), environment.join("\n"), cells.join("\n")].join("\n\n");
 }
 

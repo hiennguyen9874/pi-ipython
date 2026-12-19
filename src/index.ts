@@ -168,7 +168,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 
 	const createKernel = (): KernelClient => {
 		const { source, version } = config.python;
-		const bootstrapCode = kernelBootstrapCode(prelude(), config.prelude.imports);
+		const bootstrapCode = kernelBootstrapCode(prelude(), config.prelude.imports, config.editHelper);
 		const commandLogEnv = {
 			UNHARNESSED_BASH_LOG_DIR: path.join(stateDir, "bash"),
 			UNHARNESSED_BASH_LOG_MAX_BYTES: String(config.commandLog.maxBytes),
@@ -387,6 +387,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 			prelude: config.prelude.prompt ? { ...config.prelude, includeDefaultPackageImports: hasDefaultPackages(config) } : undefined,
 			backgroundNotices: notices.enabled,
 			parallelWorkPrompt: config.parallelWorkPrompt,
+			editHelper: config.editHelper,
 			packageLabels,
 		}, { after: config.systemPrompt.ipythonAfter, before: config.systemPrompt.ipythonBefore });
 		if (pendingBranchNotice) {
@@ -505,10 +506,16 @@ export default function piIpython(pi: ExtensionAPI): void {
 	const sendPythonStateNotice = async () => {
 		const current = kernel;
 		if (!current?.isRunning) return;
-		// `pi`, `outline` (when its package is installed), and the prelude's names are re-created by the bootstrap,
-		// like `bash`, which the runtime already leaves out. Otherwise a user's own `outline` is state like any other.
+		// `pi`, `edit` (with `editHelper` on), `outline` (when its package is installed), and the prelude's names are
+		// re-created by the bootstrap, like `bash`, which the runtime already leaves out. Otherwise a user's own `edit`
+		// or `outline` is state like any other.
 		const outlineBound = (await warmPackageLabels)?.some(isOutlinePackage) ?? false;
-		const bootstrapNames = new Set(["pi", ...(outlineBound ? ["outline"] : []), ...preludeNames(prelude())]);
+		const bootstrapNames = new Set([
+			"pi",
+			...(config.editHelper ? ["edit"] : []),
+			...(outlineBound ? ["outline"] : []),
+			...preludeNames(prelude()),
+		]);
 		const listed = await current.listNames(AbortSignal.timeout(STATE_LISTING_TIMEOUT_MS));
 		const names = listed?.filter((name) => !bootstrapNames.has(name)) ?? null;
 		// A failed listing still gets a notice, unless the Kernel stopped meanwhile.
