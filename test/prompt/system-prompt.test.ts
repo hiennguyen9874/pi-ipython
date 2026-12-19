@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Context, fauxAssistantMessage, fauxToolCall, getCurrentTools, getSystemMessageText } from "@earendil-works/pi-ai";
 import { createCodemodeExtension, type ExtensionAPI, type ToolExposure } from "@earendil-works/pi-coding-agent";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { Type } from "typebox";
 import { createHarness, type Harness, resultText, systemPrompt, writeConfigs } from "../harness.ts";
 
@@ -137,33 +137,57 @@ test.each(["before", "after"] as const)("codemode loaded %s ipython does not lea
 
 const PARALLEL_RULES = [
 	"\n- Fan out commands that touch separate files, state, and ports, then collect them: `hs = [bash(c) for c in cmds]; rs = [await h for h in hs]`.\n",
-	"\n- Wait for a long command with `await h`. While independent work remains, keep `h`, do that work, and `await h` in a later Cell.\n",
+	"\n- While independent work remains, keep `h`, do that work, and `await h` in a later Cell.\n",
 ];
-const NOTICE_RULE = "\n- If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands or delayed.";
+const WAIT_RULE = "\n- When the task needs a command's result, `await h` and check `.exit_code` before relying on it.";
+const NOTICE_BRANCH = " If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.\n";
 
-test.each([false, true])("the parallel-work rules are in the prompt with backgroundNotices %s, before any [bash-done …] rule", async (notices) => {
-	h = await createHarness({
-		mode: "rpc",
-		setup: (dirs) => writeConfigs(dirs, { backgroundNotices: notices }),
+describe.each([true, false])("with parallelWorkPrompt %s", (parallel) => {
+	test.each([false, true])("and backgroundNotices %s, the waiting decision is in the shell rules once, after any parallel-work rules", async (notices) => {
+		h = await createHarness({
+			mode: "rpc",
+			setup: (dirs) => writeConfigs(dirs, { parallelWorkPrompt: parallel, backgroundNotices: notices }),
+		});
+		const { prompt, description } = await providerRequest(h);
+		const ipython = section(prompt, "ipython");
+		const shell = ipython.slice(ipython.indexOf("## Shell commands"), ipython.indexOf("## Python environments"));
+		const exitCodeRule = shell.indexOf("check it before reporting success");
+
+		// The waiting decision does not depend on parallelWorkPrompt.
+		expect(ipython.split(WAIT_RULE)).toHaveLength(2);
+		// ADR 0007: the waiting decision lives in the system prompt only.
+		expect(description).not.toContain("await h");
+		expect(shell.indexOf(WAIT_RULE)).toBeGreaterThan(exitCodeRule);
+		if (notices) expect(shell).toContain(`${WAIT_RULE}${NOTICE_BRANCH}`);
+		else expect(ipython).not.toContain("bash-done");
+
+		if (parallel) {
+			const positions = PARALLEL_RULES.map((rule) => shell.indexOf(rule));
+			expect(positions.every((index) => index > exitCodeRule)).toBe(true);
+			expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+			expect(shell.indexOf(WAIT_RULE)).toBeGreaterThan(positions.at(-1)!);
+		} else {
+			for (const rule of PARALLEL_RULES) expect(ipython).not.toContain(rule.trim());
+		}
 	});
-	const ipython = section((await providerRequest(h)).prompt, "ipython");
-	const shell = ipython.slice(ipython.indexOf("## Shell commands"), ipython.indexOf("## Python environments"));
-	const positions = PARALLEL_RULES.map((rule) => shell.indexOf(rule));
-	expect(positions.every((index) => index > shell.indexOf("check it before reporting success"))).toBe(true);
-	expect([...positions].sort((a, b) => a - b)).toEqual(positions);
-	if (notices) expect(shell.indexOf(NOTICE_RULE)).toBeGreaterThan(positions.at(-1)!);
-	else expect(ipython).not.toContain("bash-done");
 });
 
-test.each([false, true])("disabling parallelWorkPrompt leaves out the parallel-work rules with notices %s", async (notices) => {
+test.each([true, false])("in print mode, which cannot resume, the waiting rule stands alone with parallelWorkPrompt %s", async (parallel) => {
 	h = await createHarness({
-		mode: "rpc",
-		setup: (dirs) => writeConfigs(dirs, { parallelWorkPrompt: false, backgroundNotices: notices }),
+		mode: "print",
+		setup: (dirs) => writeConfigs(dirs, { parallelWorkPrompt: parallel, backgroundNotices: true }),
 	});
 	const ipython = section((await providerRequest(h)).prompt, "ipython");
-	for (const rule of PARALLEL_RULES) expect(ipython).not.toContain(rule.trim());
-	if (notices) expect(ipython).toContain(NOTICE_RULE);
-	else expect(ipython).not.toContain("bash-done");
+	expect(ipython).toContain(`${WAIT_RULE}\n`);
+	expect(ipython).not.toContain("bash-done");
+});
+
+test("the ipython description promises a Spill file only when one is saved", async () => {
+	h = await createHarness();
+	const { description, prompt } = await providerRequest(h);
+	expect(description).toContain("the result names the Spill file holding the full text when one is saved");
+	expect(description).not.toContain("with the full text saved to a Spill file");
+	expect(prompt).not.toContain("Spill file");
 });
 
 test("the provider sees Cell-writing guidance only in the ipython tool description", async () => {

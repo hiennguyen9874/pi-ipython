@@ -195,7 +195,7 @@ Defaults:
 |---|---|---|
 | `confirmEachCell` | `false` | Asks you to approve each Cell before it runs. |
 | `backgroundNotices` | `true` | Sends `[bash-done …]` notices. TUI and RPC modes only. |
-| `parallelWorkPrompt` | `true` | Adds prompt guidance for parallel commands, waiting, and concurrent Bridged calls. |
+| `parallelWorkPrompt` | `true` | Adds prompt guidance for parallel commands, doing other work while one runs, and concurrent Bridged calls. The rule for waiting on a command is always in the prompt. |
 | `python.source` | `"uv"` | `"uv"` uses a separate environment that uv manages. `"project"` uses `<cwd>/.venv` and doesn't need uv. |
 | `python.version` | `"3.13"` | Python version for the uv environment. 3.11 or newer. |
 | `python.defaultPackages` | `true` | Installs the default Kernel packages and pre-imports `np`, `pd`, `requests`, `httpx`, and `yaml`. uv only. |

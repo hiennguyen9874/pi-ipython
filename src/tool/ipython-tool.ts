@@ -471,7 +471,7 @@ export function createIpythonTool({
 	describeModelCalls,
 }: IpythonToolOptions): ToolDefinition<typeof ipythonSchema, IpythonToolDetails> {
 	const description =
-		"Run Python code in a persistent Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end, with the full text saved to a Spill file. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result." +
+		"Run Python code in a persistent Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end; the result names the Spill file holding the full text when one is saved. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result." +
 		// Both transports include the description, but only JSON includes the code schema.
 		`\n\n${CELL_CODE_GUIDANCE}`;
 	return {

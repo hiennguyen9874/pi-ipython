@@ -190,7 +190,7 @@ test("the prompt has the notice rule only when notices are on", async () => {
 	expect(shell).toContain("check it before reporting success");
 	expect(shell).toContain(PROMPT_RULE);
 	// How to read the result travels with the notice itself.
-	expect(shell).toContain("A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands or delayed.");
+	expect(shell).toContain("A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.");
 	await h.dispose();
 	h = await harness({ setup: noticesOff });
 	expect(await providerSystemPrompt(h)).not.toContain(PROMPT_RULE);

@@ -197,12 +197,21 @@ test("a Context-pressure notice held back because it would trip compaction still
 });
 
 test("with the notice threshold at or above the trigger, \"auto\" never shows the meter", async () => {
-	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ noticeThreshold: 4500 }) });
-	autoCompact(h, 500); // trigger 4500: the count equals it
+	// The trigger must equal an estimate a probe will read, so measure them first, with compaction on but out of reach: a fixed
+	// number would break whenever the prompt changes size.
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ noticeThreshold: WINDOW - 1 }) });
+	autoCompact(h, 1); // compaction and the notice out of reach
+	const estimates = (await runCompacting(h, Array.from({ length: 7 }, () => probe(500)))).map(probed);
+	await h.dispose();
+	const trigger = estimates.findLast((tokens) => tokens <= WINDOW - 500)!;
+	expect(trigger).toBeGreaterThan(WINDOW / 2);
+
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ noticeThreshold: trigger }) });
+	autoCompact(h, WINDOW - trigger); // the count equals the trigger
 	const results = await runCompacting(h, Array.from({ length: 8 }, () => probe(500)));
 	expect(h.session.sessionManager.getBranch().some((e) => e.type === "compaction")).toBe(true);
 	// A Cell ended with the estimate at or past the threshold, and still got no line.
-	expect(Math.max(...results.map(probed))).toBeGreaterThanOrEqual(4500);
+	expect(Math.max(...results.map(probed))).toBeGreaterThanOrEqual(trigger);
 	for (const result of results) expect(meters(resultText(result))).toHaveLength(0);
 	await h.dispose();
 

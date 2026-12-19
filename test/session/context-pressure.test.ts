@@ -216,9 +216,10 @@ test("the notice does not fire when the count is at or above pi's compaction tri
 
 test("a notice that would itself push the context past the compaction trigger is held back", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
-	// Turn-end estimates run about 1,805, 2,323, 2,840: the second is over the count and under the trigger,
-	// 2,383, but not by the notice's own size.
-	autoCompact(h, WINDOW - 2383);
+	// Turn-end estimates run about 1,830, 2,345, 2,860: the second is over the count and under the trigger,
+	// 2,480, but not by the notice's own size. The trigger sits mid-band (about 2,400 to 2,600 passes) so
+	// small prompt changes do not move the test.
+	autoCompact(h, WINDOW - 2480);
 	const requests = play(h, Array.from({ length: 5 }, () => bulky(500)));
 	await h.session.prompt("go");
 	expect(compactions(h).length).toBeGreaterThan(0);

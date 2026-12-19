@@ -3,7 +3,7 @@
 //
 // Adapted from Unharnessed (crates/uh-core/src/prompts/layers/core.md and
 // system_prompt.rs at HEAD; packages/coding-agent/src/core/prompts/rlm.ts at 7d442aafa),
-// without the spawn, factory, and memory sections; the Background-command notice rule only when enabled.
+// without the spawn, factory, and memory sections; the Background-command notice branch only when enabled.
 // Copyright (c) 2026 Unharnessed
 // Copyright (c) 2025-2026 Prime Intellect Ltd.
 // MIT License, see LICENSE.
@@ -24,14 +24,20 @@ const CORE_PROMPT = `You have one tool, \`ipython\`. Each call runs a Cell in a 
 - Write logic, loops, and parsing in Python; chain dependent shell steps with \`&&\`. \`os.chdir()\` and \`os.environ\` changes carry over to later \`bash()\` calls.
 - A build, test, or install passed only if its \`.exit_code\` is 0: check it before reporting success.`;
 
-/** With parallelWorkPrompt on. */
+/** With parallelWorkPrompt on: fan-out and doing other work while a command runs. */
 const PARALLEL_WORK_RULES = [
 	"- Fan out commands that touch separate files, state, and ports, then collect them: `hs = [bash(c) for c in cmds]; rs = [await h for h in hs]`.",
-	"- Wait for a long command with `await h`. While independent work remains, keep `h`, do that work, and `await h` in a later Cell.",
+	"- While independent work remains, keep `h`, do that work, and `await h` in a later Cell.",
 ];
 
-/** With Background-command notices on; the notice itself says how to read the result. */
-const BACKGROUND_NOTICE_RULE = "- If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands or delayed.";
+/**
+ * The completion decision for a running command, always present (#141): without a notice to resume the
+ * task, the model waits in this turn; whether parallel-work advice is on does not matter.
+ */
+const WAIT_RULE = "- When the task needs a command's result, `await h` and check `.exit_code` before relying on it.";
+
+/** Appended to WAIT_RULE with Background-command notices on; the notice itself says how to read the result. */
+const BACKGROUND_NOTICE_BRANCH = "If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.";
 
 const PI_TOOLS_HEAD = [
 	"- `pi`: the session's other tools (extension tools such as subagents or MCP servers), callable from Python",
@@ -129,9 +135,9 @@ function packagesLine(labels: readonly string[], listedImports: boolean): string
 export interface IpythonPromptOptions {
 	/** Without it, the prompt does not mention the prelude. */
 	prelude?: PromptPrelude;
-	/** Adds the rule for commands that outlive their Cell. */
+	/** Adds the end-the-turn branch to the waiting rule, for commands that outlive their Cell. */
 	backgroundNotices?: boolean;
-	/** Adds parallel-work and waiting guidance. */
+	/** Adds fan-out and do-other-work guidance; the waiting rule is always present. */
 	parallelWorkPrompt?: boolean;
 	/** The Kernel packages (uv mode only; without it the prompt does not say how to install one). */
 	packageLabels?: readonly string[];
@@ -142,7 +148,7 @@ export function ipythonSection({ prelude, backgroundNotices = false, parallelWor
 	const shell = [
 		CORE_PROMPT,
 		...(parallelWorkPrompt ? PARALLEL_WORK_RULES : []),
-		...(backgroundNotices ? [BACKGROUND_NOTICE_RULE] : []),
+		backgroundNotices ? `${WAIT_RULE} ${BACKGROUND_NOTICE_BRANCH}` : WAIT_RULE,
 	];
 	// The model calls `outline()` rather than importing its package, so the package is not listed.
 	const outline = packageLabels?.some(isOutlinePackage) ?? false;
