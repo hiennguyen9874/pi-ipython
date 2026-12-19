@@ -4,6 +4,9 @@ bounded preview of a value on demand.
 A line never runs code the value defines: sizes come from builtin containers
 and from array/frame shapes only. A preview may (a `__repr__`), so it runs off
 the protocol threads, under a deadline and an output cap.
+
+A large builtin container, in a preview or as a Cell's trailing expression
+(`bounded_repr`), keeps its first and last items with `… N more` between them.
 """
 
 from __future__ import annotations
@@ -125,6 +128,9 @@ def lookup(ns: dict[str, Any], skip: set[str], name: str) -> Any:
     return ns[name]
 
 
+_CONTAINERS = (dict, list, tuple, set, frozenset, collections.deque)
+
+
 class _More:
     """What a bounded copy leaves out, shown where it was."""
 
@@ -135,39 +141,134 @@ class _More:
         return "…" if self.count is None else f"… {self.count} more"
 
 
-def _bounded(value: Any, budget: list[int], depth: int) -> Any:
-    """A copy of builtin containers small enough to format: past the budget or
-    the depth, the rest is one `… N more`."""
-    if isinstance(value, str):
+class _SetView:
+    """A bounded set in its kept order: rebuilding a set would scatter
+    `… N more` among the hashed items."""
+
+    def __init__(self, items: list[Any], frozen: bool) -> None:
+        self.items = items
+        self.frozen = frozen
+
+    def __repr__(self) -> str:
+        body = "{" + ", ".join(map(repr, self.items)) + "}"
+        return f"frozenset({body})" if self.frozen else body
+
+
+def _is_container(value: Any, exact: bool) -> bool:
+    return type(value) in _CONTAINERS if exact else isinstance(value, _CONTAINERS)
+
+
+def _from_back(items: Any, size: int, limit: int) -> Any:
+    """`items` from the last one backwards, at most `limit` of them."""
+    try:
+        return reversed(items)
+    except TypeError:
+        # A set has no reverse order: walk it once, keeping only the end.
+        return reversed(collections.deque(items, maxlen=min(size, limit)))
+
+
+def _bounded(value: Any, budget: list[int], depth: int, exact: bool = False) -> Any:
+    """A copy of builtin containers small enough to format. Each item kept
+    costs one from the budget, its own items included, taken alternately
+    from the front and the back, and may spend at most half of what is left
+    unless it is the last; what the budget does not reach is one `… N more`
+    between them. Past the depth, a container is one `…`. With
+    `exact`, only the builtin types themselves are copied, so a subclass
+    keeps its own `repr`."""
+    if type(value) is str if exact else isinstance(value, str):
         return value if len(value) <= 300 else value[:300] + "…"
-    if not isinstance(value, (dict, list, tuple, set, frozenset, collections.deque)):
+    if not _is_container(value, exact):
         return value
     if depth >= _PREVIEW_DEPTH:
         return _More(None)
     size = len(value)
-    take = max(0, min(size, budget[0]))
-    budget[0] -= take
-    if isinstance(value, dict):
-        out: Any = {
-            key: _bounded(item, budget, depth + 1) for key, item in itertools.islice(value.items(), take)
-        }
-        if take < size:
-            out[_More(size - take)] = _More(None)
+    is_dict = isinstance(value, dict)
+    items = value.items() if is_dict else value
+    front, back = iter(items), _from_back(items, size, budget[0])
+    head: list[Any] = []
+    tail: list[Any] = []
+    while len(head) + len(tail) < size and budget[0] > 0:
+        budget[0] -= 1
+        # Front first, so a cut container always opens with its first item.
+        side, source = (head, front) if len(head) <= len(tail) else (tail, back)
+        item = next(source)
+        child = item[1] if is_dict else item
+        # One item may spend at most half of what is left, unless it is the
+        # last to take, so one big item cannot hide all the items after it.
+        last = len(head) + len(tail) + 1 == size
+        allowed = budget[0] if last else (budget[0] + 1) // 2
+        share = [allowed]
+        if not share[0] and depth + 1 < _PREVIEW_DEPTH and _is_container(child, exact) and len(child):
+            # Nothing left to show inside it: an empty shell like `(… 2 more,)`
+            # says less than counting it with the rest.
+            break
+        bounded = _bounded(child, share, depth + 1, exact)
+        budget[0] -= allowed - share[0]
+        side.append((item[0], bounded) if is_dict else bounded)
+    hidden = size - len(head) - len(tail)
+    tail.reverse()
+    if is_dict:
+        out: Any = dict(head)
+        if hidden:
+            out[_More(hidden)] = _More(None)
+        out.update(tail)
         return out
-    items = [_bounded(item, budget, depth + 1) for item in itertools.islice(value, take)]
-    if take < size:
-        items.append(_More(size - take))
+    kept = head + ([_More(hidden)] if hidden else []) + tail
     if isinstance(value, tuple):
-        return tuple(items)
+        return tuple(kept)
     if isinstance(value, collections.deque):
-        return collections.deque(items)
+        # A cut copy holds at most `size` items, so it fits the original maxlen.
+        return collections.deque(kept, value.maxlen)
     if isinstance(value, (set, frozenset)):
+        if hidden or (exact and kept):
+            # Kept in iteration order, as `repr` lists them.
+            return _SetView(kept, isinstance(value, frozenset))
         try:
-            return frozenset(items) if isinstance(value, frozenset) else set(items)
+            return frozenset(kept) if isinstance(value, frozenset) else set(kept)
         except TypeError:
             # A bounded element that is no longer hashable.
-            return items
-    return items
+            return kept
+    return kept
+
+
+def _children(value: Any) -> Any:
+    return itertools.chain.from_iterable(value.items()) if type(value) is dict else iter(value)
+
+
+def _fits(value: Any) -> bool:
+    """Whether the builtin containers in `value` hold at most the preview
+    budget of items in all, at any depth, counting a container each time it
+    appears, as `repr` shows it. Iterative, and stops as soon as they do not."""
+    budget = _PREVIEW_BUDGET - len(value)
+    if budget < 0:
+        return False
+    path = {id(value)}
+    stack = [(id(value), _children(value))]
+    while stack:
+        key, children = stack[-1]
+        for item in children:
+            # A container inside itself is a cycle: `repr` shows it as `[...]`.
+            if type(item) in _CONTAINERS and id(item) not in path:
+                budget -= len(item)
+                if budget < 0:
+                    return False
+                path.add(id(item))
+                stack.append((id(item), _children(item)))
+                break
+        else:
+            stack.pop()
+            path.discard(key)
+    return True
+
+
+def bounded_repr(value: Any) -> str:
+    """`repr(value)`, except that a builtin container holding more than the
+    preview budget is formatted from a bounded copy: one line, the first and
+    last items, and `… N more` for the rest. Anything else, and a container
+    within the budget, is exactly `repr(value)`."""
+    if type(value) in _CONTAINERS and not _fits(value):
+        return repr(_bounded(value, [_PREVIEW_BUDGET], 0, exact=True))
+    return repr(value)
 
 
 def _source_line(value: Any) -> str:

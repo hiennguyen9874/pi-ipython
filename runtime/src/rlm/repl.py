@@ -658,7 +658,9 @@ async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
             if status == "ok" and has_trailing and value is not None:
                 try:
                     ns["_"] = value
-                    result_text = repr(value)
+                    from .variables import bounded_repr
+
+                    result_text = bounded_repr(value)
                 except BaseException as exc:  # noqa: BLE001 - a broken __repr__ is a cell error
                     status, error = "error", _error_event(cell_id, exc)
             if result_text is not None:

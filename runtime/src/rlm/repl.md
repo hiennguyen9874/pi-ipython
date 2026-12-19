@@ -55,7 +55,14 @@ runtime keeps serving. Closing stdin is equivalent to `shutdown`.
   characters per frame; a larger write arrives as multiple events in order.
 - `{"event":"result","id":str,"text":str}` — `repr` of the cell's trailing
   expression when the body ends in an expression whose value is not `None`.
-  The value is also bound to `_` in the namespace. The `repr` content is capped
+  The value is also bound to `_` in the namespace. A builtin container (`dict`,
+  `list`, `tuple`, `set`, `frozenset`, `deque`, or a nesting of them) holding
+  more than 400 items in all is formatted from a bounded copy: one line, the
+  first and last items with `… N more` between them. The 400 items are shared
+  by every level, taken alternately from the front and the back; a container
+  past depth 4 shows as `…`, and a string past 300 characters is cut with `…`.
+  Smaller containers and every other type, subclasses included, give exactly
+  `repr(value)`. The `repr` content is capped
   at 1,048,576 characters; a longer `repr` is truncated to the cap and a trailing
   truncation marker is appended after it, so the total `text` can exceed the cap
   by the marker's length.
