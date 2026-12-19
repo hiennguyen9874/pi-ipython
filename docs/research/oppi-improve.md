@@ -6,13 +6,20 @@ This update compares `oppi.md`, the [Oppi source](https://github.com/huggingface
 
 ## Decisions
 
-The following decisions from [#152](https://github.com/hiennguyen9874/pi-ipython/issues/152) take precedence over proposals here. They record intent, not release status; see §1.3 for what actually shipped.
+The following decisions from [#152](https://github.com/hiennguyen9874/pi-ipython/issues/152) and its follow-up grilling (#159–#161) take precedence over proposals here. They record intent, not release status; see §1.3 for what actually shipped.
 
 | Topic | Decision | Issue |
 |---|---|---|
 | `edit()` | Shipped in 0.7.0. Ambiguous-match errors name the match count and line numbers; the success diff is capped at 3,000 chars. The prompt rule is swapped for the `edit()` rule without waiting for #62 (runtime enforcement isn't softening: ADR 0007). #129 closed as a duplicate. | #106 |
 | Multi-pair `edit()` | Follow-up, built only if the trajectory survey shows it's needed | #158 |
-| Command outcomes | `BashResult.timed_out`, `.ok`, `.log_path`; `exit_code` stays real. An automatic **Command-status line** for each awaited command that isn't ok; it never fails the Cell. No `check=True`, no `r.check()`. The prompt `.exit_code` rule stays. | #153 |
+| Command outcomes | `BashResult.timed_out`, `.ok`, `.log_path`; `exit_code` stays real. An automatic **Command-status line** for each awaited command that isn't ok; it never fails the Cell. No `check=True`. ~~No `r.check()`~~ reopened: see `r.check()` below. ~~The prompt `.exit_code` rule stays~~ the rule stays and now checks `r.ok`. | #153 |
+| Success check in the prompt | `r.ok` replaces `.exit_code` in the build/test/install rule, `WAIT_RULE` and the install line. This strengthens the rule (ADR 0007 updated), so it ships without an A/B; add a #63 arm afterwards | #161 |
+| `timeout=None` wording | “`None`: no timeout; the command stops at Kernel shutdown.” Persistent services stay deferred | #161 |
+| `EDIT_RULE` | Wording only: “to see the diff, leave the call last in the Cell or `print()` its result.” No runtime auto-display | #161 |
+| Successful-command recovery (§2.4) | The Command-status line also reports awaited commands that dropped the middle of their output, including exit 0, every time (glossary updated) | #159 |
+| `r.check()` | Opt-in `BashResult.check()`: returns `r` when ok, else raises `CommandError` (`.result`; status text + last ~1,000 chars). The status line stays. The prompt gets one clause after it ships. No `check=True`, no raise by default | #160 |
+| Image capability wording (§3.2) | The tool description's image sentence depends on whether the session model accepts images; unchanged until #51 | #51 |
+| Waiting for #157 | Shell `cd`/`export` rule, “only direct tool” line, timeout-retry and write-feedback hints, task-facts rule, `prelude.prompt: false` | #157 |
 | Progress frames | Show only the last **Progress frame** in all model-facing Cell output; raw text stays in the Python values, Command logs and the Spill file | #154 |
 | Live updates | On in TUI and RPC, off in print and JSON, configurable | #155 |
 | Output budgets | Keep defaults; make `output.headShare` configurable; add budget arms to #63 | #156, #63 |

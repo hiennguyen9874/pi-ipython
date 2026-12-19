@@ -45,7 +45,7 @@ The file holding a `bash()` command's full output, named when its in-memory outp
 _Avoid_: bash log, Spill file (that is a Cell's)
 
 **Command-status line**:
-The line in a Cell result for each `bash()` command the Cell awaited that failed or timed out, naming the command, how it ended and its Command log if any; it does not fail the Cell.
+The line in a Cell result for each `bash()` command the Cell awaited that failed, timed out, or dropped the middle of its output, naming the command, how it ended and its Command log if any; it does not fail the Cell.
 _Avoid_: exit line, error marker, Background-command notice (that is for unawaited commands)
 
 **Kernel replacement**:
