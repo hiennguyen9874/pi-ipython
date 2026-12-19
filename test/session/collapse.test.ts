@@ -473,7 +473,7 @@ test("resuming with the feature off keeps committed Collapses, adds no tags or e
 });
 
 test("after a Collapse brings a known estimate below the count, the Context-pressure notice can fire again", async () => {
-	h = await createHarness({ fauxModels: [{ id: "faux-1", contextWindow: 5000 }], setup: config({ noticeThreshold: 2000 }) });
+	h = await createHarness({ fauxModels: [{ id: "faux-1", contextWindow: 5000 }], setup: config({ noticeThreshold: 2050 }) });
 	const big = 'print("x" * 1200)'; // about 300 tokens
 	const notices = () => entries(h!).filter((e) => e.type === "custom_message" && e.customType === "ipython_context_pressure");
 	await run(h, big, big, big);
@@ -486,7 +486,7 @@ test("after a Collapse brings a known estimate below the count, the Context-pres
 	const { results } = await run(h, tryCollapse('"c1"', `"c${lastTag}"`, "Printed x lines."), "a = 1");
 	expect(untagged(results[0]!)).toMatch(new RegExp(`^Collapse of c1-c${lastTag} staged\\.`));
 	expect(notices()).toHaveLength(1);
-	const [usage] = (await run(h, "print((await pi.context.usage())['tokens'] < 2000)")).results;
+	const [usage] = (await run(h, "print((await pi.context.usage())['tokens'] < 2050)")).results;
 	expect(untagged(usage!)).toBe("True");
 	await run(h, big, big, big, big, big);
 	expect(notices()).toHaveLength(2);

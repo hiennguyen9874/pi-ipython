@@ -11,7 +11,7 @@ afterEach(async () => {
 });
 
 const INSTALL_CODE = "import shlex, sys; r = await bash(f\"uv pip install --python {shlex.quote(sys.executable)} package-name\")";
-const INSTALL_HINT = `Add one with \`${INSTALL_CODE}\`, then check \`r.exit_code\`.`;
+const INSTALL_HINT = `Add one with \`${INSTALL_CODE}\`, then check \`r.ok\`.`;
 
 test("by default the Kernel has the default packages, pre-imports the common ones, and the prompt lists them", async () => {
 	h = await createHarness();
@@ -80,7 +80,7 @@ test("python.defaultPackages false runs the Kernel in the plain runtime venv, an
 	expect(resultText(r!)).toBe("(True, False, True)");
 	const prompt = await systemPrompt(h);
 	expect(prompt).not.toContain("Installed Kernel packages");
-	expect(prompt).toContain(`- Add a Kernel package with \`${INSTALL_CODE}\`, then check \`r.exit_code\`.`);
+	expect(prompt).toContain(`- Add a Kernel package with \`${INSTALL_CODE}\`, then check \`r.ok\`.`);
 });
 
 test("the prompt's uv command works without a prelude and with a space in the venv path", async () => {

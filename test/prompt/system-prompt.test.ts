@@ -139,7 +139,7 @@ const PARALLEL_RULES = [
 	"\n- Fan out commands that touch separate files, state, and ports, then collect them: `hs = [bash(c) for c in cmds]; rs = [await h for h in hs]`.\n",
 	"\n- While independent work remains, keep `h`, do that work, and `await h` in a later Cell.\n",
 ];
-const WAIT_RULE = "\n- When the task needs a command's result, `await h` and check `.exit_code` before relying on it.";
+const WAIT_RULE = "\n- When the task needs a command's result, `r = await h` and check `r.ok` before relying on it.";
 const NOTICE_BRANCH = " If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.\n";
 
 describe.each([true, false])("with parallelWorkPrompt %s", (parallel) => {
@@ -180,6 +180,35 @@ test.each([true, false])("in print mode, which cannot resume, the waiting rule s
 	const ipython = section((await providerRequest(h)).prompt, "ipython");
 	expect(ipython).toContain(`${WAIT_RULE}\n`);
 	expect(ipython).not.toContain("bash-done");
+});
+
+const SUCCESS_RULE = "\n- A build, test, or install passed only if `r.ok` is true: check it before reporting success.\n";
+const NO_TIMEOUT = "(`None`: no timeout; the command stops at Kernel shutdown).";
+const INSTALL_CHECK = "package-name\")`, then check `r.ok`.";
+const DIFF_HINT = "to see the diff, leave the call last in the Cell or `print()` its result.";
+
+describe.each(["print", "json", "rpc", "tui"] as const)("in %s mode", (mode) => {
+	test.each([true, false])("with editHelper %s, success is checked with r.ok, once, in the system prompt only", async (editHelper) => {
+		h = await createHarness({
+			mode,
+			...(mode === "tui" ? { ui: {} } : {}),
+			setup: (dirs) => writeConfigs(dirs, { editHelper, backgroundNotices: true }),
+		});
+		const { prompt, description } = await providerRequest(h);
+		const ipython = section(prompt, "ipython");
+		for (const rule of [SUCCESS_RULE, NO_TIMEOUT, INSTALL_CHECK, WAIT_RULE]) {
+			expect(prompt.split(rule)).toHaveLength(2);
+			expect(ipython).toContain(rule);
+			expect(description).not.toContain(rule.trim());
+		}
+		// `.exit_code` stays in the BashResult field list for diagnosis, never as the success check.
+		expect(ipython.match(/exit_code/g)).toHaveLength(1);
+		expect(ipython).not.toContain("no limit");
+		expect(ipython.includes(DIFF_HINT)).toBe(editHelper);
+		// With editHelper off, the count-first fallback is unchanged.
+		expect(ipython.includes("\n- Edit by replacing text that occurs exactly once; check the count first.\n")).toBe(!editHelper);
+		expect(ipython).not.toContain("returns the diff");
+	});
 });
 
 test("the ipython description promises a Spill file only when one is saved", async () => {

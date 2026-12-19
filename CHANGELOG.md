@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `<ipython>` prompt (#161): the success check is `r.ok` rather than `.exit_code` in the build/test/install rule, the waiting rule (now "`r = await h` and check `r.ok`") and the package-install line, since a command can exit 0 after its timeout; `.exit_code` and `.timed_out` stay in the `BashResult` field list. `timeout=None` reads "no timeout; the command stops at Kernel shutdown". With `editHelper` on, the edit rule says how to see the diff: "leave the call last in the Cell or `print()` its result".
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

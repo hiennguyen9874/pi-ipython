@@ -10,7 +10,7 @@ afterEach(async () => {
 	h = undefined;
 });
 
-const EDIT_RULE = "- Edit files with `edit(path, old, new)`; it fails unless `old` occurs exactly once, and returns the diff.";
+const EDIT_RULE = "- Edit files with `edit(path, old, new)`; it fails unless `old` occurs exactly once; to see the diff, leave the call last in the Cell or `print()` its result.";
 const REPLACE_ONCE_RULE = "- Edit by replacing text that occurs exactly once; check the count first.";
 
 const SOURCE = "def add(a, b):\n    return a - b\n\n\ndef sub(a, b):\n    return a - b\n";

@@ -18,11 +18,11 @@ const CORE_PROMPT = `You have one tool, \`ipython\`. Each call runs a Cell in a 
 
 ## Shell commands
 
-- \`bash(command: str, timeout: float | None = 600) -> BashHandle\` starts a command in a new process and returns at once; after \`timeout\` seconds it is killed (\`None\`: no limit).
+- \`bash(command: str, timeout: float | None = 600) -> BashHandle\` starts a command in a new process and returns at once; after \`timeout\` seconds it is killed (\`None\`: no timeout; the command stops at Kernel shutdown).
   - \`r = await bash(cmd)\` waits and gives a \`BashResult\` of plain values: \`.exit_code\`, \`.output\`, \`.duration\`, \`.timed_out\`, \`.ok\` (exit 0 and not timed out).
   - \`h = bash(cmd)\` gives a live \`BashHandle\`: \`.running\`, \`.tail(n=50)\`, \`.output()\`, \`.poll() -> BashResult | None\`, \`.kill()\`, \`.pid\`, \`.command\`; \`await h\` gives its \`BashResult\`.
 - Write logic, loops, and parsing in Python; chain dependent shell steps with \`&&\`. \`os.chdir()\` and \`os.environ\` changes carry over to later \`bash()\` calls.
-- A build, test, or install passed only if its \`.exit_code\` is 0: check it before reporting success.`;
+- A build, test, or install passed only if \`r.ok\` is true: check it before reporting success.`;
 
 /** With parallelWorkPrompt on: fan-out and doing other work while a command runs. */
 const PARALLEL_WORK_RULES = [
@@ -34,7 +34,7 @@ const PARALLEL_WORK_RULES = [
  * The completion decision for a running command, always present (#141): without a notice to resume the
  * task, the model waits in this turn; whether parallel-work advice is on does not matter.
  */
-const WAIT_RULE = "- When the task needs a command's result, `await h` and check `.exit_code` before relying on it.";
+const WAIT_RULE = "- When the task needs a command's result, `r = await h` and check `r.ok` before relying on it.";
 
 /** Appended to WAIT_RULE with Background-command notices on; the notice itself says how to read the result. */
 const BACKGROUND_NOTICE_BRANCH = "If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.";
@@ -80,7 +80,7 @@ const OUTLINE_RULE = "- Before reading a large source file, call `print(outline(
 const REPLACE_ONCE_RULE = "- Edit by replacing text that occurs exactly once; check the count first.";
 
 /** With editHelper on (#106): the runtime enforces the single match (ADR 0007), so the rule points at it. */
-const EDIT_RULE = "- Edit files with `edit(path, old, new)`; it fails unless `old` occurs exactly once, and returns the diff.";
+const EDIT_RULE = "- Edit files with `edit(path, old, new)`; it fails unless `old` occurs exactly once; to see the diff, leave the call last in the Cell or `print()` its result.";
 
 const KEEP_DATA_RULE = "- Keep data in named variables; Python state survives compaction, until Kernel replacement.";
 
@@ -129,7 +129,7 @@ const INSTALL_COMMAND = '`import shlex, sys; r = await bash(f"uv pip install --p
 /** The Kernel packages not already listed as pre-imports, and how to add one. */
 function packagesLine(labels: readonly string[], listedImports: boolean): string {
 	const others = listedImports ? labels.filter((label) => !PRE_IMPORTED_PACKAGE_LABELS.includes(label)) : labels;
-	const install = `${INSTALL_COMMAND}, then check \`r.exit_code\`.`;
+	const install = `${INSTALL_COMMAND}, then check \`r.ok\`.`;
 	if (others.length === 0) return `- Add a Kernel package with ${install}`;
 	const heading = others.length < labels.length ? "Other Kernel packages" : "Installed Kernel packages";
 	return `- ${heading}: ${others.join(", ")}. Add one with ${install}`;
