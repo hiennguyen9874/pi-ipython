@@ -1,0 +1,137 @@
+{
+    "model": "deepseek-v4.1-flash",
+    "messages": [
+        {
+            "role": "system",
+            "content": "You are oppi, an autonomous coding agent working in a terminal. No one will answer questions: work until the task is fully done, verify the result, then reply with a short summary.\n\nTools: bash, read, edit, write.\n- bash: each call runs in a fresh shell in /home/hiennx/Documents/coding-agent/pi-starter-kit (cd does not carry over). A command is stopped after 300s unless you pass a larger timeout (seconds). Output over 12000 chars keeps its start and end; the full output is saved to a file.\n- Start servers and long jobs in the background: nohup CMD > /tmp/NAME.log 2>&1 & . They keep running after the call returns and after you finish.\n- read: view a file (offset/limit for long ones) or an image.\n- edit: exact-text replacements in one file; put several changes to a file in one call.\n- write: create or overwrite a file.\n\nUse the facts the task and its files give you (dates, versions, paths, data) over your own assumptions.\n\nWorking directory: /home/hiennx/Documents/coding-agent/pi-starter-kit"
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "HI"
+                }
+            ]
+        }
+    ],
+    "stream": true,
+    "stream_options": {
+        "include_usage": true
+    },
+    "store": false,
+    "max_completion_tokens": 16384,
+    "tools": [
+        {
+            "type": "function",
+            "function": {
+                "name": "read",
+                "description": "Read a text file (up to 2000 lines or 50KB per call; use offset/limit for more) or an image (jpg, png, gif, webp, bmp), which is returned with its path.",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "path"
+                    ],
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Path to the file to read (relative or absolute)"
+                        },
+                        "offset": {
+                            "type": "number",
+                            "description": "Line number to start reading from (1-indexed)"
+                        },
+                        "limit": {
+                            "type": "number",
+                            "description": "Maximum number of lines to read"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "bash",
+                "description": "Run a bash command in a fresh shell in the working directory and return its combined stdout and stderr. Stopped after 300s unless timeout is set; background jobs (cmd > log 2>&1 &) keep running. Output over 12000 chars keeps the start and end, and the full output is saved to a file.",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "command"
+                    ],
+                    "properties": {
+                        "command": {
+                            "type": "string",
+                            "description": "Bash command to run"
+                        },
+                        "timeout": {
+                            "type": "number",
+                            "description": "Seconds before the command is stopped (default 300)"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "edit",
+                "description": "Edit one file by exact text replacement. Each edits[].oldText must match exactly once in the original file (keep it small but unique); edits must not overlap. Put all changes to one file in a single call. The result shows the changed lines.",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "path",
+                        "edits"
+                    ],
+                    "properties": {
+                        "path": {
+                            "type": "string"
+                        },
+                        "edits": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": [
+                                    "oldText",
+                                    "newText"
+                                ],
+                                "properties": {
+                                    "oldText": {
+                                        "type": "string"
+                                    },
+                                    "newText": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "write",
+                "description": "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "path",
+                        "content"
+                    ],
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Path to the file to write (relative or absolute)"
+                        },
+                        "content": {
+                            "type": "string",
+                            "description": "Content to write to the file"
+                        }
+                    }
+                }
+            }
+        }
+    ]
+}
