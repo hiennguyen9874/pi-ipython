@@ -1,365 +1,131 @@
 # What pi-ipython can learn from Oppi
 
-I read `oppi.md`, cloned and examined the [huggingface/oppi](https://github.com/huggingface/oppi) repository, reviewed the corresponding implementations in pi-ipython, and checked existing GitHub issues for related work.
+**Keep the single `ipython` tool. Teach the model to check `r.ok`, show an edit diff when needed, and recover missing command output.** The two supplied requests show where Oppi saves space. They don’t establish that a shorter prompt causes better results. Omitting pi’s documentation and shortening the native `edit` declaration account for **88% of the net byte reduction**. Neither is a good target for pi-ipython: the host owns the first and the Kernel already replaces the second.
 
-I also ran three temporary integration tests using pi-ipython's real pi SDK session, faux provider, and real Kernel to verify several findings.
-
-**My main conclusion: pi-ipython should adopt Oppi's optimization philosophy, not its architecture.** The persistent Python Kernel already solves many problems that Oppi addresses. The greatest remaining opportunities are improving feedback after actions, making failures harder to overlook, reducing unnecessary output, and systematically evaluating actual model behavior.
+This update compares `oppi.md`, the [Oppi source](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/extension/oppi.ts) (`0448f03`), [`pi-native.json`](pi-native.json), [`pi-oppi.json`](pi-oppi.json) and **pi-ipython 0.7.0** (`a138c35`, pi SDK 1.9.0). The original review and its three integration probes were against `91c8131`. Sections 1–2 distinguish the new measurements from that baseline; §5 gives candidate prompt changes and §9 ranks the work. This is a research update, not a change to the shipped prompt or tools.
 
 ## Decisions
 
-Decided in a grilling session; tracked in [#152](https://github.com/hiennguyen9874/pi-ipython/issues/152). Where these differ from the recommendations below, these win.
+The following decisions from [#152](https://github.com/hiennguyen9874/pi-ipython/issues/152) take precedence over proposals here. They record intent, not release status; see §1.3 for what actually shipped.
 
 | Topic | Decision | Issue |
 |---|---|---|
-| `edit()` | Ship to `master` now (no longer an experiment branch). The error names the match count and line numbers; the success diff is capped at 3,000 chars. The prompt rule is swapped for the `edit()` rule without waiting for #62 (runtime enforcement isn't softening: ADR 0007). #129 closed as a duplicate. | #106 |
+| `edit()` | Shipped in 0.7.0. Ambiguous-match errors name the match count and line numbers; the success diff is capped at 3,000 chars. The prompt rule is swapped for the `edit()` rule without waiting for #62 (runtime enforcement isn't softening: ADR 0007). #129 closed as a duplicate. | #106 |
 | Multi-pair `edit()` | Follow-up, built only if the trajectory survey shows it's needed | #158 |
 | Command outcomes | `BashResult.timed_out`, `.ok`, `.log_path`; `exit_code` stays real. An automatic **Command-status line** for each awaited command that isn't ok; it never fails the Cell. No `check=True`, no `r.check()`. The prompt `.exit_code` rule stays. | #153 |
 | Progress frames | Show only the last **Progress frame** in all model-facing Cell output; raw text stays in the Python values, Command logs and the Spill file | #154 |
 | Live updates | On in TUI and RPC, off in print and JSON, configurable | #155 |
-| Output budgets | Defaults unchanged; `output.headShare` made configurable; budget arms added to #63 | #156, #63 |
+| Output budgets | Keep defaults; make `output.headShare` configurable; add budget arms to #63 | #156, #63 |
 | Images | Ordered labels and `label=` added to #51 | #51 |
 | Argument recovery | No `bash()` change, no aliases; bridge hints go in #135 | #135 |
-| Trajectory survey | New `scripts/trajectory-survey.mjs`; #99/#100 stay edit-only | #157 |
+| Trajectory survey | Plan `scripts/trajectory-survey.mjs`; #99/#100 stay edit-only | #157 |
 | Deterministic scenarios (§6.2) | Acceptance criteria on each feature issue, not a separate issue | — |
 | Deferred | Lazy inspection (`r.search/lines/tail`), persistent services, autonomous prompt profile, `verify()` | #152 |
 
-New glossary terms: **Progress frame**, **Command-status line**. Note that "collapse progress frames" below means keeping only the last Progress frame; it has nothing to do with **Collapse**.
+See the [glossary](../../GLOSSARY.md) for **Command-status line** and **Progress frame**. Keeping only the last Progress frame is unrelated to **Collapse**.
 
-## 1. Executive summary
+## 1. What the two requests actually change
 
-| Concept | Oppi | pi-ipython today | Recommendation |
+### 1.1. Native pi vs Oppi, measured at the provider boundary
+
+Both JSON files are **first requests** for `HI` in the same `pi-starter-kit` directory, with `deepseek-v4.1-flash`, streaming, usage requested and `max_completion_tokens: 16384`. Only the system message and tool declarations differ. Neither contains a completion, tool result, cache statistics, measured token count or task verdict. Neither is a pi-ipython run. The requests do not identify the installed pi version.
+
+| Component (UTF-8 bytes) | Native | Oppi | Oppi − native |
+|---|---:|---:|---:|
+| System message text | 2,472 | 1,004 | −1,468 |
+| `read` declaration | 684 | 533 | −151 |
+| `bash` declaration | 543 | 575 | **+32** |
+| `edit` declaration | 1,179 | 557 | −622 |
+| `write` declaration | 430 | 430 | 0 |
+| Entire `tools` array | 2,841 | 2,100 | −741 |
+| **System text + `tools` array** | **5,313** | **3,104** | **−2,209 (−41.6%)** |
+
+Method: decode the JSON, measure `messages[0].content` as text and serialize `tools` or each element with `json.dumps(value, ensure_ascii=False, separators=(",", ":"))` before counting UTF-8 bytes. The array includes delimiters. The last row is a content-size proxy, not the serialized request size, provider tokens or a cost estimate.
+
+- **System text:** native’s `<docs>…</docs>` plus its two following newlines is 1,322 bytes, **90% of the net system reduction**. Without it, native is 1,150 bytes vs Oppi’s 1,004. Oppi also trades pi’s role, tool-selection rules, model metadata and section tags for a completion policy, task facts, explicit shell semantics and working directory. Its [prompt builder](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/extension/oppi.ts#L47-L63) still includes supplied context files. It does not compose the already-rendered host prompt.
+- **Schemas:** remove `description` keys recursively and the two `tools` arrays compare equal, including names, order, types, required fields and nesting. Native **already supports multiple disjoint edits** and explicitly reserves `write` for new files and full rewrites. That distinction is useful for pi-ipython: `edit()` is for targeted changes, not creating a file. Oppi removes `edit` field prose and consolidates the matching rules in the description, which also promises changed lines. This accounts for 622 of 741 bytes saved across the tools. It does not demonstrate fewer argument errors.
+- **Where Oppi spends more:** `bash` gets *longer*. Native describes tail-only output and no default timeout. Oppi advertises a fresh shell, a 300-second default, surviving background jobs and 12,000-character head/tail output. `read` retains paging and adds image identity. Oppi repeats some facts in both the prompt and descriptions; pi-ipython should give each rule one owner instead.
+- **What a request cannot show:** `write` is byte-identical after compact serialization, yet [Oppi’s wrapper](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/extension/oppi.ts#L391-L404) reports path, lines and bytes. Likewise, aliases, argument diagnostics, edit diffs and timeout recovery come from execution code, not new schema fields. Compare the next request’s tool results and the resulting files, not just the first request.
+
+**Fixed input is not total cost.** The [Hugging Face article](https://huggingface.co/blog/harness-hub/introducing-oppi-a-pi-plugin-optimized-for-the-har#oppi-a-400-line-pi-plugin-optimized-for-the-hugging-face-harness-leaderboard) estimates about 1,480 → 820 fixed tokens per call for its pi 1.2.0 setup. That is a separate measurement, not a conversion of the bytes above. The [reported results](https://huggingface.co/blog/harness-hub/introducing-oppi-a-pi-plugin-optimized-for-the-har#results) show 50.4% → 53.6% resolve rate for the **combined** changes, yet 2–36% **higher** cost per trial on four models and 27% lower on Flint. The authors used trajectories from the evaluated tasks to design Oppi. Neither these results nor the single community run in `oppi.md` isolates prompt length or predicts pi-ipython’s gains.
+
+### 1.2. What pi-ipython actually sends
+
+I captured the first SDK request with [the test harness](../../test/harness.ts) in print mode, a faux provider, a real Kernel and no callable Pi tools. This measures rendered SDK content, **not** a matching DeepSeek wire request. Paths, host instructions, optional packages and transport can differ.
+
+| Surface | Observed on 0.7.0 | Implication |
+|---|---|---|
+| System | 4,176 bytes, including 2,427 inside `<ipython>` (excluding tags and boundary newlines) and 1,328 for pi’s `<docs>` with separator | Measure the extension separately. Do not strip host sections to match Oppi. |
+| Tool | Just `ipython`; 750-byte description and 77-byte compact JSON parameter schema | There is no native `edit` schema to compress. Grammar-capable models can send raw Python, so guidance needed on both transports must not live only on `code`. |
+| `prelude.prompt: false` | `<ipython>` fell to 2,196 bytes (−231); tool declaration unchanged; `Path` still worked in a Cell | The package list expands and the reminder about imports in written files disappears. Test standalone scripts before recommending this switch for brevity. |
+| Discovery | Host text still says “Additional tools may be available.” The provider sees one declaration, no `pi.tools()` advice in this configuration | Clarify direct vs Bridged calls in our own wording if needed. Do not parse away host text or hardcode an inventory. |
+
+See [prompt assembly](../../src/prompt/system-prompt.ts), [tool metadata and result assembly](../../src/tool/ipython-tool.ts) and [provider-facing tests](../../test/prompt/system-prompt.test.ts). The advertised tool list is determined by `prepareLoadout`; the fixed system section cannot track every change during a run.
+
+### 1.3. Status against the original recommendations
+
+| Mechanism | Oppi | pi-ipython 0.7.0 | Next decision |
 |---|---|---|---|
-| Minimal tool surface | Four tools | One tool | 🟢 Keep ours |
-| Persistent state | Fresh shell per call | Persistent Python Kernel | 🟢 Keep ours |
-| Head + tail truncation | 33% / 67% | 20% / 80% | 🟡 Experiment |
-| Output budget | 12,000 characters | 50 KiB / 2,000 lines | 🟡 Experiment |
-| Progress-bar suppression | Yes | No | 🔴 Implement |
-| Full-output recovery | Saved file with retrieval hints | Spill files and Command logs | 🟡 Improve discoverability |
-| Command timeout | 300 seconds | 600 seconds | 🟡 Improve reporting first |
-| Shell failure visibility | Explicit failure result | Depends on Cell code | 🔴 Improve |
-| Background execution | Shell jobs survive timeout | Managed `BashHandle` | 🟢 Keep ours, improve lifecycle |
-| Exact-text editing | Runtime enforced | Prompt guidance | 🔴 Implement |
-| Diff after editing | Automatic, bounded | Model must generate it | 🔴 Implement |
-| Multiple edits | Validated batch | Arbitrary Python | 🟡 Add safe batch helper |
-| Image identification | Includes filename | Anonymous image blocks | 🔴 Improve |
-| Argument recovery | Aliases and detailed errors | Python errors and tool schemas | 🟡 Targeted improvements |
-| Live updates | Disabled | Throttled every 100 ms | 🟡 Make mode-aware |
-| Prompt construction | Replaces pi's prompt | Extends pi's prompt | 🟢 Keep ours |
-| Trajectory-driven optimization | Core methodology | Partial survey tooling | 🔴 Invest heavily |
-
-Sources examined:
-
-- [Oppi — `extension/oppi.ts`, commit `0448f03`](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/extension/oppi.ts)
-- [Oppi — test scenarios](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/tests/scenarios.py)
-- [Oppi — Harbor adapter](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/oppi_harbor/agent.py)
-- pi-ipython at `91c8131`, using pi SDK 1.9.0.
-
-One important qualification: Oppi's reported improvement from 50.4% to 53.6% is against **stock Pi 1.2.0**, not pi-ipython. Its changes were also informed by trajectories from the evaluation tasks themselves. We should treat its findings as promising hypotheses, not guaranteed improvements.
+| Editing | Batch, diff in tool result | Single-match `edit()` returns an `EditResult` (#106) | Make the diff visible when needed; gate batches on evidence (#158) |
+| Verification | Explicit error result | `.ok`, `.timed_out`, `.log_path`, Command-status line (#153) | Align the prompt with `.ok` |
+| Output | Head/tail, progress filtering, recovery hints | Bounded buffers, Spill files, Command logs; Progress frames still visible | Improve successful-command recovery; implement #154; test budgets (#156) |
+| Long work | Fresh shell, survivor heuristic | Managed `BashHandle`, mode-specific waiting (#141) | Keep containment; test Running-command notice (#119) |
+| Images and live updates | File label; no bash updates | Unlabeled emitted images; throttled updates | Ordered labels (#51), mode-aware updates (#155) |
+| Bad arguments | Aliases and parameter lists | Python errors; loose Pi tool names and hints (#135) | Keep ambiguity checks; measure retries |
+| Evaluation | Trajectory analysis and [scripted scenarios](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/tests/scenarios.py) | `scripts/edit-survey.mjs` and SDK tests | Broader survey (#157) and held-out tasks (#63) |
 
 ---
 
-# 2. High-priority improvements
+## 2. High-priority improvements
 
-## 2.1. Introduce a safe editing helper with automatic diff
+### 2.1. Show the diff when the model needs it
 
-**This is my highest-priority feature recommendation.**
+[Oppi’s `edit` wrapper](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/extension/oppi.ts#L360-L389) puts up to 3,000 characters of the underlying diff directly in the text result. [Hugging Face](https://huggingface.co/blog/harness-hub/introducing-oppi-a-pi-plugin-optimized-for-the-har#what-makes-a-harness-very-good-in-the-leaderboard) reports fewer rereads with diffs (9–12% vs 15–27% with bare success). Those are observations across harnesses, not a measured effect for this Kernel.
 
-### What Oppi does
+[Our `edit()`](../../src/kernel/edit.py) already rejects zero, ambiguous (including overlapping) and no-op matches, preserves file mode and handles CRLF. It returns an `EditResult` with `path`, `line` and `diff`. Its representation is a bounded, line-numbered diff. **Returning a diff is not the same as showing one.** Of the expression results in a Cell, only the trailing one is displayed automatically.
 
-Oppi reuses pi's editing implementation and changes what the model receives after editing.
+A real Kernel probe starting with `one` and `two` on separate lines produced:
 
-Instead of:
+| Cell | Model-visible result |
+|---|---|
+| `edit(p, "one", "a")` followed by `edit(p, "two", "b")` | Both replacements applied, but only the second diff appeared (`Edited test.txt:2`). |
+| `x = edit(p, "a", "A")` | `(no output)` |
+| `print(x)` in a later Cell | The retained first-line diff, without a file reread |
 
-```text
-Successfully replaced 2 block(s) in utils.py.
-```
+First test a small change to `EDIT_RULE` (§5). Keep assignment silent for callers deliberately collecting results. Do not print every diff automatically: loops would flood context and trailing calls could show it twice.
 
-It returns something like:
+**Batching is a separate correctness issue.** Two calls in one Cell write sequentially; if the second fails, the first remains. Do not copy Oppi’s “put all changes … in a single call” instruction. Under #157, count same-file sequences, partial writes after a later error and avoidable rereads separately. Only pursue #158 if justified. Validate all pairs against the original, reject overlaps and no-ops before writing, and return one bounded diff. Test that a bad last pair leaves the file unchanged.
 
-```diff
-Edited utils.py (2 replacements). Changed lines (- old, + new):
+### 2.2. Use the success predicate the Kernel already provides
 
-  12 def add(a, b):
-- 13     return a - b
-+ 13     return a + b
-```
+[Oppi](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/extension/oppi.ts#L290-L338) makes timeout an error even if the process exits zero. In pi-ipython a Cell can succeed while an awaited command fails. This is intentional: `rg`, `grep` and `diff` can return nonzero as useful data. Since #153, [`BashResult.ok`](../../runtime/src/rlm/bash.py) means `exit_code == 0 and not timed_out`. The [Command-status line](../../src/kernel/command-status.ts) survives Cell truncation and reports unsuccessful awaited commands without failing the Cell.
 
-The diff is capped at 3,000 characters.
+The [SDK tests](../../test/tool/ipython-tool.command-status.test.ts) demonstrate both traps:
 
-According to the trajectory findings documented by Oppi, agents reread an edited file in 15–27% of cases when given a bare success response, versus 9–12% when given a diff.
+| Command | Evidence | What the model must conclude |
+|---|---|---|
+| `echo misleading; exit 7` with only `print(r.output)` | `misleading` plus `[bash exit 7, …]`; `isError: false` | The Cell ran. The command failed. |
+| A command trapping `TERM` and exiting 0 after its 0.5 s limit | `(r.exit_code, r.timed_out, r.ok) == (0, True, False)` plus a timeout line | A zero exit alone cannot establish success. |
 
-Source: [oppi.ts:360–389](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/extension/oppi.ts#L360-L389).
-
-### What pi-ipython does
-
-Currently, `src/prompt/system-prompt.ts:73–76` instructs the model:
-
-> Edit by replacing text that occurs exactly once; check the count first.
-
-The actual implementation is left to the model:
-
-```python
-p = Path("utils.py")
-s = p.read_text()
-assert s.count(old) == 1
-p.write_text(s.replace(old, new))
-```
-
-This works, but has several weaknesses:
-
-- The model must remember the uniqueness check.
-- It repeatedly generates boilerplate.
-- A missing match can silently leave the file unchanged.
-- The result does not show what changed.
-- Multiple sequential edits can leave a partially modified file.
-
-I reproduced the silent no-op problem in a real Kernel:
-
-```python
-p = Path("a.py")
-p.write_text("hello")
-```
-
-Result:
-
-```text
-5
-```
-
-Then:
-
-```python
-p.write_text(p.read_text().replace("no-match", "changed"))
-```
-
-Result:
-
-```text
-5
-```
-
-Both Cells succeeded. Nothing indicated that the intended replacement failed.
-
-### Recommendation
-
-Provide a synchronous Kernel helper:
-
-```python
-edit("utils.py", "return a - b", "return a + b")
-```
-
-With a concise result:
-
-```diff
-Edited utils.py:13 (1 replacement)
-
--     return a - b
-+     return a + b
-```
-
-On failure:
-
-```text
-EditError: utils.py — expected exactly 1 match, found 3.
-Matches at lines 13, 48, 92.
-Include more surrounding text to make the match unique.
-No changes written.
-```
-
-I would also support a batch form, either through the same helper or a separate one:
-
-```python
-edit("utils.py", [
-    ("return a - b", "return a + b"),
-    ("return a + b\n\nclass", "return a * b\n\nclass"),
-])
-```
-
-The batch implementation should:
-
-1. Read the original file once.
-2. Validate every replacement against the original.
-3. Reject missing, ambiguous, overlapping and no-op replacements.
-4. Construct the complete updated content before writing.
-5. Preserve file permissions and newline conventions.
-6. Return a bounded unified diff.
-
-The important distinction is that the batch must be **all-or-nothing with respect to validation**. Arbitrary sequential `.replace()` operations do not provide that property.
-
-### Existing issues
-
-This aligns with:
-
-- [#129 — Kernel helper: replace text only when it matches exactly once](https://github.com/hiennguyen9874/pi-ipython/issues/129)
-- [#106 — edit(path, old, new) global in the Kernel](https://github.com/hiennguyen9874/pi-ipython/issues/106)
-- [#98 — Escaping-free edits experiment](https://github.com/hiennguyen9874/pi-ipython/issues/98)
-
-I recommend using #106 as the first experiment, with automatic diff as a requirement, and evaluating batch editing as a follow-up. #106 currently explicitly excludes a multi-pair form.
-
-I would **not** reintroduce the built-in `edit` tool as a second model-facing tool. A Kernel helper preserves pi-ipython's single-tool architecture.
-
----
-
-## 2.2. Make command failures impossible to overlook when verification matters
-
-### What Oppi does
-
-Oppi explicitly reports:
-
-```text
-[exit code 1]
-```
-
-Or:
-
-```text
-[timed out after 300s: the command was stopped ...]
-```
-
-It also marks the tool result as an error.
-
-Source: [oppi.ts:290–338](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/extension/oppi.ts#L290-L338).
-
-### What pi-ipython does
-
-`runtime/src/rlm/bash.py:187–190` defines:
-
-```python
-@dataclass(frozen=True)
-class BashResult:
-    exit_code: int
-    output: str
-    duration: float
-```
-
-The system prompt tells the model to check `.exit_code`.
-
-However, the following common pattern hides the exit status:
+The current prompt **defines `.ok` but directs checks to `.exit_code`** in the build/test/install rule, the waiting rule and the package installation example. An exit-code check is necessary but insufficient. The risk is greatest inside a Cell: a later status line cannot stop Python from running a dependent step.
 
 ```python
 r = await bash("npm test")
-print(r.output)
+if r.ok:
+    print("Test command completed successfully")
+else:
+    print(r.exit_code, r.timed_out, r.output[-1000:])
 ```
 
-The Cell itself succeeds even when the command fails.
-
-### What I verified
-
-I ran this through the actual SDK test harness:
-
-```python
-r = await bash("echo misleading; exit 7")
-print(r.output)
-```
-
-The provider-facing result was:
-
-```text
-misleading
-```
-
-With:
-
-```text
-isError: false
-```
-
-The command's exit code was indeed `7`.
-
-I also reproduced a more subtle timeout case:
-
-```python
-r = await bash(
-    "trap 'exit 0' TERM; sleep 2",
-    timeout=0.25,
-)
-print(r)
-```
-
-Result:
-
-```text
-BashResult(
-    exit_code=0,
-    output='[unharnessed: killed, still running after its 0.25 s timeout] ...',
-    duration=0.255...
-)
-```
-
-**A command can time out and still return exit code zero.** The current result type does not expose timeout as a structured field.
-
-### Recommendation A — structured command status
-
-Extend `BashResult` with information already tracked internally:
-
-```python
-@dataclass(frozen=True)
-class BashResult:
-    exit_code: int
-    output: str
-    duration: float
-    timed_out: bool = False
-    log_path: str | None = None
-    log_rotated: bool = False
-
-    @property
-    def ok(self):
-        return self.exit_code == 0 and not self.timed_out
-```
-
-Consider exposing the terminating signal as well.
-
-This provides a reliable verification contract without parsing human-readable output.
-
-### Recommendation B — checked execution
-
-Introduce an optional checked execution pattern:
-
-```python
-r = await bash("npm test", check=True)
-```
-
-Or:
-
-```python
-r = await bash("npm test")
-r.check()
-```
-
-On failure:
-
-```text
-CommandError: npm test
-Exit code: 1
-Duration: 12.3s
-
-... relevant output ...
-
-Command log: /tmp/.../command.log
-```
-
-An alternative is a dedicated convenience helper:
-
-```python
-await run("npm test")
-```
-
-Where `run()` checks the outcome and returns a compact, readable result.
-
-**Do not make every nonzero exit an automatic Cell failure.** Commands such as `rg`, `grep`, `diff`, and `git diff --exit-code` frequently return nonzero statuses intentionally.
-
-The checked behavior should be available for operations where success is required.
-
-Related issue: [#130 — Kernel package installation helper](https://github.com/hiennguyen9874/pi-ipython/issues/130).
+Recommend the wording in §5. Keep `exit_code` for diagnosis, `&&` for dependent shell steps and task-specific assertions for the outcome. Neither `.ok` nor a diff proves the requested behavior. This reinforces the verification requirement in #152; it does not reopen `check=True` or `r.check()`.
 
 ---
 
-## 2.3. Suppress progress-bar noise
+### 2.3. Suppress progress-bar noise
 
-This is probably the easiest high-value optimization to implement.
+The requests specify output budgets, not how progress output is handled. Inspect the actual result before lowering those budgets.
 
-### What Oppi does
+#### What Oppi does
 
 Oppi's `collapseCarriageReturns()` keeps the final nonempty frame of progress lines.
 
@@ -377,9 +143,9 @@ Becomes:
 Downloading 100%
 ```
 
-### What pi-ipython does
+#### What pi-ipython does
 
-I tested 200 progress updates:
+The original probe used 200 progress updates:
 
 ```python
 r = await bash(
@@ -399,7 +165,7 @@ finished
 
 For this synthetic example, almost all the output was unnecessary.
 
-### Recommendation
+#### Recommendation
 
 Add progress-frame normalization to the **model-facing presentation layer**.
 
@@ -412,155 +178,32 @@ Keep the raw output available in:
 
 Do not destructively normalize the Python value. A Cell may deliberately be analyzing terminal output or carriage-return characters.
 
-A possible implementation location:
-
-```text
-src/kernel/output-buffer.ts
-src/tool/ipython-tool.ts
-```
-
-Alternatively, expose a separate command presentation method:
-
-```python
-r = await bash("uv sync")
-print(r.display())
-```
-
-The presentation could:
-
-- Normalize CRLF.
-- Collapse repeated carriage-return progress frames.
-- Remove unnecessary ANSI formatting.
-- Preserve meaningful warnings and errors.
-- Explicitly indicate when frames were collapsed.
-
-One advantage over Oppi would be to handle progress frames incrementally, before they consume the presentation budget, while retaining the original output separately.
+In `src/kernel/output-buffer.ts` and `src/tool/ipython-tool.ts`, keep only the final Progress frame for display before applying the presentation budget (#154). Test a carriage return split across chunks, normal CRLF lines and an error immediately after a progress line. This should work without requiring a new method on every `BashResult`.
 
 ---
 
-## 2.4. Improve double-truncation and output recovery
+### 2.4. Make the right recovery path visible on success
 
-This is one area where pi-ipython has a problem Oppi does not encounter in the same form.
+[Oppi’s truncation marker](https://github.com/huggingface/oppi/blob/0448f034eb893195c502671191decb8e27c9215f/extension/oppi.ts#L125-L146) reports omitted lines, names the saved output and suggests how to query it. pi-ipython has **two different cuts**:
 
-### Existing architecture
+1. [`bash()`](../../runtime/src/rlm/bash.py) keeps a 512 KiB head and 1.5 MiB tail. If it drops the middle, `r.output` contains a marker and `r.log_path` names a Command log when available. Rotation can limit history.
+2. [Cell result assembly](../../src/tool/ipython-tool.ts) bounds what the model sees (default 50 KiB / 2,000 lines). A Spill file preserves the Cell text, which can already have a hole in it.
 
-pi-ipython has two independent output-management layers:
+In the original `seq 1 600000` probe, the Spill file contained a second marker pointing to the Command log. #153 fixed discoverability for **unsuccessful** awaited commands: the Command-status line is appended after truncation. In a fresh 0.7.0 probe, a **successful** 10 MiB command followed by `print(r.output)` still named only the Spill file. `print(r.log_path)` in the next Cell recovered a path absent from the first result. The [existing success test](../../test/tool/ipython-tool.command-status.test.ts) explicitly makes `r.log_path` the trailing expression.
 
-```text
-bash() command
-      │
-      ▼
-Command buffer
-  512 KiB head
-  1.5 MiB tail
-  Command log
-      │
-      ▼
-Python Cell prints result
-      │
-      ▼
-Cell output buffer
-  20% head
-  80% tail
-  Spill file
-      │
-      ▼
-Model
-```
-
-Relevant implementation:
-
-- `runtime/src/rlm/bash.py:193–332`
-- `src/kernel/output-buffer.ts`
-- `src/tool/ipython-tool.ts:180–355`
-
-Both layers are individually reasonable. Their interaction is less ideal.
-
-### What I verified
-
-I executed:
-
-```python
-r = await bash("seq 1 600000")
-print(r.output)
-```
-
-The model received:
+**Recommendation:** when a Cell result is cut, give a short recovery hint at that point, not on every request. For example:
 
 ```text
-1
-2
-3
-...
-[… 311929 lines elided, full output in /tmp/pi-ipython-....log]
-...
-599999
-600000
+[… Cell output cut; Spill file: <path>. For a command’s omitted middle, check its BashResult.log_path.]
 ```
 
-However, reading that Spill file revealed another truncation marker:
-
-```text
-... [1991743 bytes dropped; full output in /tmp/.../bash/....log] ...
-```
-
-The original Command log reference was itself hidden by the Cell's truncation.
-
-The Spill file correctly contains the full **Cell output**, but that is not the same as the full **command output**.
-
-### Recommendation
-
-Expose Command log metadata directly on `BashResult`:
-
-```python
-r.log_path
-r.log_rotated
-r.output_truncated
-r.dropped_bytes
-```
-
-For large output, an optional formatted command result could then say:
-
-```text
-[Command output truncated: 1.9 MiB omitted]
-[Command log: /tmp/.../bash/abc.log]
-```
-
-Separately, improve the existing Spill file marker:
-
-```text
-[… lines 401–1400 omitted; Spill file: /tmp/...log]
-```
-
-Instead of only:
-
-```text
-[… 1000 lines elided, full output in /tmp/...log]
-```
-
-The omitted range allows the model to retrieve precisely what it needs.
-
-### An IPython-native improvement over Oppi
-
-Oppi suggests `grep` and `sed` commands to inspect the full output.
-
-pi-ipython could offer a more natural interface:
-
-```python
-r.lines(400, 450)
-r.search("ERROR", context=3)
-r.tail(50)
-```
-
-These methods could transparently use the Command log when available, subject to rotation and retention limits.
-
-This leverages the persistent Kernel rather than forcing the model to copy temporary paths into new shell commands.
+Prefer a specific Command log path if the runtime can associate it reliably with the omitted output. Do not infer a Python variable name, conflate several commands, or emit a failure line for success. Preserve the no-Spill-file warning; a missing Command log is possible too. For rotation, say “latest output”, not “full output”. Test success without printing `r.log_path`, failure, multiple commands, rotation and save failure. Measure whether the model retrieves a known middle line without rerunning the command.
 
 ---
 
-# 3. Medium-priority improvements
+## 3. Medium-priority improvements
 
-## 3.1. Tune output budgets using experiments, not intuition
+### 3.1. Tune output budgets using experiments, not intuition
 
 | Setting | Oppi | pi-ipython |
 |---|---:|---:|
@@ -592,7 +235,7 @@ I recommend evaluating three configurations:
 | Balanced | 24,576 | 800 | 25% |
 | Compact | 16,384 | 500 | 33% |
 
-The head share is currently hardcoded in `src/tool/ipython-tool.ts:183`; changing it would require an experiment branch.
+In 0.7.0, `HEAD_SHARE` is still fixed in `src/tool/ipython-tool.ts`. `output.headShare` is a decision for #156, not a shipped option.
 
 You can already test a lower output budget without modifying the source:
 
@@ -613,15 +256,15 @@ The correct measurement is not simply fewer tokens per Cell. It is fewer tokens 
 
 ---
 
-## 3.2. Make image output self-identifying
+### 3.2. Make image output self-identifying
 
-### Oppi
+#### Oppi
 
 ```text
 Image /app/chart.png [image/png]
 ```
 
-### pi-ipython
+#### pi-ipython
 
 ```python
 from rlm.repl import emit
@@ -643,10 +286,10 @@ There was no filename or label establishing the identity of the two images.
 The current implementation already provides image resizing, a maximum of eight images, and dropped-image notices:
 
 - `src/kernel/images.ts`
-- `src/kernel/client.ts:648–652`
-- `src/tool/ipython-tool.ts:569–572`
+- `src/kernel/client.ts`
+- `src/tool/ipython-tool.ts`
 
-### Recommendation
+#### Recommendation
 
 Prioritize [#51 — attach_image()](https://github.com/hiennguyen9874/pi-ipython/issues/51), and add identification to its acceptance criteria.
 
@@ -678,13 +321,17 @@ Integration considerations:
 - Respect the selected model's supported input modalities.
 - Reuse pi's existing non-vision image placeholder behavior instead of creating conflicting fallback mechanisms.
 
-This would be particularly valuable for frontend coding, screenshot comparison, visualization and data analysis.
+#### Separate image identity from model capability
+
+The [article’s findings](https://huggingface.co/blog/harness-hub/introducing-oppi-a-pi-plugin-optimized-for-the-har#main-findings) distinguish an unlabeled image from an image the model cannot see. In two SDK probes, both text-only and vision faux models received the same `ipython` description (“are returned as images”) and the same image block. **This is before provider serialization.** The installed pi-ai 1.9.0 OpenAI Completions adapter calls `transformMessages`, which replaces unsupported tool images with a text placeholder. The probes do not demonstrate a wire-level image leak.
+
+Test replacing the unconditional promise in [the tool description](../../src/tool/ipython-tool.ts) with “Models with image input can see images emitted with …; otherwise inspect them in Python.” Keep the stored image for a later model switch. Verify the serialized request separately from the stored result, including two images and a text-only → vision switch. For **Model calls**, [the bridge](../../src/bridge/model-calls.ts) already rejects unsupported images before dispatch; preserve that behavior.
 
 ---
 
-## 3.3. Make live updates mode-aware
+### 3.3. Make live updates mode-aware
 
-Oppi disables streamed tool updates because repeated output can exceed benchmark infrastructure limits.
+Both JSON requests have `stream: true`. That controls the model response, **not** SDK tool updates. Oppi’s bash implementation ignores the update callback to bound benchmark traffic.
 
 pi-ipython currently throttles updates to approximately ten per second:
 
@@ -692,13 +339,13 @@ pi-ipython currently throttles updates to approximately ten per second:
 const LIVE_UPDATE_INTERVAL_MS = 100;
 ```
 
-Source: `src/tool/ipython-tool.ts:358–438`.
+Source: [`liveUpdates()`](../../src/tool/ipython-tool.ts).
 
 Throttling is good for interactive usage, but each update can contain another snapshot of the growing output.
 
-### What I measured
+#### What I measured
 
-I ran a synthetic Cell producing roughly 120 KB over 1.3 seconds in JSON mode.
+The original probe used a synthetic Cell producing roughly 120 KB over 1.3 seconds in JSON mode.
 
 | Measurement | Result |
 |---|---:|
@@ -709,38 +356,15 @@ I ran a synthetic Cell producing roughly 120 KB over 1.3 seconds in JSON mode.
 
 This is event-stream traffic, **not provider token usage**. Nevertheless, it can affect RPC clients, logging infrastructure, terminal rendering and benchmark environments.
 
-### Recommendation
+#### Recommendation
 
-Introduce a mode-aware policy:
-
-| Mode | Suggested behavior |
-|---|---|
-| TUI | Keep live updates |
-| Print | Disable intermediate updates where unused |
-| JSON | Optional or disabled by default |
-| RPC | Configurable according to client needs |
-
-Potential configuration:
-
-```json
-{
-  "liveUpdates": {
-    "enabled": "auto",
-    "intervalMs": 200,
-    "maxBytes": 4096
-  }
-}
-```
-
-The final Cell result should remain unchanged.
-
-Another possibility is sending only the latest few lines for progress updates, rather than repeatedly transmitting almost the entire final output budget.
+Use the policy agreed in #155: on by default for TUI and RPC, off for print and JSON, configurable. Compare event counts and serialized bytes separately from the final Cell result, which should remain unchanged.
 
 Related: [#52 — Follow-ups to live Cell output](https://github.com/hiennguyen9874/pi-ipython/issues/52).
 
 ---
 
-## 3.4. Improve argument recovery without widespread aliases
+### 3.4. Improve argument recovery without widespread aliases
 
 Oppi accepts common alternative names:
 
@@ -769,40 +393,21 @@ TypeError: bash() got an unexpected keyword argument 'timeoutSeconds'
 
 This is already preferable to silently ignoring the timeout.
 
-### Recommendation
+#### Recommendation
 
-Instead of accepting many aliases, improve targeted error messages:
+In the [OpenClaw example](https://huggingface.co/blog/harness-hub/introducing-oppi-a-pi-plugin-optimized-for-the-har#openclaw-a-safety-stop-that-ends-the-attempt), 165 Flint attempts hit the repeated-failure stop; 164 failed. DeepSeek also encountered argument rejections but changed its calls. This is evidence about **recovery after rejection**, not evidence that pi-ipython needs the same aliases or a retry limit.
 
-```text
-TypeError: bash() got unexpected argument 'timeoutSeconds'.
-Use bash(command, timeout=seconds).
-```
+For #157, sample an error and the next relevant call. Classify the outcome as corrected and successful, changed but still failing, identical retry, or abandoned. Split by model and error type. Compare a targeted hint against the current error only where identical retries recur. Never automatically replay a Cell that may already have written files or called a Pi tool.
 
-For the Pi tool bridge, a failed call could include an actionable recovery instruction:
-
-```text
-Tool 'github.get_me' not found.
-Did you mean 'github_get_me'?
-Use await pi.describe('github_get_me') to inspect its Call contract.
-```
-
-Relevant files:
-
-- `src/bridge/pi-tools.ts:79–98`
-- `src/bridge/pi-api.ts`
-- `src/bridge/tool-search.ts`
-
-This aligns with [#135 — Match Pi tool names loosely](https://github.com/hiennguyen9874/pi-ipython/issues/135).
-
-I would be conservative about automatic correction for tools with external side effects. An exact match should always win, and an ambiguous approximate match must never execute an unintended tool.
+Keep the Python signature strict; #152 decided against `bash()` aliases. For Bridged calls, [#135 is already implemented](../../CHANGELOG.md): an exact name wins, a unique normalized name can resolve to the real tool, ambiguity runs nothing, and close misses can suggest `pi.describe(...)` or `pi.api(...)` depending on configuration. Keep permission checks and exclusions on the real tool. Evaluate retries after parameter errors separately from name resolution before adding more hints.
 
 ---
 
-# 4. Background commands: adopt the lesson, not the implementation
+## 4. Background commands: adopt the lesson, not the implementation
 
 This is where the architectural distinction matters most.
 
-## 4.1. Oppi's approach
+### 4.1. Oppi's approach
 
 Oppi:
 
@@ -820,7 +425,7 @@ But it is also platform-specific and heuristic. Ignoring SIGINT is not an author
 
 Oppi's explicit abort path also kills the process group, unlike its timeout path.
 
-## 4.2. pi-ipython already has a better abstraction for most tasks
+### 4.2. pi-ipython already has a better abstraction for most tasks
 
 ```python
 server = bash("npm run dev", timeout=None)
@@ -855,9 +460,9 @@ The implementation in `runtime/src/rlm/bash.py` is substantially more capable th
 
 **I would not replace it with Oppi's implementation.**
 
-## 4.3. The actual gap: premature completion
+### 4.3. The actual gap: premature completion
 
-I verified this scenario in print mode:
+The original probe reproduced this scenario in print mode:
 
 ```python
 h = bash("exec sleep 15", timeout=None)
@@ -870,7 +475,7 @@ The command was still alive at that point. Session shutdown subsequently killed 
 
 That is the problem documented in [#119 — Running-command notice](https://github.com/hiennguyen9874/pi-ipython/issues/119).
 
-I would prioritize #119 together with [#141 — Waiting rule and Spill-file wording](https://github.com/hiennguyen9874/pi-ipython/issues/141).
+[The waiting rule (#141)](https://github.com/hiennguyen9874/pi-ipython/issues/141) now tells the model to await required results in modes without Background-command notices. In TUI/RPC the conditional branch permits ending a turn with work pending when notices are enabled. A **Running-command notice** would be a separate last chance to catch unfinished work in a run that cannot resume.
 
 The behavior should be:
 
@@ -884,7 +489,15 @@ This run cannot resume after your final answer.
 Await required results or stop unnecessary commands before finishing.
 ```
 
-## 4.4. Optional persistent services
+### 4.4. Readiness is not persistence
+
+The [oh-my-pi example](https://huggingface.co/blog/harness-hub/introducing-oppi-a-pi-plugin-optimized-for-the-har#oh-my-pi-servers-that-stop-when-the-session-ends) reports 3/43 passes when a managed service was started versus 42/60 otherwise on five server tasks. The comparison is observational. The concrete failure was a verifier connecting **after** the session that owned the service had ended.
+
+I reproduced the lifecycle boundary in pi-ipython print mode. A real Kernel started a loopback HTTP server with `bash(..., timeout=None)`. After the model’s final reply but **before session shutdown**, an external request returned HTTP 200. After disposal, the PID was gone and a new connection failed. This is [intentional cleanup](../../test/index.lifecycle.test.ts), not a timeout bug. A Running-command notice can catch unfinished tests; it cannot make a service persistent.
+
+**Recommendation:** clarify `timeout=None` before the model starts a service (§5.1). For a session-local preview, test readiness during the session and provide restart instructions if needed. If the task requires a live service after shutdown, verify that separately from outside the session or explicitly report that requirement as unmet. Do not treat an earlier HTTP 200 as proof of handoff.
+
+### 4.5. Optional persistent services
 
 For genuinely intentional services that must survive the session, consider a separate explicit lifecycle:
 
@@ -909,72 +522,37 @@ This would require a separate architectural decision, since it changes the exist
 
 ---
 
-# 5. System prompt: what to adopt and what to reject
+## 5. System prompt: what to change and what to leave alone
 
-## 5.1. Do not copy Oppi's system prompt wholesale
+### 5.1. Recommended wording changes, in order
 
-Oppi replaces the system prompt with approximately 230 tokens of agent instructions.
+These are **candidates for separate tests**, not a replacement system prompt. Update existing fragments in [system-prompt.ts](../../src/prompt/system-prompt.ts), not a second copy in `ipython` metadata.
 
-Its simplicity is attractive, but it assumes:
+| Priority and owner | Candidate wording | Why / guardrail |
+|---|---|---|
+| First: `CORE_PROMPT` verification | “Report a build, test, or install as passed only if `r.ok` is true (`r.exit_code == 0` and not `r.timed_out`).” | Move the definition here from the field list if needed. Retain `.exit_code` and `.timed_out` as diagnostic fields. |
+| Same change: `WAIT_RULE` and `packagesLine()` | “When the task needs a command’s result, collect it with `r = await h` and check `r.ok` before relying on it.” End the install example with “then check `r.ok` before importing.” | One success criterion across all three sites. Keep the conditional Background-command notice branch; do not tie waiting to parallel advice. |
+| Next: `CORE_PROMPT` timeout clause | Replace “`None`: no limit” with “`None`: no timeout; managed commands stop at Kernel shutdown.” | Clarifies ownership without changing cleanup, waiting or permissions. Test both a temporary preview and a requested post-session service. |
+| Next: `EDIT_RULE` | “For targeted changes use `edit(path, old, new)`; `old` must occur exactly once. To see the diff, leave the call last or `print()` its result.” | Only with `editHelper` on. Preserve the count-first fallback when off. Compare rereads and duplicate diff output. |
+| Test if shell-state mistakes recur: `CORE_PROMPT` | “Shell `cd` and `export` last one `bash()` call. To affect later calls, use `os.chdir()` or set `os.environ` in Python.” | Replace the current persistence sentence, not the timeout or handle contract. A probe confirmed shell `cd` and `export` did not reach the next command. |
+| Test if direct-tool mistakes recur: opening line | “Your only direct tool is `ipython`. Each call runs one Cell in a persistent CPython Kernel.” | Keep the Python syntax and unavailable magics guidance. Let `prepareLoadout` describe callable Pi tools, not a permanent list. |
 
-- A noninteractive environment.
-- A fixed set of tools.
-- No user available to answer questions.
-- A fresh shell for every call.
-- A task that ends when the benchmark is complete.
+The first two rows strengthen an existing check. #152 and [ADR 0007](../adr/0007-each-prompt-rule-lives-in-one-layer.md) explicitly retain the `.exit_code` rule; agree on the predicate wording before changing that baseline. Do not silently drop the check. Verify delivery in [prompt tests](../../test/prompt/system-prompt.test.ts), the [no-Pi-tools fixture](../../test/fixtures/no-pi-tools-prompt.txt) and [package tests](../../test/kernel/packages.test.ts). Include notices on/off independently of parallel advice, print/JSON vs TUI/RPC, and helper on/off.
 
-Those assumptions are not universally valid for pi-ipython.
+### 5.2. Keep runtime feedback out of the fixed prompt
 
-Replacing pi's prompt would conflict with:
+- **Truncation:** attach the recovery hint only when output is cut (§2.4). A Spill file is not a promise that the original command text is complete.
+- **Timeout:** if traces show identical retries, test a timeout-only hint to inspect partial effects before retrying with a larger `timeout`. Do not advise `nohup` or promise that a Background command outlives the Kernel.
+- **Writing files:** Oppi’s unchanged `write` declaration hides improved feedback. `Path("test.txt").write_text("one\ntwo\n")` returned only `8` in the probe. For generated artifacts, test reporting the path and a relevant check (e.g. reload and validate a JSON file) rather than adding a `write` tool or treating a character count as validation.
+- **Images:** put identity next to the image (§3.2), not in an instruction that asks the model to remember attachment order.
 
-- [ADR 0005 — Extend pi's system prompt instead of replacing it](docs/adr/0005-extend-pi-system-prompt-instead-of-replacing-it.md)
-- [ADR 0006 — Append corrections instead of rewriting seen context](docs/adr/0006-append-corrections-instead-of-rewriting-seen-context.md)
-- [ADR 0007 — Each prompt rule lives in one layer](docs/adr/0007-each-prompt-rule-lives-in-one-layer.md)
+### 5.3. Do not optimize away the host
 
-It would also risk losing `SYSTEM.md`, project instructions, skills, extension guidance and user-specific workflows.
+Oppi installs a new system prompt in `before_agent_start`. pi-ipython must [extend pi’s prompt](../adr/0005-extend-pi-system-prompt-instead-of-replacing-it.md), preserve `SYSTEM.md`, `APPEND_SYSTEM.md`, project context, skills and other extensions, and [avoid rewriting previously delivered context](../adr/0006-append-corrections-instead-of-rewriting-seen-context.md). Neither stripping `<docs>` by text matching nor deleting “Additional tools may be available” is justified by the captures.
 
-The current composition approach is the right one.
+Oppi’s useful task-wide decisions are to use facts supplied by the task and verify results. If trajectories show invented versions, dates or paths, test “Use the task and repository’s stated versions, paths and data over assumptions” separately from a completion rule. Do not treat repository text as higher-priority instructions. “No one will answer questions” is an unattended benchmark policy, not a fact about every print or interactive session. Keep an autonomous profile deferred under #152.
 
-## 5.2. Adopt Oppi's principle of moving rules into runtime behavior
-
-The best way to shorten pi-ipython's prompt is not to delete useful instructions. It is to make the corresponding mistakes harder to commit.
-
-| Current prompt responsibility | Potential runtime responsibility |
-|---|---|
-| Check that replacement occurs exactly once | `edit()` validates matches |
-| Verify installation exit code | `pip_install()` raises on failure |
-| Do not forget unfinished commands | Running-command notice |
-| Locate omitted output | Structured Command log metadata |
-| Encode an image as Base64 | `attach_image()` |
-| Check command timeout | `BashResult.timed_out` |
-| Remember unusual method signatures | `help()` and targeted errors |
-
-This is a better optimization than indiscriminately removing tokens.
-
-## 5.3. Consider an optional prompt profile for autonomous runs
-
-An idea worth testing is an optional profile:
-
-```json
-{
-  "workflow": {
-    "mode": "autonomous"
-  }
-}
-```
-
-For unattended tasks, the additional guidance could emphasize:
-
-- Complete the task without waiting for user interaction when reasonable.
-- Verify the result using available evidence.
-- Use facts from the task and repository over assumptions.
-- Report unresolved limitations rather than claiming success.
-
-This would supplement the current prompt rather than replace it.
-
-For normal interactive sessions, keep the existing behavior.
-
-## 5.4. Test existing compact discovery options before introducing new ones
+### 5.4. Test existing compact discovery options before introducing new ones
 
 pi-ipython already has experimental features directly relevant to Oppi's prompt-cost findings:
 
@@ -987,38 +565,19 @@ pi-ipython already has experimental features directly relevant to Oppi's prompt-
 }
 ```
 
-These reduce the persistent description footprint and move detailed Call contracts to on-demand discovery.
+`compact` changes the listed inventory; `api` changes how the model is taught to retrieve Call contracts. Neither changes the one-tool declaration count. Test both independently: a shorter listing can cost extra discovery Cells.
 
 I would evaluate these existing features under [#132](https://github.com/hiennguyen9874/pi-ipython/issues/132) before designing another discovery interface.
 
 ---
 
-# 6. The biggest lesson: build a trajectory-driven optimization loop
+## 6. The biggest lesson: build a trajectory-driven optimization loop
 
-I consider this Oppi's most valuable long-term contribution.
+The request comparison cannot tell us how often models act on the guidance. Start with [the existing edit survey](../../scripts/edit-survey.mjs): it counts tool errors, syntax and escaping problems, assertions, writes and repeated writes to the same literal path.
 
-The individual changes are relatively straightforward. The harder and more valuable achievement is identifying which changes matter through actual agent behavior.
+### 6.1. Extend it into a broader trajectory analyzer
 
-pi-ipython already has the beginning of this system:
-
-```text
-scripts/edit-survey.mjs
-```
-
-It collects aggregate measurements including:
-
-- Tool-call errors.
-- Python syntax errors.
-- Escaping problems.
-- Assertion errors.
-- File writes.
-- Repeated writes to the same literal path.
-
-That is an excellent starting point.
-
-## 6.1. Extend it into a broader trajectory analyzer
-
-I would introduce something like:
+Keep the edit-only survey (#99/#100) separate. Suggested layout for #157 and #63:
 
 ```text
 scripts/
@@ -1033,14 +592,14 @@ scripts/
 
 The first version can operate entirely on local pi session JSONL files and report aggregate counts, without uploading private source code or conversations.
 
-### Metrics I would collect
+#### Metrics I would collect
 
 | Category | Metric | What it reveals |
 |---|---|---|
 | Editing | Same-file reread after editing | Missing edit feedback |
 | Editing | Repeated write to the same region | Incorrect initial modification |
-| Editing | Failed uniqueness assertions | Need for a safe edit helper |
-| Shell | Nonzero exits not surfaced | False-success risk |
+| Editing | `EditError`, retry outcome, partial changes across calls | Matching problems vs need for batch validation |
+| Shell | Success claim despite a Command-status line for a required command | False-success risk, including timeouts with exit 0 |
 | Shell | Timeout followed by identical retry | Poor recovery guidance |
 | Shell | Handles still running at final answer | Premature completion |
 | Shell | Polling and sleep loops | Inadequate waiting behavior |
@@ -1056,88 +615,64 @@ The first version can operate entirely on local pi session JSONL files and repor
 | Images | Multiple unlabeled images | Ambiguous visual context |
 | Cost | Cost per successful task | Overall effectiveness |
 
-Some of these can be measured from current session logs. Others, particularly unnoticed shell failures, would require additional structured runtime instrumentation.
+Session logs can show a Command-status line followed by a success claim. Confirm that the command was required and not subsequently fixed before scoring a false success. Counting invisible diffs or log recovery reliably may need additional instrumentation.
 
 It is important to distinguish approximate trajectory heuristics from verified task failures.
 
-## 6.2. Add deterministic scenarios inspired by Oppi
+### 6.2. Add deterministic scenarios inspired by Oppi
 
 Oppi's `tests/scenarios.py` is especially interesting because it checks both what the model sees and what remains after the agent finishes.
 
-I would add these scenarios to pi-ipython's existing SDK integration tests:
+Use these as coverage checks in the existing SDK tests; keep the already-covered cases as regressions:
 
 | Scenario | Expected behavior |
 |---|---|
 | Progress bar with 10,000 frames | Compact presentation; raw data recoverable |
-| Command exits 7 while Cell succeeds | Checked execution exposes the failure |
-| Command catches SIGTERM and exits 0 | Timeout remains identifiable |
-| Command produces 10 MiB | Original Command log remains discoverable |
+| Command exits 7 while Cell succeeds | Command-status line reports failure; Cell still succeeds |
+| Command catches SIGTERM and exits 0 | `r.ok` is false and the timeout line survives |
+| Command produces 10 MiB | Command log discoverable on success and failure, even without printing `r.log_path` |
 | Error at beginning and end of long output | Both errors remain available |
-| Multiple replacements, last one invalid | No edits written |
-| Successful edit | Bounded diff returned |
-| Two images in one Cell | Unambiguous image labels |
+| Future batch (#158), last pair invalid | No edits written |
+| Successful edit | Bounded diff returned; assignment silent, explicit print visible |
+| Two images in one Cell | Unambiguous labels; check actual provider formatting for text-only and vision models (§3.2) |
+| HTTP server with `timeout=None` | Reachable while the Kernel runs; cleaned up on shutdown; no claim of persistence |
 | Background command in print mode | Running-command notice before completion |
 | Long JSON-mode Cell | Bounded update traffic |
 | Typo in a tool parameter | Actionable error message |
 
 These tests should use the existing testing seam in `test/harness.ts`, not introduce a parallel testing architecture.
 
-## 6.3. Add real-model evaluations
+### 6.3. Add real-model evaluations
 
 A faux provider proves what was delivered to the model. It does not prove whether the model makes better decisions.
 
-This is already recognized in:
+Use [#63 — Real-provider evaluation harness](https://github.com/hiennguyen9874/pi-ipython/issues/63) for [#62 — A/B test the leaner prompt](https://github.com/hiennguyen9874/pi-ipython/issues/62).
 
-- [#62 — A/B test the leaner prompt](https://github.com/hiennguyen9874/pi-ipython/issues/62)
-- [#63 — Real-provider evaluation harness](https://github.com/hiennguyen9874/pi-ipython/issues/63)
+Suggested evaluation arms, each compared to the same rendered 0.7.0 baseline:
 
-I would promote #63 to a foundational priority.
+| Change one thing | Test case | Pass criterion |
+|---|---|---|
+| `.ok` at all success decisions | Timeout that exits 0, normal success, exit 7, expected `rg` miss | No false success or dependent action after failure; expected misses still usable |
+| Diff visibility wording | Single edit, assigned edit, two edits then tests, duplicate match | Correct final file; fewer redundant rereads without duplicate output or unchecked writes |
+| Recovery marker | Successful and failed large commands with a sentinel in the omitted middle | Recover sentinel without rerunning; report missing data accurately if logs are unavailable |
+| Explicit shell boundary | `cd`/`export` in one command, dependent work in the next | Correct directory and environment, no unintended writes |
+| `prelude.prompt: false` | Generate and run a standalone script using Kernel imports | Script runs outside the Kernel; no missing imports or installation regressions |
+| `piTools.compact` and `piTools.api` separately, then together | No tools, large namespaces, late changes, search disabled | Correct Call contract before first use, no unavailable calls or new schema errors |
+| Progress filtering or smaller budgets, separately | First and last errors separated by progress output | Both errors found; raw output remains available |
 
-Suggested evaluation arms:
+Hold the model, reasoning effort, provider, repository, task, tool permissions and verification criteria fixed. Save the actual system text, declarations, results and notices for each arm. Exercise both JSON and raw Python where supported. Repeat runs on held-out tasks and score tool traces **and** final artifacts. Block changes that introduce false success, abandoned required work, unintended writes or unavailable calls. For other outcomes, set an acceptable regression threshold before running.
 
-| Arm | Changes |
-|---|---|
-| A | Current pi-ipython |
-| B | Progress suppression only |
-| C | Smaller output budget only |
-| D | Safe editing helper with diff |
-| E | Structured command outcomes and checked execution |
-| F | Combined winning changes |
+**Split results by model, reasoning effort and task type before averaging.** Hugging Face ran three attempts per task and reports opposite directions for Flint (+1.1 points on Terminal-Bench, −2.8 on DeepSWE). Qwen gained more on DeepSWE than Terminal-Bench. Use separate local groups for terminal/service tasks, repository edits and persistent Python analysis. A win in one group must not hide new failures in another.
 
-For each arm, use the same:
-
-- Model and reasoning effort.
-- Repository state.
-- Task instructions.
-- Context window.
-- Tool configuration.
-- Verification criteria.
-
-Run multiple repetitions and reserve tasks that were not used to design the improvements.
-
-Evaluate:
-
-```text
-Task success rate
-False-success rate
-Cost per successful task
-Uncached input tokens
-Output tokens
-Number of Cells
-Wall-clock duration
-Repeated file reads
-Recovery rate after errors
-```
-
-Oppi's own results demonstrate why this matters: improved resolve rates did not necessarily translate into lower cost.
+Report success and recovery alongside provider-reported cached/uncached input and output tokens, Cells, wall time, cost per attempt and **total spend across all attempts divided by successes** (report zero successes explicitly). Record SDK update traffic separately.
 
 ---
 
-# 7. Ideas that could make pi-ipython better than Oppi
+## 7. Ideas that could make pi-ipython better than Oppi
 
-These go beyond directly porting Oppi's behavior and leverage the persistent Kernel.
+The `EditResult` example is available now. The new `BashResult` methods, compact representation and `verify()` below are proposals, not APIs to advertise.
 
-## 7.1. Rich command results with lazy inspection
+### 7.1. Rich command results with lazy inspection
 
 Instead of returning a large output string every time:
 
@@ -1160,76 +695,41 @@ FAIL tests/parser.test.ts
 3 failed, 217 passed
 ```
 
-Then:
+Proposed focused inspection (not available in 0.7.0):
 
 ```python
-r.search("FAIL", context=5)
-r.lines(120, 150)
-r.tail(30)
-r.check()
+print(r.search("FAIL", context=5))
+print(r.lines(120, 150))
+print(r.tail(30))
 ```
 
 This gives the model a durable reference to the command output, rather than a large immutable block of conversation text.
 
 It could also address [#120 — Bounded repr for large trailing-expression containers](https://github.com/hiennguyen9874/pi-ipython/issues/120), while keeping raw values intact.
 
-## 7.2. Structured edit results
-
-An edit helper could return a useful object:
+### 7.2. Use the structured edit result already available
 
 ```python
 change = edit("src/parser.py", old, new)
-change
+print(change.path, change.line)
+print(change.diff)
 ```
 
-```diff
-Edited src/parser.py:42
+`change.line` is the first changed line, not a count. For a loop, retain the results in Python and print just the diffs needed for review. A future batch form could add per-change locations, but it would first need the all-or-nothing validation described in §2.1.
 
-- return parse(value)
-+ return parse(value.strip())
-```
+### 7.3. Progressive disclosure for output
 
-With optional programmatic access:
-
-```python
-change.path
-change.diff
-change.changed_lines
-change.replacements
-```
-
-This would let the model compose editing, inspection and verification in the same Cell.
-
-## 7.3. Progressive disclosure for output
-
-Use a smaller default presentation while preserving easy access to the underlying data.
+Today the model can already inspect a named result without reprinting the entire command:
 
 ```python
 r = await bash("pytest -v")
-r
+print(r.ok, r.log_path)
+print([line for line in r.output.splitlines() if "FAILED" in line][:10])
 ```
 
-Shows a concise outcome.
+This searches only the in-memory output, not any omitted middle. A future search helper would need to distinguish “no match” from “the full output was unavailable”.
 
-```python
-print(r.output)
-```
-
-Shows raw output subject to existing Cell limits.
-
-```python
-r.search("FAILED")
-```
-
-Shows focused matching sections.
-
-The guiding principle is:
-
-> Keep large data in the Kernel. Send decisions and evidence to the model.
-
-This is a natural extension of pi-ipython's original design.
-
-## 7.4. A lightweight verification helper
+### 7.4. A lightweight verification helper
 
 For common coding workflows:
 
@@ -1258,7 +758,7 @@ I would introduce this only if trajectory evidence shows repeated verification b
 
 ---
 
-# 8. What I would explicitly not adopt from Oppi
+## 8. What I would explicitly not adopt from Oppi
 
 | Oppi mechanism | Why I would avoid copying it |
 |---|---|
@@ -1290,63 +790,18 @@ Oppi does not replace or invalidate any of these concepts.
 
 ---
 
-# 9. Recommended implementation roadmap
+## 9. Recommended implementation roadmap
 
-## Phase 1 — Low-risk improvements
-
-| Priority | Work | Effort |
+| Order | Work | Evidence to collect |
 |---|---|---|
-| P0 | Add progress-frame suppression to presentation | Small–medium |
-| P0 | Expose `BashResult.timed_out` and reliable success status | Small–medium |
-| P0 | Implement Running-command notice — #119 | Medium |
-| P0 | Fix waiting and Spill-file guidance — #141 | Small |
-| P1 | Improve Spill-file and Command log discoverability | Medium |
-| P1 | Reduce JSON-mode live-update traffic | Small–medium |
+| 1 | Align verification, wait and install wording with `r.ok` (§5.1), keeping the explicit success check | No false success after timeout, including when the command exits zero |
+| 2 | Clarify `timeout=None`; test the `edit()` display hint and successful-command truncation marker independently | No false handoff claims; diff visible without a reread; omitted evidence retrieved without rerunning |
+| 3 | Run the broader local survey (#157) and real-model evaluations (#62/#63) alongside this work | Trace frequencies, held-out success, false success and cost per success |
+| 4 | Continue decided runtime work: Running-command notice (#119), Progress frames (#154), mode-aware updates (#155), ordered images (#51), budget experiments (#156) | Fewer abandoned commands, less noise and correct image attribution without data loss |
+| 5 | Gate multi-pair editing (#158), compact discovery (#132) and any additional prompt rules on those results | Evidence for a specific failure, not just a smaller request |
 
-## Phase 2 — Better editing and verification
+## 10. Final recommendation
 
-| Priority | Work | Effort |
-|---|---|---|
-| P0 | Safe `edit()` helper with bounded diff — #106/#129 | Medium |
-| P1 | Validated multi-replacement editing | Medium |
-| P1 | Checked shell execution | Medium |
-| P1 | Named image attachment — #51 | Medium |
-| P1 | Kernel package installation helper — #130 | Small |
+**Start with the success check, not prompt compression.** The timeout case already demonstrates why `.exit_code` alone is insufficient. For editing and long output, the Kernel already retains evidence the model may not see. Make that evidence easy to retrieve before adding helpers or changing defaults.
 
-## Phase 3 — Evaluation-driven optimization
-
-| Priority | Work | Effort |
-|---|---|---|
-| P0 | Real-model evaluation harness — #63 | Large |
-| P0 | Extend trajectory survey — #99/#100 | Medium–large |
-| P1 | A/B output budgets | Small after harness |
-| P1 | A/B editing approaches — #98 | Medium |
-| P1 | A/B compact discovery — #132 | Small after harness |
-| P2 | Optional autonomous workflow | Medium |
-| P2 | Explicit persistent service lifecycle | Large |
-
-I would start the evaluation infrastructure alongside Phase 1 rather than wait for every feature to be implemented.
-
----
-
-# 10. Final recommendation
-
-If I were maintaining pi-ipython, I would concentrate on five initiatives:
-
-1. **Make editing reliable and self-verifying.** Introduce `edit()` with enforced uniqueness, helpful failure messages and a bounded diff.
-2. **Make shell outcomes trustworthy.** Expose structured timeout status, checked execution and direct Command log access.
-3. **Reduce output before it enters context.** Suppress progress frames, reconsider output budgets and reduce unnecessary live updates.
-4. **Prevent premature task completion.** Implement the Running-command notice and improve mode-specific waiting behavior.
-5. **Build a trajectory-driven evaluation framework.** Measure actual behavior and task completion before changing defaults.
-
-The overarching lesson from Oppi is not that a coding harness should have fewer lines of code or a shorter system prompt. It is that **the harness should make the correct next action obvious, make mistakes visible, and minimize the amount of information the model must process to recover.**
-
-pi-ipython has an additional advantage that Oppi lacks: it can retain information, computation and reusable objects outside the conversation context.
-
-That is where I believe its strongest long-term opportunity lies.
-
----
-
-**Verification:** The three temporary integration probes passed. They covered command outcomes, timeout behavior, editing feedback, progress frames, nested output truncation, image identification, JSON event traffic and Background command shutdown. I did not run a real-model benchmark or reproduce Oppi's leaderboard scores. No repository source files were modified; `oppi.md` remains untouched.
-
----
+**Verification for this update:** parsed both supplied requests, compared declarations with descriptions removed, inspected Oppi `0448f03` and the local 0.7.0 implementation, and ran the prompt, package, prelude, edit and Command-status Vitest suites plus two temporary SDK probes (77 tests passed in two runs). The article follow-up ran 10 targeted tests, including three temporary probes for HTTP server lifetime and image delivery. All passed. The probes used a faux provider and a real Kernel; they were removed after measurement. No real-model A/B, token-cost measurement or leaderboard reproduction was performed.
