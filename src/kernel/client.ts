@@ -82,7 +82,7 @@ export interface CellResult {
 	images: CellImage[];
 	/** Why images were dropped, if any were. */
 	imageNotice?: string;
-	/** Each `bash()` result this Cell awaited that exited nonzero or timed out, in order; absent when none. */
+	/** Each `bash()` result this Cell awaited that exited nonzero, timed out or dropped the middle of its output, in order; absent when none. */
 	commandStatuses?: CommandStatus[];
 	/** The tail of Background output (stdout/stderr with no owning Cell) since the last Cell. */
 	backgroundOutput: string;

@@ -4,6 +4,7 @@
 
 ### Changed
 
+- The Command-status line also covers an awaited `bash()` command that dropped the middle of its output, exit 0 included (#159), such as `[bash exit 0, 3.2s: seq 1 600000; full output in <log>]`, so the Command log is named even when the Cell result or the model's own slicing hides the dropped-middle marker. A rotated log reads "latest output in `<log>.1` and `<log>`"; with no Command log (none configured or saving failed) the line says "middle of output dropped, no Command log". Whether the middle was dropped, and so `BashResult.log_path`, is fixed with `output` when the command finishes: output a background child (`cmd &`) writes later no longer sets `log_path` or adds the line.
 - `<ipython>` prompt (#161): the success check is `r.ok` rather than `.exit_code` in the build/test/install rule, the waiting rule (now "`r = await h` and check `r.ok`") and the package-install line, since a command can exit 0 after its timeout; `.exit_code` and `.timed_out` stay in the `BashResult` field list. `timeout=None` reads "no timeout; the command stops at Kernel shutdown". With `editHelper` on, the edit rule says how to see the diff: "leave the call last in the Cell or `print()` its result".
 
 ## [0.7.0] - 2026-12-19

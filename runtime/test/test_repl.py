@@ -1003,6 +1003,20 @@ class ReplTest(unittest.TestCase):
         twice = self.repl.execute("st-twice", "await h\n(await h).exit_code")
         self.assertEqual(len(statuses(twice, "st-twice")), 1)
 
+        # A successful command whose output dropped its middle is reported too.
+        big = self.repl.execute("st-big", "r = await bash('seq 1 600000')\nr.ok")
+        self.assertEqual(one(big, "result")["text"], "True")
+        [status] = statuses(big, "st-big")
+        self.assertEqual((status["exitCode"], status["middleDropped"]), (0, True))
+        self.assertNotIn("middleDropped", statuses(failed, "st-fail")[0])
+
+        # Output a background child writes after completion is not in r.output, so a
+        # later await must not report a dropped middle.
+        self.repl.execute("st-bg", "import asyncio\nh = bash('(sleep 0.3; seq 1 600000) & echo hi')\nr = await h\nawait asyncio.sleep(1.5)\nr.output")
+        late = self.repl.execute("st-bg-late", "h._buffer.snapshot()[1] is not None, (await h).ok")
+        self.assertEqual(one(late, "result")["text"], "(True, True)")
+        self.assertEqual(statuses(late, "st-bg-late"), [])
+
     def test_async_bash_completion_notifies_only_after_an_unawaited_creating_cell(self):
         direct = self.repl.execute(
             "bash-direct", "from rlm import bash\n(await bash('printf direct')).exit_code"

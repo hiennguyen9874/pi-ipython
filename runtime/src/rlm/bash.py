@@ -51,7 +51,8 @@ _COMPLETION_SUFFIX = b"\x1f"
 _CANCEL_TERM_GRACE = 0.5
 _CANCEL_KILL_WAIT = 2.0
 _COMPLETION_NOTICE_COMMAND_CAP = 1000
-# The Command-status line's display payload, for a result an awaiting cell got that is not ok.
+# The Command-status line's display payload, for a result an awaiting cell got that is not ok
+# or whose output dropped its middle.
 _COMMAND_STATUS_MIME = "application/vnd.unharnessed.bash-status+json"
 # A command still running after this many seconds is stopped like a panel stop,
 # so its notice wakes the model; bash(cmd, timeout=None) lifts the limit.
@@ -378,6 +379,11 @@ class BashHandle:
         self._eof = threading.Event()
         self._completion_terminal = threading.Event()
         self._completion_output: str | None = None
+        # Whether _completion_output dropped its middle (from the same snapshot).
+        self._completion_dropped = False
+        # Whether the result's output dropped its middle, fixed at _finalize: later
+        # writes from background children must not change the Command-status line.
+        self._middle_dropped = False
         self._completion_lock = threading.Lock()
         self._completion_pending = b""
         self._status: int | None = None
@@ -638,7 +644,8 @@ class BashHandle:
             if marker_at >= 0:
                 self._buffer.write(data[:marker_at])
                 self._completion_pending = b""
-                self._completion_output = self._buffer.text()
+                self._completion_output, marker_line = self._buffer.snapshot()
+                self._completion_dropped = marker_line is not None
                 self._completion_terminal.set()
                 self._buffer.write(data[marker_at + len(marker) :])
                 return
@@ -810,12 +817,20 @@ class BashHandle:
         with self._callback_lock:
             if self._done.is_set():
                 return
+            if output is None:
+                output, marker_line = self._buffer.snapshot()
+                dropped = marker_line is not None
+            else:
+                dropped = self._completion_dropped
+            self._middle_dropped = dropped
+            log_path = self._buffer.log_info()[0] if dropped else None
             self._result = BashResult(
                 exit_code=exit_code,
-                output=self._buffer.text() if output is None else output,
+                output=output,
                 duration=time.monotonic() - self._started,
                 timed_out=self._timed_out,
-                log_path=self._buffer.log_info()[0],
+                # Only when this output dropped its middle, not later background writes.
+                log_path=log_path,
             )
             self._done.set()
             callbacks = self._callbacks
@@ -1129,9 +1144,13 @@ class BashHandle:
 
     def _report_status(self, awaiter: asyncio.Task[Any] | None) -> None:
         """Send the Command-status line to the live cell that awaited a result
-        that is not ok, once per cell. It reports; it never fails the cell."""
+        that is not ok or whose output dropped its middle, once per cell. It
+        reports; it never fails the cell."""
         result = self._result
-        if result is None or result.ok:
+        if result is None:
+            return
+        dropped = self._middle_dropped
+        if result.ok and not dropped:
             return
         try:
             from . import repl
@@ -1152,6 +1171,7 @@ class BashHandle:
             if len(command) > _COMPLETION_NOTICE_COMMAND_CAP:
                 command = command[:_COMPLETION_NOTICE_COMMAND_CAP] + "\n... [command truncated]"
             log_path = result.log_path
+            # Read now: the files the line names are read after this point.
             log_rotated = self._buffer.log_info()[1]
             repl.emit_to_cell(
                 cell_id,
@@ -1161,6 +1181,7 @@ class BashHandle:
                         "exitCode": result.exit_code,
                         "duration": result.duration,
                         **({"timeoutSeconds": self._timeout} if result.timed_out else {}),
+                        **({"middleDropped": True} if dropped else {}),
                         **({"logPath": log_path, "logRotated": log_rotated} if log_path else {}),
                     }
                 },

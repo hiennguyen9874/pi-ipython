@@ -158,12 +158,13 @@ running or queued, SIGINT and interrupt requests are ignored.
 strings; the dict is forwarded verbatim as the event's `data`.
 
 When a cell awaits a `bash()` result that is not `ok` (nonzero exit or
-timeout), directly or through tasks it waits for, the runtime sends that cell
-one `display` event, tagged with the awaiting cell's id (not the command's
-creating cell), carrying
+timeout) or whose output dropped its middle (even with exit 0), directly or
+through tasks it waits for, the runtime sends that cell one `display` event,
+tagged with the awaiting cell's id (not the command's creating cell), carrying
 `application/vnd.unharnessed.bash-status+json`:
-`{command, exitCode, duration}` plus `timeoutSeconds` when it timed out and
-`logPath`, `logRotated` when its output dropped the middle into a Command log.
+`{command, exitCode, duration}` plus `timeoutSeconds` when it timed out,
+`middleDropped: true` when its output dropped the middle, and `logPath`,
+`logRotated` when a Command log holds that output.
 At most one per handle per cell; it never fails the cell.
 
 ## Host bridge
