@@ -18,3 +18,4 @@ Before #61 the same advice sat in several places (raw strings three times, packa
 
 - A new rule goes in the earliest layer that is loaded whenever the rule applies, and nowhere else. Tests pin it in that layer only.
 - Vitest uses a faux provider, so it proves where a rule is placed, not that a model follows it. Changes that drop or soften a rule need a real-model A/B (#62).
+- Moving a rule into runtime enforcement is not softening it: when the runtime makes the mistake fail loudly (for example `edit()` raising unless `old` occurs exactly once, #106), the prompt rule can become a pointer to that behaviour without an A/B. A runtime line that only reports a problem (the Command-status line) doesn't enforce anything, so the rule it backs stays.

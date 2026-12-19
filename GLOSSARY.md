@@ -36,9 +36,17 @@ _Avoid_: unattributed output, orphan output
 The file holding a Cell's full output when its result is cut, keeping only its start and end.
 _Avoid_: temp file, full output file, log
 
+**Progress frame**:
+A line of command or Cell output that a later carriage return overwrites; the model sees only the last Progress frame of each line, while the raw output keeps them all.
+_Avoid_: progress collapse (Collapse is the model's), progress bar noise
+
 **Command log**:
 The file holding a `bash()` command's full output, named when its in-memory output dropped the middle.
 _Avoid_: bash log, Spill file (that is a Cell's)
+
+**Command-status line**:
+The line in a Cell result for each `bash()` command the Cell awaited that failed or timed out, naming the command, how it ended and its Command log if any; it does not fail the Cell.
+_Avoid_: exit line, error marker, Background-command notice (that is for unawaited commands)
 
 **Kernel replacement**:
 The Kernel process that ran earlier Cells is gone for any reason (crash, protocol break, user kill, user restart, new session), so the next Cell runs in a different process.

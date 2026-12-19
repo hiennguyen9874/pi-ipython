@@ -6,6 +6,26 @@ I also ran three temporary integration tests using pi-ipython's real pi SDK sess
 
 **My main conclusion: pi-ipython should adopt Oppi's optimization philosophy, not its architecture.** The persistent Python Kernel already solves many problems that Oppi addresses. The greatest remaining opportunities are improving feedback after actions, making failures harder to overlook, reducing unnecessary output, and systematically evaluating actual model behavior.
 
+## Decisions
+
+Decided in a grilling session; tracked in [#152](https://github.com/hiennguyen9874/pi-ipython/issues/152). Where these differ from the recommendations below, these win.
+
+| Topic | Decision | Issue |
+|---|---|---|
+| `edit()` | Ship to `master` now (no longer an experiment branch). The error names the match count and line numbers; the success diff is capped at 3,000 chars. The prompt rule is swapped for the `edit()` rule without waiting for #62 (runtime enforcement isn't softening: ADR 0007). #129 closed as a duplicate. | #106 |
+| Multi-pair `edit()` | Follow-up, built only if the trajectory survey shows it's needed | #158 |
+| Command outcomes | `BashResult.timed_out`, `.ok`, `.log_path`; `exit_code` stays real. An automatic **Command-status line** for each awaited command that isn't ok; it never fails the Cell. No `check=True`, no `r.check()`. The prompt `.exit_code` rule stays. | #153 |
+| Progress frames | Show only the last **Progress frame** in all model-facing Cell output; raw text stays in the Python values, Command logs and the Spill file | #154 |
+| Live updates | On in TUI and RPC, off in print and JSON, configurable | #155 |
+| Output budgets | Defaults unchanged; `output.headShare` made configurable; budget arms added to #63 | #156, #63 |
+| Images | Ordered labels and `label=` added to #51 | #51 |
+| Argument recovery | No `bash()` change, no aliases; bridge hints go in #135 | #135 |
+| Trajectory survey | New `scripts/trajectory-survey.mjs`; #99/#100 stay edit-only | #157 |
+| Deterministic scenarios (§6.2) | Acceptance criteria on each feature issue, not a separate issue | — |
+| Deferred | Lazy inspection (`r.search/lines/tail`), persistent services, autonomous prompt profile, `verify()` | #152 |
+
+New glossary terms: **Progress frame**, **Command-status line**. Note that "collapse progress frames" below means keeping only the last Progress frame; it has nothing to do with **Collapse**.
+
 ## 1. Executive summary
 
 | Concept | Oppi | pi-ipython today | Recommendation |
