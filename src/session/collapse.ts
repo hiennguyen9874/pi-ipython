@@ -5,6 +5,7 @@
 
 import { createHash } from "node:crypto";
 import {
+	estimateTokens,
 	type ProjectedSessionEntry,
 	type SessionBoundaryDraft,
 	type SessionEntry,
@@ -29,6 +30,12 @@ export const PI_CONTEXT_COLLAPSE_REQUEST = "pi.context.collapse";
 export const SUMMARY_MAX_CHARS = 2_000;
 /** Header plus summary may take at most this share of the span's text as currently visible. */
 const MAX_VISIBLE_SHARE = 0.5;
+/**
+ * Every Collapse costs a prompt-cache miss from the span's start, so it must save at least this many tokens in pi's
+ * estimate, or `MIN_SAVING_SHARE` of the current context estimate when that is larger.
+ */
+export const MIN_SAVING_TOKENS = 4_000;
+export const MIN_SAVING_SHARE = 0.05;
 /** Custom type of the notice that a staged Collapse failed its turn-end check. */
 export const COLLAPSE_FAILED_TYPE = "ipython_collapse_failed";
 
@@ -62,6 +69,8 @@ export interface CheckedSpan {
 	/** Why the ends moved, in the receipt's words. */
 	widened: string[];
 	text: string;
+	/** About how many tokens the Collapse saves: pi's estimate of the span as visible minus header plus summary. */
+	savedTokens: number;
 	/** Hash of the span's visible entries and messages: the commit must find exactly these. */
 	fingerprint: string;
 }
@@ -207,11 +216,21 @@ export interface CheckInput {
 	noticeAnchors?: ReadonlyMap<string, string>;
 	/** Stored notices the model sees at their anchor instead: only the anchor counts for them. */
 	movedNotices?: ReadonlySet<string>;
+	/** Pi's current context estimate, or null while it is unknown: only `MIN_SAVING_TOKENS` applies then. */
+	contextTokens?: number | null;
 }
+
+/** The least a Collapse must save, in tokens: `MIN_SAVING_TOKENS`, or a share of a known, larger context estimate. */
+function minimumSaving(contextTokens: number | null | undefined): number {
+	return Math.max(MIN_SAVING_TOKENS, contextTokens == null ? 0 : Math.ceil(contextTokens * MIN_SAVING_SHARE));
+}
+
+/** `12345` as `12,345`. */
+const formatCount = (n: number) => n.toLocaleString("en-US");
 
 /** Checks a Collapse against the projection, widening its ends to whole turns and earlier spans. Throws CollapseError. */
 export function checkCollapse(
-	{ start, end, summary, branch, projection, currentEntryId, toolName, noticeAnchors = new Map(), movedNotices = new Set() }: CheckInput,
+	{ start, end, summary, branch, projection, currentEntryId, toolName, noticeAnchors = new Map(), movedNotices = new Set(), contextTokens }: CheckInput,
 ): CheckedSpan {
 	if (summary.trim() === "") throw new CollapseError("The summary is empty: write what later turns need from the span");
 	if (summary.length > SUMMARY_MAX_CHARS) {
@@ -277,8 +296,20 @@ export function checkCollapse(
 			`Header plus summary (${text.length} characters) must be at most half of the span ${formatTags(tags)} as currently visible (${spanChars} characters of text): shorten the summary or collapse a longer span`,
 		);
 	}
+	// The saving in pi's own estimate: what the span costs now (images as pi counts them) minus the header message.
+	const savedTokens = items.reduce((sum, t) => sum + estimateTokens(t.message), 0) -
+		estimateTokens({ ...(items[0]!.message as AssistantMessage), content: [{ type: "text", text }] });
+	const minimum = minimumSaving(contextTokens);
+	if (savedTokens < minimum) {
+		const share = contextTokens != null && minimum > MIN_SAVING_TOKENS
+			? ` (${Math.round(MIN_SAVING_SHARE * 100)}% of the current context of about ${formatCount(contextTokens)} tokens)`
+			: "";
+		throw new CollapseError(
+			`The Collapse of ${formatTags(tags)} would save about ${formatCount(savedTokens)} tokens; a Collapse must save at least ${formatCount(minimum)}${share}: collapse a longer span`,
+		);
+	}
 	const fingerprint = createHash("sha256").update(JSON.stringify(items.map((t) => [t.entry.id, t.message]))).digest("hex");
-	return { tags, entryIds: items.map((t) => t.entry.id), widened, text, fingerprint };
+	return { tags, entryIds: items.map((t) => t.entry.id), widened, text, savedTokens, fingerprint };
 }
 
 /** The text a message shows the model: text, thinking and tool-call arguments; images do not count. */
@@ -409,7 +440,7 @@ export function listRows(
 /** What `collapse()` returns to the Cell. */
 export function collapseReceipt(span: CheckedSpan): string {
 	const widened = span.widened.length > 0 ? ` Widened: ${span.widened.join("; ")}.` : "";
-	return `Collapse of ${formatTags(span.tags)} staged. It applies from the next request; your current context is unchanged.${widened}`;
+	return `Collapse of ${formatTags(span.tags)} staged, saving about ${formatCount(span.savedTokens)} tokens. It applies from the next request; your current context is unchanged.${widened}`;
 }
 
 /** The entries a commit appends: the header replacement, an omission for every other visible entry, and the marker. */

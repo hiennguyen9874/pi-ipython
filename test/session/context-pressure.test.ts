@@ -18,6 +18,9 @@ afterEach(async () => {
 const WINDOW = 5000;
 const SMALL_WINDOW = [{ id: "faux-1", contextWindow: WINDOW }];
 
+/** The Collapse how-to's cache-cost sentence, which lives only in the Context-pressure notice. */
+const CACHE_COST = "Each Collapse makes the provider re-read everything after the span's start without its cache, so collapse rarely";
+
 const enabled = (contextManagement: Record<string, unknown> = {}) => (dirs: { cwd: string; agentDir: string }) =>
 	writeConfigs(dirs, { contextManagement: { enabled: true, ...contextManagement } });
 
@@ -152,6 +155,9 @@ test("in a growing session the notice reaches the provider once, before auto-com
 	expect(text).toContain("keep new results in Python state and print less");
 	// Collapse is on by default: the notice carries its how-to.
 	expect(text).toContain("`await pi.context.collapse(\"c3\", \"c9\", summary)`");
+	// With the cost of a Collapse and the least it must save, so small ones are not worth staging.
+	expect(text).toContain(CACHE_COST);
+	expect(text).toContain("a Collapse must save at least 4,000 tokens, or 5% of the context when that is more.");
 	// Before the notice, nothing had crossed the threshold: it names the estimate that did.
 	expect(requests[first - 1]!.messages).not.toContain(NOTICE);
 });
@@ -217,9 +223,9 @@ test("the notice does not fire when the count is at or above pi's compaction tri
 test("a notice that would itself push the context past the compaction trigger is held back", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
 	// Turn-end estimates run about 1,830, 2,345, 2,860: the second is over the count and under the trigger,
-	// 2,480, but not by the notice's own size. The trigger sits mid-band (about 2,400 to 2,600 passes) so
+	// 2,600, but not by the notice's own size. The trigger sits mid-band (about 2,510 to 2,680 passes) so
 	// small prompt changes do not move the test.
-	autoCompact(h, WINDOW - 2480);
+	autoCompact(h, WINDOW - 2600);
 	const requests = play(h, Array.from({ length: 5 }, () => bulky(500)));
 	await h.session.prompt("go");
 	expect(compactions(h).length).toBeGreaterThan(0);
@@ -369,6 +375,7 @@ test("the tool description gets one hint line only when the feature is on, and i
 	expect(on[0]!.description.split("pi.context")).toHaveLength(5); // the hint line names it four times
 	// The how-to for Collapse lives in the Context-pressure notice, not in the prompt.
 	expect(on[0]!.system).not.toMatch(/collapse/i);
+	expect(on[0]!.description).not.toContain(CACHE_COST);
 	expect(on[0]!.description).toContain("help(pi.context)");
 	expect(on[0]!.description).not.toContain('collapse("c3"');
 	expect(on[0]!.system).not.toContain("pi.context");
@@ -411,6 +418,7 @@ test("with collapse off, the hint line names only usage() and the notice runs al
 	const notice = notices(h);
 	expect(notice).toHaveLength(1);
 	expect((notice[0] as { content: string }).content).not.toMatch(/collapse|original\(|\[c\d/i);
+	expect((notice[0] as { content: string }).content).not.toContain(CACHE_COST);
 	expect(requests.some((r) => r.messages.includes(NOTICE))).toBe(true);
 });
 

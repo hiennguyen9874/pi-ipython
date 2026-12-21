@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Collapse minimum saving (#126, part of #109): every Collapse costs a prompt-cache miss from its span's start, so `pi.context.collapse()` now also rejects a span whose saving (the span as currently visible minus header plus summary, in pi's token estimate, images counted as pi counts them) is under 4,000 tokens, or under 5% of pi's current context estimate when that is more; while the estimate is unknown only the 4,000-token floor applies. It raises `pi.ContextError` naming the saving and the minimum and suggesting a longer span, and is checked again at `turn_end` against the estimate as the turn ends (a failure appends the usual `[collapse-failed]` notice). The half-size rule and every other rule are unchanged. The receipt now reads `Collapse of c1-c4 staged, saving about 19,996 tokens. …`. With `collapse` on, the Context-pressure notice's Collapse how-to adds why and when to collapse: "Each Collapse makes the provider re-read everything after the span's start without its cache, so collapse rarely: one long span of finished work, not small slices, and not just to tidy up when a task ends; a Collapse must save at least 4,000 tokens, or 5% of the context when that is more." That sentence appears in no other layer. `help(pi.context.collapse)`, README and ADR 0009 describe the rule.
+
 ## [0.7.1] - 2026-12-19
 
 ### Changed

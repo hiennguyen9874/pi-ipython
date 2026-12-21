@@ -334,16 +334,19 @@ class _Context:
         (``"c3"``, ``"[c3]"`` or ``3``) are replaced by a header naming their tags plus your ``summary``.
 
         It applies only once this turn ends, and only if this Cell succeeds; your current context is unchanged.
-        Returns a receipt naming the span actually used: an end inside a turn with several Cells widens to the
-        whole turn, and an end inside an earlier Collapsed span widens to that whole span (the spans are flattened).
+        Returns a receipt naming the span actually used and about how many tokens it saves: an end inside a turn
+        with several Cells widens to the whole turn, and an end inside an earlier Collapsed span widens to that whole
+        span (the spans are flattened).
         The originals stay in the session; ``original(tag)`` reads one back. Python state is unaffected.
 
         A span may hold only your finished turns that call ``ipython``, their Cell results, Background-command
         notices and earlier Collapse headers. Raises ContextError, staging nothing, for an unknown tag, a tag pi
         compaction already summarized, a start after the end, a span holding anything else (a user message, a
         State-loss, Python-state or Compacted-Cells notice, another tool's call, the current turn), a summary over
-        about 2,000 characters, header plus summary longer than half of the span's text as now visible, or a second
-        Collapse staged in the same turn.
+        about 2,000 characters, header plus summary longer than half of the span's text as now visible, a saving
+        (the span as now visible minus header plus summary, in pi's token estimate) under 4,000 tokens or under 5%
+        of pi's current context estimate when that is more, or a second Collapse staged in the same turn. The same
+        checks run again when the turn ends; a Collapse that no longer passes is not applied, and a notice says why.
         """
         return await _context_call({
             "type": "pi.context.collapse",

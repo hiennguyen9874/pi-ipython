@@ -148,10 +148,11 @@ async function runCompacting(harness: Harness, codes: string[]): Promise<ToolRes
 }
 
 test("by default (\"auto\") the meter appears once the estimate reaches the notice threshold, and stops after a Collapse brings it below", async () => {
-	// The harness disables compaction: the default threshold is 0.75 of the window, 3750.
-	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({}) });
+	// The harness disables compaction: the default threshold is 0.75 of the window, 15000. The window is large enough
+	// that collapsing the three bulky Cells saves over the 4,000-token minimum.
+	h = await createHarness({ fauxModels: [{ id: "faux-1", contextWindow: 20_000 }], setup: config({}) });
 	expect(loadConfig(h.cwd, h.agentDir).config.contextManagement.meter).toBe("auto");
-	const turns = ["print('a')", bulky(800), bulky(800), bulky(800), "print('e')",
+	const turns = ["print('a')", bulky(4800), bulky(4800), bulky(4800), "print('e')",
 		`print(await pi.context.collapse("c2", "c4", "Printed bulky lines."))`, "print('f')", "print('g')"];
 	// What each request carried, serialized when it was sent: a later in-place edit cannot hide a rewrite.
 	const sent: string[][] = [];
@@ -160,10 +161,10 @@ test("by default (\"auto\") the meter appears once the estimate reaches the noti
 	// Below the threshold: no line; at or past it: one line per result, with the unchanged wording.
 	expect(lines.map((m) => m.length)).toEqual([0, 0, 0, 0, 1, 1, 0, 0]);
 	for (const [meter] of lines.slice(4, 6)) {
-		expect(Number(meter![1])).toBeGreaterThanOrEqual(3750);
-		expect(meter![3]).toBe("3750");
+		expect(Number(meter![1])).toBeGreaterThanOrEqual(15000);
+		expect(meter![3]).toBe("15000");
 	}
-	expect(resultText(results[4]!)).toMatch(/^\[c5\]\ne\n\[context ~\d+\/5000 tokens, notice at 3750; latest available estimate, not counting this result\]$/);
+	expect(resultText(results[4]!)).toMatch(/^\[c5\]\ne\n\[context ~\d+\/20000 tokens, notice at 15000; latest available estimate, not counting this result\]$/);
 	// Earlier results are never rewritten: each request carries the earlier ones byte-identical, before and after the
 	// Collapse (whose span is replaced by its header).
 	const firstSeen = new Map<string, string>();

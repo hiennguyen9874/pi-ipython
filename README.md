@@ -134,7 +134,7 @@ Context management is off by default. To help the model keep its context small, 
 - A Context-pressure notice when pi's token estimate passes `contextManagement.noticeThreshold`.
 - `await pi.context.usage()`, which returns the token estimate, the context window, the compaction trigger, and the notice threshold.
 - A Cell tag, such as `[c12]`, at the start of each result.
-- `await pi.context.collapse(start_tag, end_tag, summary)`, which replaces finished turns with the model's summary in later requests. pi's session history keeps the originals, and Python state doesn't change. Each Collapse costs one provider cache miss.
+- `await pi.context.collapse(start_tag, end_tag, summary)`, which replaces finished turns with the model's summary in later requests. pi's session history keeps the originals, and Python state doesn't change. Each Collapse costs one provider cache miss, so it must save at least 4,000 tokens, or 5% of pi's context estimate when that is more; the receipt reports the approximate saving.
 - `await pi.context.original(tag)`, which returns a Cell's original code and result.
 - A notice after each compaction that names the Cell tags it summarized.
 

@@ -134,10 +134,10 @@ test("with the feature or collapse off, original() raises; it keeps working whil
 
 	// A committed Collapse does.
 	h = await createHarness({ setup: config() });
-	await h.runCells("print('collapsed away ' * 100)", "'kept'");
+	await h.runCells("print('collapsed away ' * 1200)", "'kept'");
 	const [receipt] = await h.runCells("print(await pi.context.collapse('c1', 'c1', 'Printed a line.'))");
-	expect(untagged(receipt!)).toMatch(/^Collapse of c1 staged\./);
+	expect(untagged(receipt!)).toMatch(/^Collapse of c1 staged, saving about [\d,]+ tokens\./);
 	await resume(h.fileEntries());
 	const [read] = await h.runCells(printOriginal('"c1"'));
-	expect(resultText(read!)).toMatch(/^\[c1 original code\]\nprint\('collapsed away ' \* 100\)\n\[c1 original result\]\n(collapsed away ){100}$/);
+	expect(resultText(read!)).toMatch(/^\[c1 original code\]\nprint\('collapsed away ' \* 1200\)\n\[c1 original result\]\n(collapsed away ){1200}$/);
 });

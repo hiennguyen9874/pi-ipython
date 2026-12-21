@@ -16,8 +16,8 @@ const harness = (options: HarnessOptions = {}) => createHarness({ setup: config(
 /** A Cell's output without its Cell tag line. */
 const untagged = (result: ToolResultMessage) => resultText(result).replace(/^\[c\d+\]\n?/, "");
 
-/** A Cell that prints about 2,000 characters, so a short summary is well under half of its turn. */
-const bulky = (label: string) => `print(${JSON.stringify(label)} * 2000)`;
+/** A Cell that prints 20,000 characters (about 5,000 tokens), so collapsing its turn saves more than the 4,000-token minimum. */
+const bulky = (label: string) => `print(${JSON.stringify(label)} * 20000)`;
 
 const collapse = (start: string, end: string, summary: string) =>
 	`print(await pi.context.collapse(${JSON.stringify(start)}, ${JSON.stringify(end)}, ${JSON.stringify(summary)}))`;
@@ -55,9 +55,9 @@ test("list() returns one bounded row per visible Cell and per visible Collapsed 
 	expect(before.map((r) => [r.tag, r.collapsed])).toEqual([["c1", false], ["c2", false], ["c3", false], ["c4", false]]);
 	expect(before[0]).toEqual({
 		tag: "c1", start: "c1", end: "c1", collapsed: false, chars: expect.any(Number),
-		preview: expect.stringMatching(/^a = 1 print\("x" \* 2000\) -> x+…$/),
+		preview: expect.stringMatching(/^a = 1 print\("x" \* 20000\) -> x+…$/),
 	});
-	expect(before[0]!.chars).toBeGreaterThan(2000);
+	expect(before[0]!.chars).toBeGreaterThan(20000);
 	expect(before[3]!.preview).toBe("print('kept') -> kept");
 	for (const row of before) expect(row.preview.length).toBeLessThanOrEqual(120);
 

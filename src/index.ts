@@ -274,6 +274,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 						currentEntryId: turn.id,
 						toolName: IPYTHON_TOOL_NAME,
 						...noticePlacement(projection),
+						contextTokens: ctx.getContextUsage()?.tokens,
 					});
 					stagedCollapses.set(turn.id, { toolCallId, assistantEntryId: turn.id, start, end, summary, fingerprint: span.fingerprint });
 					return Promise.resolve(collapseReceipt(span));
@@ -456,6 +457,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 				currentEntryId: staged.assistantEntryId,
 				toolName: IPYTHON_TOOL_NAME,
 				...noticePlacement(projection),
+				contextTokens: ctx.getContextUsage()?.tokens,
 			});
 			if (span.fingerprint === staged.fingerprint) return collapseDrafts(span);
 			reason = "the span changed after it was staged";

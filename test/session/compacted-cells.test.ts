@@ -226,14 +226,14 @@ test("no Collapse span may cross the notice", async () => {
 	await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 	await compact(h, 10);
 	expect(noticeEntries(h)).toHaveLength(1);
-	await h.runCells("print('x' * 2000)", "print('y' * 2000)");
+	await h.runCells("print('x' * 20000)", "print('y' * 20000)");
 	const tryCollapse = (start: string, end: string) =>
 		`try:\n    print(await pi.context.collapse("${start}", "${end}", "Printed lines."))\nexcept pi.ContextError as e:\n    print("ContextError:", e)`;
 	const [crossing] = await h.runCells(tryCollapse("c2", "c3"));
 	expect(untagged(crossing!)).toBe("ContextError: The span c2-c3 holds a Compacted-Cells notice, which a Collapse may not summarize");
 	// A committed Collapse shrinks `session.messages`: read the result from stored entries.
 	const { results: [after] } = await runTurns(h, [tryCollapse("c3", "c4")]);
-	expect(untagged(after!)).toMatch(/^Collapse of c3-c4 staged\./);
+	expect(untagged(after!)).toMatch(/^Collapse of c3-c4 staged, saving about [\d,]+ tokens\./);
 });
 
 test("original() keeps working after collapse is turned off while the branch carries the notice", async () => {
