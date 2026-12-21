@@ -35,7 +35,11 @@ import {
 } from "./session/notice-anchors.ts";
 import { COLLAPSE_OFF_ERROR, parseCellTag, PI_CONTEXT_ORIGINAL_REQUEST, pointsToOriginals, readOriginal } from "./session/originals.ts";
 import {
+	candidateLine,
+	type CheckedSpan,
 	checkCollapse,
+	collapseCandidates,
+	projectCollapse,
 	COLLAPSE_FAILED_TYPE,
 	collapseDrafts,
 	collapseFailedNotice,
@@ -436,9 +440,36 @@ export default function piIpython(pi: ExtensionAPI): void {
 		if (!enabled || event.outcome !== "completed") return withEntries();
 		const result = staged && event.toolResults.find((r) => r.toolCallId === staged.toolCallId);
 		// A Collapse is checked again against the projection as it now stands, earlier handlers' drafts included.
-		if (staged && result && !result.isError && collapse) entries.push(...commitCollapse(staged, event.context.contextEntries, ctx));
+		let committed: ReturnType<typeof commitCollapse> | undefined;
+		if (staged && result && !result.isError && collapse) {
+			committed = commitCollapse(staged, event.context.contextEntries, ctx);
+			entries.push(...committed.entries);
+		}
 		const snapshot = readContextSnapshot(ctx);
-		const content = contextPressure.noticeAtTurnEnd(snapshot, latestCompactionId(ctx.sessionManager), collapse);
+		// The suggested spans come from the projection the notice goes out with: a Collapse committed here is already applied.
+		const candidates = () => {
+			// A suggestion that cannot be computed is left out; it never costs the notice.
+			try {
+			let projection = event.context.contextEntries;
+			const pendingRecords = [];
+			if (committed?.span) {
+				const applied = projectCollapse(projection, committed.span);
+				projection = applied.projection;
+				pendingRecords.push(applied.record);
+			}
+			return candidateLine(collapseCandidates({
+				branch: ctx.sessionManager.getBranch(),
+				projection,
+				toolName: IPYTHON_TOOL_NAME,
+				...noticePlacement(projection),
+				contextTokens: ctx.getContextUsage()?.tokens,
+				pendingRecords,
+			}));
+			} catch {
+				return undefined;
+			}
+		};
+		const content = contextPressure.noticeAtTurnEnd(snapshot, latestCompactionId(ctx.sessionManager), collapse, candidates);
 		if (content !== undefined) entries.push({ type: "custom_message", customType: CONTEXT_PRESSURE_TYPE, content, display: false });
 		return withEntries();
 	});
@@ -447,7 +478,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 		staged: StagedCollapse,
 		projection: Parameters<typeof checkCollapse>[0]["projection"],
 		ctx: ExtensionContext,
-	): SessionBoundaryDraft[] => {
+	): { entries: SessionBoundaryDraft[]; span?: CheckedSpan } => {
 		let reason: string;
 		try {
 			const span = checkCollapse({
@@ -459,13 +490,13 @@ export default function piIpython(pi: ExtensionAPI): void {
 				...noticePlacement(projection),
 				contextTokens: ctx.getContextUsage()?.tokens,
 			});
-			if (span.fingerprint === staged.fingerprint) return collapseDrafts(span);
+			if (span.fingerprint === staged.fingerprint) return { entries: collapseDrafts(span), span };
 			reason = "the span changed after it was staged";
 		} catch (error) {
 			if (!(error instanceof CollapseError)) throw error;
 			reason = error.message;
 		}
-		return [{ type: "custom_message", customType: COLLAPSE_FAILED_TYPE, content: collapseFailedNotice(staged, reason), display: false }];
+		return { entries: [{ type: "custom_message", customType: COLLAPSE_FAILED_TYPE, content: collapseFailedNotice(staged, reason), display: false }] };
 	};
 	pi.on("agent_settled", (event) => {
 		stagedCollapses.clear();

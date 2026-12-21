@@ -100,8 +100,9 @@ export function collapseHeader(tags: readonly number[]): string {
 }
 
 /** Committed Collapses on the branch, by header entry; a later commit on the same entry wins. */
-function collapseRecords(branch: readonly SessionEntry[]): Map<string, CollapseRecord> {
+function collapseRecords(branch: readonly SessionEntry[], pending: readonly CollapseRecord[] = []): Map<string, CollapseRecord> {
 	const records = new Map<string, CollapseRecord>();
+	for (const record of pending) records.set(record.headerEntryId, record);
 	for (const entry of branch) {
 		if (entry.type !== "custom" || entry.customType !== COLLAPSE_COMMIT_TYPE) continue;
 		const data = entry.data as Partial<CollapseRecord> | undefined;
@@ -218,6 +219,8 @@ export interface CheckInput {
 	movedNotices?: ReadonlySet<string>;
 	/** Pi's current context estimate, or null while it is unknown: only `MIN_SAVING_TOKENS` applies then. */
 	contextTokens?: number | null;
+	/** Collapses committed in this turn's drafts, whose markers are not on the branch yet. */
+	pendingRecords?: readonly CollapseRecord[];
 }
 
 /** The least a Collapse must save, in tokens: `MIN_SAVING_TOKENS`, or a share of a known, larger context estimate. */
@@ -230,14 +233,14 @@ const formatCount = (n: number) => n.toLocaleString("en-US");
 
 /** Checks a Collapse against the projection, widening its ends to whole turns and earlier spans. Throws CollapseError. */
 export function checkCollapse(
-	{ start, end, summary, branch, projection, currentEntryId, toolName, noticeAnchors = new Map(), movedNotices = new Set(), contextTokens }: CheckInput,
+	{ start, end, summary, branch, projection, currentEntryId, toolName, noticeAnchors = new Map(), movedNotices = new Set(), contextTokens, pendingRecords }: CheckInput,
 ): CheckedSpan {
 	if (summary.trim() === "") throw new CollapseError("The summary is empty: write what later turns need from the span");
 	if (summary.length > SUMMARY_MAX_CHARS) {
 		throw new CollapseError(`The summary is ${summary.length} characters; keep it to about ${SUMMARY_MAX_CHARS}`);
 	}
 
-	const records = collapseRecords(branch);
+	const records = collapseRecords(branch, pendingRecords);
 	const shown = projection.filter((p) => !movedNotices.has(p.sourceEntry.id));
 	const all = units(shown, records, toolName, currentEntryId);
 	const visible = new Set(projection.map((p) => p.sourceEntry.id));
@@ -310,6 +313,90 @@ export function checkCollapse(
 	}
 	const fingerprint = createHash("sha256").update(JSON.stringify(items.map((t) => [t.entry.id, t.message]))).digest("hex");
 	return { tags, entryIds: items.map((t) => t.entry.id), widened, text, savedTokens, fingerprint };
+}
+
+/** A span the Context-pressure notice suggests: its end tags (no widening) and what collapsing it saves. */
+export interface CollapseCandidate {
+	start: number;
+	end: number;
+	savedTokens: number;
+}
+
+/** At most this many spans are suggested. */
+export const CANDIDATE_LIMIT = 3;
+
+/**
+ * Maximal contiguous runs of visible units that `checkCollapse` accepts as a whole, largest estimated saving first,
+ * at most `CANDIDATE_LIMIT`. Every unit counts as finished, since the model acts on the suggestion in a later turn. The
+ * saving assumes a maximum-length summary; a run below the minimum saving is left out.
+ */
+export function collapseCandidates(
+	{ branch, projection, toolName, noticeAnchors = new Map(), movedNotices = new Set(), contextTokens, pendingRecords }:
+		Omit<CheckInput, "start" | "end" | "summary" | "currentEntryId">,
+): CollapseCandidate[] {
+	const records = collapseRecords(branch, pendingRecords);
+	const shown = projection.filter((p) => !movedNotices.has(p.sourceEntry.id));
+	const runs: SpanUnit[][] = [];
+	let run: SpanUnit[] = [];
+	const flush = () => {
+		if (run.length > 0) runs.push(run);
+		run = [];
+	};
+	for (const unit of units(shown, records, toolName, undefined)) {
+		if (unit.kind === "blocked") {
+			flush();
+			continue;
+		}
+		const ids = [...new Set(unit.items.map((t) => t.entry.id))];
+		// A notice anchored before a span's last entry would sit inside it.
+		if (ids.slice(0, -1).some((id) => noticeAnchors.has(id))) {
+			flush();
+			continue;
+		}
+		run.push(unit);
+		if (noticeAnchors.has(ids.at(-1)!)) flush();
+	}
+	flush();
+	const summary = "x".repeat(SUMMARY_MAX_CHARS);
+	const found: CollapseCandidate[] = [];
+	for (const members of runs) {
+		// Only Cell tags name a span's ends.
+		const tagged = members.filter((u) => u.tags.length > 0);
+		if (tagged.length === 0) continue;
+		const start = tagged[0]!.tags[0]!;
+		const end = tagged.at(-1)!.tags.at(-1)!;
+		try {
+			const span = checkCollapse({ start, end, summary, branch, projection, currentEntryId: undefined, toolName, noticeAnchors, movedNotices, contextTokens, pendingRecords });
+			if (span.widened.length === 0) found.push({ start, end, savedTokens: span.savedTokens });
+		} catch (error) {
+			if (!(error instanceof CollapseError)) throw error;
+		}
+	}
+	return found.sort((a, b) => b.savedTokens - a.savedTokens || a.start - b.start).slice(0, CANDIDATE_LIMIT);
+}
+
+/** The notice line naming candidates, or undefined when there are none. */
+export function candidateLine(candidates: readonly CollapseCandidate[]): string | undefined {
+	if (candidates.length === 0) return undefined;
+	const named = candidates.map(({ start, end, savedTokens }) =>
+		`${start === end ? `c${start}` : `c${start}-c${end}`} (~${formatCount(Math.round(savedTokens / 100) * 100)} tokens)`);
+	return `Spans you could collapse now, largest saving first: ${named.join(", ")}.`;
+}
+
+/** The projection once a checked Collapse's drafts are applied, and the record its marker would carry. */
+export function projectCollapse(
+	projection: readonly ProjectedSessionEntry[],
+	span: CheckedSpan,
+): { projection: ProjectedSessionEntry[]; record: CollapseRecord } {
+	const [headerEntryId, ...rest] = [...new Set(span.entryIds)];
+	const omitted = new Set(rest);
+	const next = projection.map((p): ProjectedSessionEntry => {
+		if (omitted.has(p.sourceEntry.id)) return { ...p, messages: [] };
+		if (p.sourceEntry.id !== headerEntryId) return p;
+		const [message, ...more] = p.messages;
+		return { ...p, messages: [{ ...(message as AssistantMessage), content: [{ type: "text", text: span.text }] }, ...more] };
+	});
+	return { projection: next, record: { headerEntryId: headerEntryId!, tags: span.tags, text: span.text } };
 }
 
 /** The text a message shows the model: text, thinking and tool-call arguments; images do not count. */

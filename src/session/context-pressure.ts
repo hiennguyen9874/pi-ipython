@@ -104,7 +104,7 @@ export function withMeter(message: ToolResultMessage, line: string): ToolResultM
 }
 
 /** The notice text: what happened and what to do about it; how to Collapse only while Collapse is on. */
-export function contextPressureNotice(snapshot: ContextSnapshot, collapse = false): string {
+export function contextPressureNotice(snapshot: ContextSnapshot, collapse = false, candidates?: string): string {
 	const compaction = snapshot.compaction_trigger === null
 		? ""
 		: ` pi compacts the conversation automatically above ${snapshot.compaction_trigger} tokens, and its summary of older history is lossy.`;
@@ -113,7 +113,7 @@ export function contextPressureNotice(snapshot: ContextSnapshot, collapse = fals
 		"",
 		`The conversation context is now about ${snapshot.tokens} tokens (notice threshold ${snapshot.notice_threshold}, context window ${snapshot.context_window}).${compaction}`,
 		"From here on, keep new results in Python state and print less.",
-		...(collapse ? COLLAPSE_HOW_TO : []),
+		...(collapse ? [...COLLAPSE_HOW_TO, ...(candidates ? [candidates] : [])] : []),
 		"This notice arrives once and can come late; during Cells that may produce large output, check `await pi.context.usage()` yourself.",
 	].join("\n");
 }
@@ -153,12 +153,18 @@ export class ContextPressure {
 	 * compaction on, it also skips a notice that would leave the context above the trigger: pi checks compaction
 	 * after the turn, counting the notice, and would compact before the model sees it.
 	 */
-	noticeAtTurnEnd(snapshot: ContextSnapshot, latestCompactionId: string | undefined, collapse = false): string | undefined {
+	noticeAtTurnEnd(
+		snapshot: ContextSnapshot,
+		latestCompactionId: string | undefined,
+		collapse = false,
+		/** The line naming spans to collapse; asked for only when the notice can fire, and counted in its size. */
+		candidates?: () => string | undefined,
+	): string | undefined {
 		this.observe(snapshot, latestCompactionId);
 		const { tokens, compaction_trigger } = snapshot;
 		const threshold = firingThreshold(snapshot);
 		if (!this.armed || tokens === null || threshold === undefined || tokens < threshold) return undefined;
-		const content = contextPressureNotice(snapshot, collapse);
+		const content = contextPressureNotice(snapshot, collapse, collapse ? candidates?.() : undefined);
 		if (compaction_trigger !== null && tokens + noticeTokens(content) > compaction_trigger) return undefined;
 		this.armed = false;
 		return content;
