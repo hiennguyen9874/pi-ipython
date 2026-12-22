@@ -74,7 +74,11 @@ function lazyBindings(statement: string): [string, string][] | undefined {
 	return bindings;
 }
 
-/** Bootstrap code running each statement on its own: a failure goes to stderr and the rest still run. */
+/**
+ * Bootstrap code running each statement on its own: a failure goes to stderr and the rest still run. A statement that
+ * replaces a Kernel builtin (`_pi_ipython_builtins`, bound earlier in the bootstrap) is reported there too and the
+ * builtin bound again: a bootstrap has no Cell result to carry a Builtin-rebind line.
+ */
 export function preludeCode(statements: readonly string[], configuredImports: readonly string[] = []): string {
 	if (statements.length === 0) return "";
 	// Config deduplicates statements, but an explicit import still opts out of lazy loading.
@@ -130,7 +134,11 @@ for _pi_ipython_statement, _pi_ipython_lazy in ${JSON.stringify(steps)}:
                 globals()[_pi_ipython_name] = _pi_ipython_lazy_import(_pi_ipython_module, _pi_ipython_name)
     except Exception as _pi_ipython_error:
         print(f"{_pi_ipython_statement!r} failed: {type(_pi_ipython_error).__name__}: {_pi_ipython_error}", file=_pi_ipython_sys.stderr)
+    for _pi_ipython_name, _pi_ipython_builtin in _pi_ipython_builtins.items():
+        if globals()[_pi_ipython_name] is not _pi_ipython_builtin:
+            globals()[_pi_ipython_name] = _pi_ipython_builtin
+            print(f"{_pi_ipython_statement!r} would replace the Kernel builtin \`{_pi_ipython_name}\`, which stays bound; import it under another name", file=_pi_ipython_sys.stderr)
 _pi_ipython_module = _pi_ipython_name = None
-del _pi_ipython_statement, _pi_ipython_lazy, _pi_ipython_lazy_import, _pi_ipython_module, _pi_ipython_name
+del _pi_ipython_statement, _pi_ipython_lazy, _pi_ipython_lazy_import, _pi_ipython_module, _pi_ipython_name, _pi_ipython_builtin
 `.trim();
 }

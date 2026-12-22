@@ -20,7 +20,8 @@ export function builtinRebindFromDisplay(data: unknown): BuiltinRebind | undefin
 	const payload = (data as Record<string, unknown>)[BUILTIN_REBIND_MIME];
 	if (typeof payload !== "object" || payload === null) return undefined;
 	const { name, restored, deleted } = payload as Record<string, unknown>;
-	if (typeof name !== "string") return undefined;
+	// A Cell can emit this payload itself; only an identifier is safe to put unescaped in the one-line element (ADR 0010).
+	if (typeof name !== "string" || !/^[A-Za-z_]\w*$/.test(name)) return undefined;
 	return { name, restored: restored === true, deleted: deleted === true };
 }
 

@@ -69,7 +69,8 @@ edit = _pi_ipython_edit.edit
 const BUILTINS_BOOTSTRAP_CODE = `
 _pi_ipython_builtins = {_pi_ipython_name: globals()[_pi_ipython_name] for _pi_ipython_name in ("bash", "emit", "edit", "outline") if _pi_ipython_name in globals()}
 vars(harness).update(_pi_ipython_builtins)
-_pi_ipython_repl.set_kernel_builtins({"harness": harness, **_pi_ipython_builtins}, {"harness"})
+_pi_ipython_builtins["harness"] = harness
+_pi_ipython_repl.set_kernel_builtins(_pi_ipython_builtins, {"harness"})
 `.trim();
 
 const KERNEL_BOOTSTRAP_CODE = `

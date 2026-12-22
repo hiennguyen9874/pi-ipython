@@ -219,7 +219,7 @@ Defaults:
 | `output.maxLines` | `2000` | Line limit for a Cell result. |
 | `commandLog.maxBytes` | `33554432` (32 MiB) | Size cap for each Command log file. Older output rotates to `<log>.1`. |
 | `prelude.defaults` | `true` | Runs the ready-made imports. |
-| `prelude.imports` | `[]` | Extra imports for every Kernel. Each entry is one absolute `import` or `from … import` statement, without `*`. |
+| `prelude.imports` | `[]` | Extra imports for every Kernel. Each entry is one absolute `import` or `from … import` statement, without `*`. One that would replace a Kernel builtin such as `bash` is reported, and the builtin stays bound. |
 | `prelude.prompt` | `true` | Lists the pre-imported names in the system prompt. |
 | `harnessTools.list` | `true` | Lists callable tools in the `ipython` description. |
 | `harnessTools.search` | `true` | Turns on `harness.search()`. |

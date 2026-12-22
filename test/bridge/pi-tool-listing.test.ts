@@ -16,7 +16,7 @@ afterEach(async () => {
 
 const LIST_INTRO = "Harness tools you can call from Python";
 /** Where the `harness` API section starts, right after the registered description. */
-const PI_SECTION = "\n\n- `harness`: the session's other tools";
+const PI_SECTION = "\n\n- `harness`: Harness tools (the session's other tools";
 const GATHER_LINE = "\n  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(harness.tool(a, x), harness.tool(b, y))`.\n  - Before first using a tool";
 
 function tool(name: string, description: string, extra: Record<string, unknown> = {}) {
@@ -393,7 +393,7 @@ test("an invalid harnessTools.compact is reported and the full list stays on", a
 // harness.api in the prompt (harnessTools.api, #136), alone and with the compact listing (#144).
 
 const API_SECTION = (search: boolean) => [
-	"- `harness`: the session's other tools (extension tools such as subagents or MCP servers), callable from Python",
+	"- `harness`: Harness tools (the session's other tools, such as subagents or MCP servers), callable from Python",
 	`  - \`print(await harness.api(*items))\`: Call contracts as Python stubs. An item is a tool name (its whole contract), a namespace such as an MCP server (its tools' signatures, or only their names when it is large)${search ? ", or \`{\"query\": \"what you want to do\", \"namespace\": name}\` to search (\`namespace\` optional)" : ""}; no items lists every callable tool. Ask for everything you need in one call; "…" marks text cut short.`,
 	"  - `await harness.tool(name, args: dict | None = None)`: call a tool with its parameters as `args`; returns a dict for tools with an output schema, otherwise text, and raises `harness.ToolError` on failure",
 	"  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(harness.tool(a, x), harness.tool(b, y))`.",

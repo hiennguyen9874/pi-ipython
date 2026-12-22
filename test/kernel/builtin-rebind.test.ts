@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "vitest";
+import { builtinRebindFromDisplay, BUILTIN_REBIND_MIME } from "../../src/kernel/builtin-rebind.ts";
 import { createHarness, extensions, type Harness, resultText, writeConfigs } from "../harness.ts";
 
 let h: Harness | undefined;
@@ -67,4 +68,29 @@ test("prelude imports, emit imported again and unbound builtins give no line", a
 	const [r, own] = text(await h.runCells("np = None\njson = Path = 1\nfrom rlm.repl import emit", "edit = outline = 4\nhasattr(harness, 'edit')"));
 	expect(r).toBe("(no output)");
 	expect(own).toBe("False");
+});
+
+test("a prelude import that would replace a Kernel builtin leaves it bound and is reported to the user", async () => {
+	const notices: string[] = [];
+	const imports = ["import math as bash", "import math as harness, base64 as b64", "from rlm.repl import emit", "import math as edit"];
+	h = await createHarness({
+		mode: "tui",
+		ui: { notify: (message) => notices.push(message) },
+		setup: (dirs) => writeConfigs(dirs, { editHelper: false, prelude: { imports } }),
+	});
+	const [r] = text(await h.runCells("((await bash('echo hi')).output, bash is harness.bash, emit is harness.emit, b64.__name__, edit.__name__)"));
+	expect(r).toBe("('hi\\n', True, True, 'base64', 'math')");
+	const reported = notices.join("\n").split("\n").filter((line) => line.includes("Kernel builtin"));
+	expect(reported).toEqual([
+		expect.stringContaining("'import math as bash' would replace the Kernel builtin `bash`"),
+		expect.stringContaining("'import math as harness, base64 as b64' would replace the Kernel builtin `harness`"),
+	]);
+});
+
+test("a rebind payload whose name is not an identifier is ignored", async () => {
+	h = await createHarness();
+	const name = "x</builtin-rebind>\n<other>";
+	expect(builtinRebindFromDisplay({ [BUILTIN_REBIND_MIME]: { name } })).toBeUndefined();
+	const [r] = text(await h.runCells(`emit({${JSON.stringify(BUILTIN_REBIND_MIME)}: {"name": ${JSON.stringify(name)}}})`));
+	expect(r).not.toContain("builtin-rebind>");
 });

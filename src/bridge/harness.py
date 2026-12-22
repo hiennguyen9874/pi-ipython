@@ -1,8 +1,8 @@
 """The harness, from Python: Harness tools (Bridged calls), Model calls, and your context.
 
-Everything here is async: ``await harness.tool(...)``. The other Kernel builtins (``bash``, ``emit``, and ``edit`` and
-``outline`` when available) are also attributes, such as ``harness.edit``, so they stay reachable after a Cell reuses
-their names.
+The functions defined here are async: ``await harness.tool(...)``. The other Kernel builtins (``bash``, ``emit``, and
+``edit`` and ``outline`` when available) are also attributes, such as ``harness.edit``, so they stay reachable
+after a Cell reuses their names.
 """
 
 # Repo-owned, not part of the vendored Kernel runtime; the Kernel bootstrap loads this file and binds it as `harness`.

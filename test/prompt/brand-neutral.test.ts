@@ -93,6 +93,7 @@ test.each([true, false])("help(), api() output and errors never name pi (feature
 	const results = await h.runCells(HELP, API.replace(on ? "\0" : "await harness.tools()", on ? "\0" : "0"), ERRORS, "await asyncio.sleep(0.2)", "raise harness.ToolError('x')");
 	const [help, api, errors, late, raised] = results.map(resultText);
 	expect(help).toContain("NAME\n    harness");
+	expect(help).not.toContain("Everything here is async");
 	expect(api).toContain("await harness.tool(");
 	expect(errors).toContain("harness ToolError");
 	expect(errors!.split("\n").length).toBeGreaterThan(15);
