@@ -99,7 +99,7 @@ test.each([true, false])("help(), api() output and errors never name pi (feature
 	const [help, api, errors, late, raised] = results.map(resultText);
 	expect(help).toContain("NAME\n    harness");
 	expect(help).not.toContain("Everything here is async");
-	expect(api).toContain("await harness.tools.");
+	expect(api).toContain("async def harness.tools.");
 	expect(errors).toContain("harness ToolError");
 	expect(errors!.split("\n").length).toBeGreaterThan(15);
 	expect(late).toContain("only allowed while their originating Cell runs");

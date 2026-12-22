@@ -192,27 +192,28 @@ class _ToolPath:
     one str. Raises harness.ToolError when the call fails.
     """
 
-    __slots__ = ("__path",)
+    # A dunder name, which no attribute path reaches: a mangled `__path` would hide a tool named `_ToolPath__path`.
+    __slots__ = ("__tool_path__",)
 
     def __init__(self, path: tuple[str, ...]) -> None:
-        self.__path = path
+        self.__tool_path__ = path
 
     def __reduce__(self) -> tuple[Any, ...]:
         # A copy made the default way reads the path before setting it, which ends in __getattr__.
-        return _ToolPath, (self.__path,)
+        return _ToolPath, (self.__tool_path__,)
 
     def __getattr__(self, name: str) -> _ToolPath:
-        return _step(self.__path, name)
+        return _step(self.__tool_path__, name)
 
     def __getitem__(self, name: str) -> _ToolPath:
-        return _item(self.__path, name)
+        return _item(self.__tool_path__, name)
 
     def __repr__(self) -> str:
-        return f'<{_shown(self.__path)}: not called; await harness.api("<name>") shows a tool\'s Call contract>'
+        return f'<{_shown(self.__tool_path__)}: not called; await harness.api("<name>") shows a tool\'s Call contract>'
 
     # Positional-only and variadic, so a parameter of any name, `self` included, can be a keyword.
     async def __call__(self, /, *args: Any, **kwargs: Any) -> Any:
-        shown = _shown(self.__path)
+        shown = _shown(self.__tool_path__)
         if args and (kwargs or len(args) > 1 or not isinstance(args[0], dict)):
             raise TypeError(
                 f"{shown} takes its parameters as keywords, `await {shown}(param=value)`, "
@@ -224,7 +225,7 @@ class _ToolPath:
             raise TypeError(
                 f"{shown} got `...` for {', '.join(unset)}: in a stub it marks an optional parameter; leave the parameter out"
             )
-        return await _request({"type": "harness.call", "name": ".".join(self.__path), "args": arguments})
+        return await _request({"type": "harness.call", "name": ".".join(self.__tool_path__), "args": arguments})
 
 
 class _Tools:

@@ -109,6 +109,8 @@ test("the exact name wins, then the namespace, then the loose spelling; an ambig
 		["my-tool"], ["my_tool"], ["github_search"], ["mcp__github__search", github], ["dotted.name"], ["name", { name: "dotted" }],
 		["shared__find", { name: "shared" }], ["mcp__other__find", mcpOther],
 		["get_me", { name: "my_ns" }], ["getMe", { name: "my-ns" }],
+		// A namespace alias spelled like the path of a tool in another namespace.
+		["list_invoices", billing], ["other", { name: "zed", aliases: ["billing.list_invoices"] }],
 	], called)] });
 	expect(await outcomes(
 		"harness.tools['my-tool']()", "harness.tools.my_tool()", "harness.tools.github.search()", "harness.tools.github_search()",
@@ -122,6 +124,12 @@ test("the exact name wins, then the namespace, then the loose spelling; an ambig
 	// harness.describe and harness.api read the same tool as a call by that path runs.
 	const [same] = await h.runCells("((await harness.describe('github.search'))['name'], 'Tool mcp__github__search.' in await harness.api('github.search'))");
 	expect(resultText(same!)).toBe("('mcp__github__search', True)");
+	const [aliased] = await h.runCells([
+		"name = 'billing.list_invoices'",
+		"text = await harness.api(name)",
+		"(await harness.tools[name](), (await harness.describe(name))['name'], 'Tool list_invoices.' in text, 'Tool other.' in text)",
+	].join("\n"));
+	expect(resultText(aliased!)).toBe("('list_invoices {}', 'list_invoices', True, False)");
 });
 
 test("every call path a harness.api() stub shows runs that stub's tool", async () => {
@@ -129,6 +137,7 @@ test("every call path a harness.api() stub shows runs that stub's tool", async (
 		["plain"], ["my-tool"], ["my_tool"], ["find-pages"], ["class"], ["9lives"], ["__init__"], ["__x"], ["日本"], ["a.b"], ['quo"te'],
 		["github_search"], ["mcp__github__search", github], ["mcp__github__import", github], ["mcp__github____call__", github], ["mcp__github__get-me", github], ["mcp__github__get_me", github],
 		["list_invoices", billing], ["billing__x", billing], ["billing_x", billing], ["x", billing],
+		["_ToolPath__path", billing],
 		["shared__find", { name: "shared" }], ["mcp__other__find", { name: "mcp__other", aliases: ["shared"] }],
 		["mcp__my-server__run", { name: "mcp__my-server", aliases: ["my-server"] }], ["b", { name: "a" }],
 	];

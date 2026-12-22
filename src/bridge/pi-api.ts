@@ -50,8 +50,8 @@ const MAX_NAME_MATCHES = 5;
  */
 export const API_CUT_LINE = `# Cut at ${API_RESULT_CHARS} characters, where "…" ends it: ask for fewer items at once; \`await harness.tools()\` returns every callable tool as data.`;
 
-/** Leads every answer that shows a signature: how a stub maps to a Bridged call. */
-export const API_CALL_LINE = '# Call a stub by its path, with keywords or one dict of all arguments: await harness.tools.<name>(param=value). "args, /" takes only the dict; "= ..." marks an optional parameter, left out when unset.';
+/** Leads every answer that shows a signature: the stub notation. The tool description owns the call form (ADR 0007). */
+export const API_CALL_LINE = '# Call a stub by its path, as its def line shows it. "args, /" takes all arguments as one dict; "= ..." marks an optional parameter, left out when unset.';
 
 /** How much of a tool a stub shows: everything, a search hit, or the first sentence. */
 type Detail = "full" | "hit" | "summary";
@@ -105,10 +105,16 @@ class Answer {
 		this.blocks.push(text);
 	}
 
-	/** A string item: an exact tool name, else a namespace, else tools in a looser spelling, else a search. */
+	/**
+	 * A string item: the tool a call by that exact name or dotted path runs, else a namespace, else tools in a looser
+	 * spelling, else a search.
+	 */
 	name(name: string): void {
 		const exact = this.tools.find((tool) => tool.name === name);
 		if (exact) return this.toolStubs([exact]);
+		// Before namespaces: an alias may be spelled like the path of a tool in another namespace.
+		const inNamespace = toolsInNamespace(this.tools, name);
+		if (inNamespace.length > 0) return this.toolStubs(inNamespace.slice(0, MAX_NAME_MATCHES));
 		const namespaces = findNamespaces(this.namespaces, name);
 		if (namespaces.length > 0) {
 			for (const namespace of namespaces) this.namespaceView(namespace);
@@ -175,10 +181,13 @@ class Answer {
 		const before = this.headers.get(namespace.name);
 		const types = this.types;
 		this.types = types.fork();
-		const header = this.header(namespace.name, true);
-		const stubs = this.toolsOf(namespace).map((tool) => this.stub(tool, detail)).join("\n\n");
-		const text = header ? `${header}\n${stubs}` : stubs;
-		if (text.length + this.types.size(types) > API_NAMESPACE_BUDGET) {
+		let text = this.header(namespace.name, true);
+		let separator = text ? "\n" : "";
+		for (const tool of this.toolsOf(namespace)) {
+			text += separator + this.stub(tool, detail);
+			separator = "\n\n";
+			// Stops at the budget: each stub's call path is checked against every callable tool.
+			if (text.length + this.types.size(types) <= API_NAMESPACE_BUDGET) continue;
 			if (before === undefined) this.headers.delete(namespace.name);
 			else this.headers.set(namespace.name, before);
 			this.types = types;
@@ -678,15 +687,12 @@ function findNamespaces(namespaces: readonly Namespace[], name: string): Namespa
 }
 
 /**
- * The tools `name` names in a looser spelling: the one a call by that dotted path runs
- * (`toolsInNamespace`: `billing.list_invoices` for `list_invoices` in `billing`); else by its full name
- * (`docs.lookup` for `mcp__docs__lookup`); else with its namespace in front (`billing__list_invoices`); else tools whose name ends in
+ * The tools `name` names in a looser spelling, when it is no path into a namespace (`toolsInNamespace`): by its full
+ * name (`docs/lookup` for `mcp__docs__lookup`); else with its namespace in front (`billing__list_invoices`); else tools whose name ends in
  * `__<name>` (`get_me` for `mcp__github__get_me`), so a spelling that fits several tools shows them all. After
  * the full name, the loose spelling Bridged calls accept (`looseToolKey`: case and punctuation ignored).
  */
 function findTools(tools: readonly ToolInfo[], name: string): ToolInfo[] {
-	const inNamespace = toolsInNamespace(tools, name);
-	if (inNamespace.length > 0) return inNamespace.slice(0, MAX_NAME_MATCHES);
 	const wanted = looseName(name);
 	const named = tools.filter((tool) => looseName(tool.name) === wanted);
 	if (named.length > 0) return named;
