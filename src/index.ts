@@ -15,6 +15,7 @@ import { CellModelCalls, resolveClassifier, resolveModelCallModel } from "./brid
 import { answerHostRequest, bridgedTools } from "./bridge/pi-tools.ts";
 import { effectivePackages, effectivePrelude, hasDefaultPackages, loadConfig, type PiIpythonConfig } from "./config.ts";
 import { ensureKernelPython, kernelPathEnv, resolveProjectPython, RUNTIME_SRC_DIR } from "./kernel/bootstrap.ts";
+import { oneToolCallPayload } from "./one-tool-call.ts";
 import { KernelClient } from "./kernel/client.ts";
 import { kernelTimeout } from "./kernel/test-timeouts.ts";
 import { hostJournalPath, reapDeadHosts } from "./kernel/orphans.ts";
@@ -434,6 +435,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 		}
 		forceExclusive();
 	});
+	pi.on("before_provider_request", (event, ctx) =>
+		config.parallelToolCalls ? undefined : oneToolCallPayload(event.payload, ctx.model?.api));
 	// Extend pi's prompt instead of replacing it (ADR 0005): the forced result keeps SYSTEM.md, APPEND_SYSTEM.md,
 	// and other extensions' edits of `systemPrompt`, and stays fixed for the run.
 	pi.on("before_agent_start", async (event, ctx) => {

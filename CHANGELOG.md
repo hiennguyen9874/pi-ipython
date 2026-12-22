@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `parallelToolCalls` config key (default `true`). Set to `false` to ask the provider for at most one tool call per reply; Anthropic Messages and OpenAI APIs only.
+
 ### Changed
 
 - A Collapse summary may now be up to 4,000 characters (was 2,000). The other Collapse rules are unchanged.

@@ -205,6 +205,7 @@ Defaults:
 	"backgroundNotices": true,
 	"parallelWorkPrompt": true,
 	"editHelper": true,
+	"parallelToolCalls": true,
 	"python": { "source": "uv", "version": "3.13", "defaultPackages": true, "packages": [] },
 	"output": { "maxBytes": 51200, "maxLines": 2000 },
 	"commandLog": { "maxBytes": 33554432 },
@@ -225,6 +226,7 @@ Defaults:
 | `backgroundNotices` | `true` | Sends `<bash-done …>` notices. TUI and RPC modes only. |
 | `parallelWorkPrompt` | `true` | Adds prompt guidance for parallel commands, doing other work while one runs, and concurrent Bridged calls. The rule for waiting on a command is always in the prompt. |
 | `editHelper` | `true` | Binds `edit(path, old, new)` in the Kernel and tells the model to edit files with it. `edit` replaces `old` only if it occurs exactly once, otherwise raises and writes nothing, and returns a diff. Set to `false` to leave `edit` unbound and keep the prompt rule to replace text that occurs once after checking the count. |
+| `parallelToolCalls` | `true` | Set to `false` to ask the model for at most one tool call per reply. Works with the Anthropic Messages and OpenAI APIs (including Codex and Azure); other APIs are left unchanged, and an OpenAI-compatible server may ignore or reject the field. |
 | `python.source` | `"uv"` | `"uv"` uses a separate environment that uv manages. `"project"` uses `<cwd>/.venv` and doesn't need uv. |
 | `python.version` | `"3.13"` | Python version for the uv environment. 3.11 or newer. |
 | `python.defaultPackages` | `true` | Installs the default Kernel packages and pre-imports `np`, `pd`, `requests`, `httpx`, and `yaml`. uv only. |

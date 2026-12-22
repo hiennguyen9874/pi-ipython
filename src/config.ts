@@ -24,6 +24,8 @@ export interface PiIpythonConfig {
 	parallelWorkPrompt: boolean;
 	/** `edit(path, old, new)` in the Kernel and the prompt rule pointing at it (default on, #106); off keeps the replace-once rule. */
 	editHelper: boolean;
+	/** Off asks the provider for at most one tool call per reply (default on: the request is left as pi built it). */
+	parallelToolCalls: boolean;
 	/** `packages` concatenates global then project entries; Kernel packages apply only with `source: "uv"`. */
 	python: { source: "uv" | "project"; version: string; defaultPackages: boolean; packages: string[] };
 	output: { maxBytes: number; maxLines: number };
@@ -128,6 +130,7 @@ const FIELDS: Record<string, { valid: (v: unknown) => boolean; expected: string;
 	backgroundNotices: { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	parallelWorkPrompt: { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	editHelper: { valid: (v) => typeof v === "boolean", expected: "true or false" },
+	parallelToolCalls: { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	"python.source": { valid: (v) => v === "uv" || v === "project", expected: '"uv" or "project"' },
 	"python.version": {
 		valid: (v) => {
@@ -261,6 +264,7 @@ export function loadConfig(cwd: string, agentDir = getAgentDir(), projectTrusted
 			backgroundNotices: get("backgroundNotices", true),
 			parallelWorkPrompt: get("parallelWorkPrompt", true),
 			editHelper: get("editHelper", true),
+			parallelToolCalls: get("parallelToolCalls", true),
 			python: { source, version: get("python.version", DEFAULT_PYTHON_VERSION), defaultPackages: get("python.defaultPackages", true), packages },
 			output: { maxBytes: get("output.maxBytes", DEFAULT_MAX_BYTES), maxLines: get("output.maxLines", DEFAULT_MAX_LINES) },
 			commandLog: { maxBytes: get("commandLog.maxBytes", DEFAULT_COMMAND_LOG_MAX_BYTES) },

@@ -59,6 +59,8 @@ export interface HarnessOptions {
 	extensionsBefore?: InlineExtension[];
 	/** The faux provider's models; the session uses the first. Defaults to faux's single `faux/faux-1`. */
 	fauxModels?: FauxModelDefinition[];
+	/** The faux provider's API name, for behaviour that depends on the provider's API. */
+	fauxApi?: string;
 	/** Register the faux classifier `FAUX_CLASSIFIER` with this `input` (default text only). */
 	fauxClassifier?: { input?: ("text" | "image")[]; apiKey?: string };
 }
@@ -289,7 +291,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	await options.setup?.({ cwd, agentDir });
 
-	const faux = fauxProvider(options.fauxModels && { models: options.fauxModels });
+	const faux = fauxProvider({ api: options.fauxApi, models: options.fauxModels });
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(agentDir, "auth.json"),
 		modelsPath: null,
