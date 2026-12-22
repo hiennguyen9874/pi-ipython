@@ -84,6 +84,10 @@ _Avoid_: Kernel memory, variables, notebook state
 The message telling the model which Python state survived after a compaction.
 _Avoid_: State summary, kernel report
 
+**Kernel summary note**:
+The note pi's summarizer reads at the end of the conversation it compacts, asking it to name the **Python state** that holds ongoing work and what it is for; the model never sees the note itself.
+_Avoid_: Python-state notice (that one goes to the model after the compaction), custom instructions (those are the user's)
+
 **State-loss notice**:
 The message warning the model that earlier Python state is unavailable and that external effects may still exist.
 _Avoid_: Restart notice, kernel reset

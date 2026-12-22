@@ -45,6 +45,7 @@ To disable the extension, use `pi config`. For one project, use `pi config --loc
 - `ipython` is the only tool the model calls directly. Other tools work from Python. See [Call pi tools from Python](#call-pi-tools-from-python).
 - pi keeps its system prompt. pi-ipython adds an `<ipython>` section that explains the REPL, and a `<skills>` section when you have skills.
 - The Kernel starts on the first Cell. It stops when you quit, reload, or switch sessions.
+- When pi compacts while a Kernel is running, pi-ipython asks pi's summarizer to say what your Python variables and helpers hold, so summaries are somewhat longer. pi still writes the summary, and `/compact <instructions>` works as usual.
 - The model edits files with `edit(path, old, new)`, a Kernel function that replaces `old` only if it occurs exactly once and returns a diff with line numbers (capped at 3,000 characters). Set `editHelper: false` to turn it off.
 - Every Kernel pre-imports `json`, `os`, `re`, `sys`, `time`, `math`, `shutil`, `itertools`, `functools`, `collections`, `textwrap`, `Path`, `datetime`, `timedelta`, `Counter`, and `defaultdict`. With the default packages, it also binds `np`, `pd`, `requests`, `httpx`, and `yaml`; those packages load on first use. Use the `prelude` settings to turn these imports off or add imports that run at Kernel start.
 

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Kernel summary note (#22, part of #16): when pi compacts while a Kernel is running, the conversation pi summarizes ends with a note that Python state survives, asking for the name of each variable and helper that holds ongoing work, what it holds and when to use it, not its values. It covers `/compact`, threshold and overflow compaction and both summaries of a split turn. pi still writes the summary with its own model, retries and file lists, `/compact <instructions>` still applies, and the note is not stored in the session. Summaries get longer (about 30% in a small eval).
+
 ### Changed
 
 - Requires pi 1.11.0 or later (was 1.9.0). pi's prompt now names the current model in a `<model>` section; after a model switch during a run, requests name the previous model until the next prompt (ADR 0005).

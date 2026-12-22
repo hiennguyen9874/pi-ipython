@@ -24,6 +24,7 @@ import { preludeNames } from "./kernel/prelude.ts";
 import { BackgroundNotices, isCancelledBackgroundNotice } from "./session/background-notices.ts";
 import { CellTags } from "./session/cell-tags.ts";
 import { COMPACTED_CELLS_TYPE, compactedCellsNotice, compactedTags } from "./session/compacted-cells.ts";
+import { addKernelSummaryNote } from "./session/kernel-summary-note.ts";
 import {
 	anchorAfter,
 	anchorIndex,
@@ -524,6 +525,9 @@ export default function piIpython(pi: ExtensionAPI): void {
 		} else if (choice !== KEEP_KERNEL_SILENTLY) {
 			pendingBranchNotice = true;
 		}
+	});
+	pi.on("session_before_compact", ({ preparation }) => {
+		if (kernel?.isRunning) addKernelSummaryNote(preparation);
 	});
 	// Compaction summarises the conversation, but the Kernel keeps its namespace: tell the model what survived. Then name
 	// the Cells it summarized, which original() still reads, whether or not a Kernel runs.

@@ -32,6 +32,7 @@ test/                   # vitest integration tests (real Kernel)
 | Kill the Kernel | `session_shutdown` (all reasons) |
 | Branch switch prompt | `session_tree` + `ctx.ui` select (`ctx.hasUI` false → keep Kernel and notify) |
 | Python-state notice | `session_compact` → `pi.sendMessage({customType: "ipython_state", ...})` |
+| Kernel summary note (#22) | `session_before_compact` → append a message to `event.preparation`'s message lists, which pi then summarizes (undocumented; pi takes no `customInstructions` from handlers) |
 | State-lost notice | `session_start` with reason `resume`/`fork`/`new` → `pi.sendMessage` (`deliverAs: "nextTurn"`) |
 | Abort / interrupt | tool `execute(signal)` → protocol `interrupt` |
 | Busy Kernel / confirm each Cell | `ctx.ui` select/confirm inside `execute` |
