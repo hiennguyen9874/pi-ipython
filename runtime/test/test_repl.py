@@ -167,6 +167,161 @@ class ReplTest(unittest.TestCase):
         self.assertEqual(event["ename"], "ProtocolError")
         self.assertIn("256", event["evalue"])
 
+    def activity(self, request: str = "task_activity", action: str = "list", **fields) -> dict:
+        rid = f"{request}-{time.monotonic_ns()}"
+        self.repl.send({"type": request, "id": rid, "action": action, **fields})
+        return self.repl.until_done(rid)[-1]
+
+    def poll_activity(self, ready, request: str = "task_activity") -> dict:
+        deadline = time.monotonic() + 10
+        while True:
+            listed = self.activity(request)
+            if ready(listed):
+                return listed
+            self.assertLess(time.monotonic(), deadline, listed)
+            time.sleep(0.05)
+
+    def test_task_activity_lists_work_that_outlived_its_cell(self):
+        self.assertEqual(
+            {k: v for k, v in self.activity().items() if k not in ("event", "id")},
+            {"status": "ok", "tasks": [], "threads": [], "omitted": 0, "backgroundTasks": 0, "backgroundThreads": 0},
+        )
+        self.repl.execute("c", "\n".join([
+            "import asyncio, threading, time",
+            "from rlm import bash",
+            "async def inner():",
+            "    await asyncio.sleep(60)",
+            "async def poll():",
+            "    await inner()",
+            "asyncio.create_task(poll(), name='poller')",
+            "stop = threading.Event()",
+            "threading.Thread(target=stop.wait, name='builtin-ish', daemon=True).start()",
+            "def work(): stop.wait()",
+            "threading.Thread(target=work, name='worker', daemon=True).start()",
+            "threading.Timer(60, work).start()",
+            # The runtime's own: pumps, the timeout timer, the completion notifier.
+            "h = bash('sleep 60')",
+            "_ = await asyncio.to_thread(int)",
+        ]))
+        listed = self.activity()
+        [task] = listed["tasks"]
+        self.assertEqual((task["name"], task["function"], task["scope"], task["cancelling"]), ("poller", "poll", "background", False))
+        # The task had not run when its cell ended, or it waits in inner().
+        listed = self.poll_activity(lambda a: a["tasks"][0]["line"] == "await asyncio.sleep(60)")
+        self.assertEqual(listed["tasks"][0]["location"], "<cell-1>:4")
+        self.assertEqual(sorted(row["function"] for row in listed["threads"]), ["Event.wait", "work", "work"])
+        self.assertEqual({row["scope"] for row in listed["threads"]}, {"background"})
+        self.assertEqual((listed["backgroundTasks"], listed["backgroundThreads"]), (1, 3))
+        self.repl.execute("d", "stop.set(); h.kill()")
+
+    def test_task_activity_during_a_cell(self):
+        self.repl.execute("before", "\n".join([
+            "import asyncio, threading, time",
+            "async def old(): await asyncio.sleep(60)",
+            "def nap(): time.sleep(3)",
+            "o = asyncio.create_task(old())",
+            "await asyncio.to_thread(int)",
+            "threading.Thread(target=nap, name='old-thread', daemon=True).start()",
+        ]))
+        self.repl.send({"type": "execute", "id": "cell", "code": "\n".join([
+            "async def new(): await asyncio.sleep(60)",
+            "n = asyncio.create_task(new())",
+            # A reused executor worker, with and without the cell's context.
+            "a = asyncio.to_thread(time.sleep, 2)",
+            "b = asyncio.get_running_loop().run_in_executor(None, nap)",
+            "await asyncio.gather(a, b)",
+        ])})
+        listed = self.poll_activity(lambda a: len(a["threads"]) == 3 and len(a["tasks"]) >= 3)
+        scopes = {row["function"]: row["scope"] for row in listed["tasks"]}
+        self.assertEqual((scopes["old"], scopes["new"]), ("background", "cell"))
+        self.assertEqual(
+            sorted((row["function"], row["scope"]) for row in listed["threads"]),
+            [("nap", "background"), ("nap", "cell"), ("sleep", "cell")],
+        )
+        self.assertEqual((listed["backgroundTasks"], listed["backgroundThreads"]), (1, 1))
+        self.repl.until_done("cell")
+        # The cell's own work became Background work; idle workers are gone.
+        listed = self.poll_activity(lambda a: not a["threads"])
+        self.assertEqual({row["scope"] for row in listed["tasks"]}, {"background"})
+
+    def test_task_activity_answers_while_a_cell_blocks_the_loop(self):
+        self.repl.send({"type": "execute", "id": "cell", "code": "\n".join([
+            "import asyncio, time",
+            "async def f(): await asyncio.sleep(60)",
+            "t = asyncio.create_task(f())",
+            "time.sleep(1.5)",
+        ])})
+        started = time.monotonic()
+        [task] = self.poll_activity(lambda a: a["tasks"])["tasks"]
+        self.assertTrue(self.activity(action="cancel", taskId=task["id"])["cancelled"])
+        self.assertLess(time.monotonic() - started, 1.4)
+        self.repl.until_done("cell")
+        self.assertEqual(self.poll_activity(lambda a: not a["tasks"])["backgroundTasks"], 0)
+
+    def test_task_activity_cancel(self):
+        self.repl.execute("c", "\n".join([
+            "import asyncio",
+            "async def stubborn():",
+            "    while True:",
+            "        try: await asyncio.sleep(60)",
+            "        except asyncio.CancelledError as e: seen = e.args",
+            "async def polite(): await asyncio.sleep(60)",
+            "s = asyncio.create_task(stubborn()); p = asyncio.create_task(polite())",
+            "await asyncio.sleep(0)",
+        ]))
+        ids = {row["function"]: row["id"] for row in self.activity()["tasks"]}
+        for task_id in ids.values():
+            self.assertTrue(self.activity(action="cancel", taskId=task_id)["cancelled"])
+        [left] = self.poll_activity(lambda a: len(a["tasks"]) == 1)["tasks"]
+        self.assertEqual((left["function"], left["id"], left["cancelling"]), ("stubborn", ids["stubborn"], True))
+        events = self.repl.execute("d", "try: await p\nexcept asyncio.CancelledError as e: print(e)")
+        self.assertEqual(stream_text(events, "stdout"), "Cancelled by the user\n")
+        # Gone or unknown.
+        self.assertFalse(self.activity(action="cancel", taskId=ids["polite"])["cancelled"])
+        for bad in ({"action": "cancel"}, {"action": "stop"}, {"action": "list", "id": "x" * 300}):
+            self.repl.send({"type": "task_activity", "id": "bad", **bad})
+            self.assertEqual(self.repl.read_event()["ename"], "ProtocolError")
+
+    def test_bash_activity_scope_follows_the_cell(self):
+        def only(listed: dict, command: str) -> dict:
+            return next(row for row in listed["activities"] if row["command"] == command)
+
+        self.repl.execute("a", "from rlm import bash\nimport asyncio\nr = await bash('true')\nh = bash('sleep 61')")
+        listed = self.activity("bash_activity")
+        self.assertEqual(only(listed, "sleep 61")["scope"], "background")
+        self.assertIn(only(listed, "true")["scope"], ("settling", "done"))
+        self.assertEqual(only(self.poll_activity(
+            lambda a: only(a, "true")["status"] == "finished", "bash_activity"), "true")["scope"], "done")
+        # Its handle was used before any await, but its cell still runs.
+        self.repl.send({"type": "execute", "id": "b", "code": "g = bash('sleep 62'); g.pid\nawait asyncio.gather(h)"})
+        listed = self.poll_activity(
+            lambda a: any(r["command"] == "sleep 62" for r in a["activities"]) and only(a, "sleep 61")["scope"] == "cell",
+            "bash_activity",
+        )
+        self.assertEqual(only(listed, "sleep 62")["scope"], "cell")
+        killed = self.activity("bash_activity", "kill", activityId=only(listed, "sleep 62")["id"])
+        self.assertEqual((killed["killed"], killed["awaited"]), (True, False))
+        self.repl.send({"type": "bash_activity", "id": "k", "action": "kill", "activityId": only(listed, "sleep 61")["id"]})
+        events: list[dict] = []
+        while not {"k", "b"} <= {e.get("id") for e in events if e.get("event") == "done"}:
+            events.append(self.repl.read_event())
+        self.assertTrue(next(e for e in events if e.get("id") == "k")["awaited"])
+        self.assertEqual(events[-1]["status"], "ok")
+        statuses = [e["data"].get("application/vnd.unharnessed.bash-status+json") for e in events if e["event"] == "display"]
+        [status] = [s for s in statuses if s]
+        self.assertEqual((status["command"], status["stoppedByUser"]), ("sleep 61", True))
+        listed = self.poll_activity(lambda a: only(a, "sleep 61")["status"] == "finished", "bash_activity")
+        self.assertEqual((only(listed, "sleep 61")["scope"], only(listed, "sleep 61")["stoppedByUser"]), ("background", True))
+        self.assertEqual(only(listed, "sleep 62")["scope"], "done")
+
+    def test_user_stop_sends_no_completion_notice(self):
+        self.repl.execute("a", "from rlm import bash\nh = bash('sleep 60')")
+        [row] = self.activity("bash_activity")["activities"]
+        self.assertTrue(self.activity("bash_activity", "kill", activityId=row["id"])["killed"])
+        request = wait_for_host_request(self.repl, [])
+        self.assertEqual(request["data"], {"type": "bash.user_stopped"})
+        reply_ok(self.repl, request)
+
     def test_ready_handshake_and_startup_time(self):
         self.assertEqual(self.ready_event["event"], "ready")
         self.assertEqual(self.ready_event["protocol"], 3)

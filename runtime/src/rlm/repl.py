@@ -82,6 +82,8 @@ _current_cell: contextvars.ContextVar[str | None] = contextvars.ContextVar("_cur
 _current_cell_execution: contextvars.ContextVar[_CellExecution | None] = contextvars.ContextVar(
     "_current_cell_execution", default=None
 )
+# The cell executing now, cleared before its `done`, with the work alive when it started (work.py).
+_executing: tuple[str, dict[int, Any]] | None = None
 _active: dict[str, Any] = {"task": None, "rid": None, "interrupted": False}
 _cell_counter = 0
 _pending_host: dict[str, "asyncio.Future[dict[str, Any]]"] = {}
@@ -652,13 +654,20 @@ async def _run_guarded(task: asyncio.Task[Any], rid: str) -> tuple[str, Any, dic
 
 
 async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
-    global _cell_counter
+    global _cell_counter, _executing
     cell_id = req["id"]
     _cell_counter += 1
     filename = f"<cell-{_cell_counter}>"
     execution = _CellExecution()
     cell_token = _current_cell.set(cell_id)
     execution_token = _current_cell_execution.set(execution)
+    try:
+        from .work import snapshot
+
+        known = snapshot()
+    except Exception:  # noqa: BLE001 - it only sorts the host's list; it must not fail the cell
+        known = {}
+    _executing = (cell_id, known)
     try:
         codes, has_trailing = _compile_cell(req["code"], filename)
         assert _loop is not None
@@ -690,8 +699,11 @@ async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
             _send({"event": "result", "id": cell_id, "text": result_text})
         if error is not None:
             _send(error)
+        # Before `done`: what the host lists after it is no longer this cell's.
+        _executing = None
         _send({"event": "done", "id": cell_id, "status": status})
     finally:
+        _executing = None
         execution.owner = None
         execution.finished.set()
         _current_cell_execution.reset(execution_token)
@@ -1476,6 +1488,19 @@ def _handle_bash_activity(req: dict[str, Any]) -> None:
         _send({"event": "done", "id": rid, "status": "error", "reason": str(exc)})
 
 
+def _handle_task_activity(req: dict[str, Any]) -> None:
+    """Out-of-band, like `bash_activity`."""
+    from .work import task_activity
+
+    rid = req["id"]
+    try:
+        response = task_activity(req["action"], req.get("taskId"))
+    except Exception as exc:  # noqa: BLE001 - every failure is this request's answer
+        _send({"event": "done", "id": rid, "status": "error", "reason": f"{type(exc).__name__}: {_safe_str(exc)}"[:300]})
+        return
+    _send({"event": "done", "id": rid, "status": "ok", **response})
+
+
 def _handle_variables(req: dict[str, Any]) -> None:
     """Out-of-band, on a thread of its own: the panel's list of variables
     (`variables`) or one value's preview (`variable_preview`). A list reads
@@ -1543,6 +1568,7 @@ _REQUIRED_FIELDS = {
     # string-required field; the handler validates the list itself.
     "mcp_status": ("id",),
     "bash_activity": ("id", "action"),
+    "task_activity": ("id", "action"),
     "variables": ("id",),
     "variable_preview": ("id", "name"),
     "shutdown": (),
@@ -1597,6 +1623,18 @@ def _handle_request_line(raw: bytes, queue: asyncio.Queue[dict[str, Any]]) -> No
         # Like host_reply, this bypasses the cell FIFO. Handles remain owned
         # by the runtime, not by an arbitrary PID supplied by the client.
         _handle_bash_activity(req)
+        return
+    if rtype == "task_activity":
+        if req["action"] not in ("list", "cancel"):
+            _protocol_error("unknown task activity action")
+            return
+        if req["action"] == "cancel" and not isinstance(req.get("taskId"), str):
+            _protocol_error("task activity cancel requires string taskId")
+            return
+        if len(req["id"]) > 256 or len(req.get("taskId") or "") > 256:
+            _protocol_error("task activity ids must stay under 256 characters")
+            return
+        _handle_task_activity(req)
         return
     if rtype in ("variables", "variable_preview"):
         if len(req["id"]) > 256 or len(req.get("name") or "") > 256:

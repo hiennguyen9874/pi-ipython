@@ -4,6 +4,8 @@
 
 ### Added
 
+- `/kernel` (#50, part of #13): a view of what the Kernel is running, without spending a model turn. It lists `bash()` commands, asyncio tasks (name, function, the line it waits at) and threads of the current Cell and of Background work, and the last 10 finished Background commands, refreshed every second, also while a Cell runs. Enter shows a command's latest output; `k` twice kills a command and `c` twice cancels a task. The runtime's own tasks and threads and idle executor workers are hidden. It never starts a Kernel. RPC mode gets the list as text. The footer counts Background work, such as `2 bash · 1 task · 1 thread`, polled every 2 seconds only while there is some.
+- User-stop notice (#50): after you stop something from `/kernel`, the model's next request carries `[user-stop …]`, saying that you did it. It never starts a turn and replaces the command's `[bash-done …]` notice. If the current Cell awaits the command, the Cell continues and its Command-status line says so instead: `[bash stopped by the user, exit -15, 3.2s: sleep 100]`.
 - Kernel summary note (#22, part of #16): when pi compacts while a Kernel is running, the conversation pi summarizes ends with a note that Python state survives, asking for the name of each variable and helper that holds ongoing work, what it holds and when to use it, not its values. It covers `/compact`, threshold and overflow compaction and both summaries of a split turn. pi still writes the summary with its own model, retries and file lists, `/compact <instructions>` still applies, and the note is not stored in the session. Summaries get longer (about 30% in a small eval).
 
 ### Changed

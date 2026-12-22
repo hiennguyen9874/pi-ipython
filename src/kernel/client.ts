@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateTail } from "@earendil-works/pi-coding-agent";
+import { type KernelActivity, parseActivity } from "./activity.ts";
 import { type CommandStatus, commandStatusFromDisplay } from "./command-status.ts";
 import { type CellImage, ImageCollector } from "./images.ts";
 import { ORPHAN_JOURNAL_ENV, reapKernel, recordProcess } from "./orphans.ts";
@@ -170,7 +171,7 @@ export class KernelClient {
 	private generation = 0;
 	/** The process that finished starting; losing any other one is a failed start. */
 	private readyChild?: ChildProcess;
-	/** Out-of-band requests (`bash_activity`), answered by a `done` with their id; undefined when the Kernel is gone. */
+	/** Out-of-band requests (`bash_activity`, `task_activity`), answered by a `done` with their id; undefined when the Kernel is gone. */
 	private readonly outOfBand = new Map<string, (frame: Record<string, unknown> | undefined) => void>();
 
 	constructor(private readonly options: KernelClientOptions) {
@@ -180,6 +181,11 @@ export class KernelClient {
 	/** True while a Kernel process exists (starting or running). */
 	get isRunning(): boolean {
 		return this.child !== undefined;
+	}
+
+	/** True once the Kernel process has started, until it is gone. */
+	get isReady(): boolean {
+		return this.child !== undefined && this.child === this.readyChild;
 	}
 
 	get isBusy(): boolean {
@@ -228,16 +234,52 @@ export class KernelClient {
 	 * ready or the listing fails. Answered beside a running Cell; never starts a Kernel.
 	 */
 	async hasRunningCommand(): Promise<boolean> {
-		if (!this.child || this.child !== this.readyChild) return false;
+		const frame = await this.askOutOfBand({ type: "bash_activity", action: "list" });
+		const activities = Array.isArray(frame?.activities) ? frame.activities : [];
+		return activities.some((row) => typeof row === "object" && row !== null && (row as Record<string, unknown>).status === "running");
+	}
+
+	/**
+	 * What the Kernel is running now, and commands that ended lately. Undefined when no Kernel is ready or it does not
+	 * answer. Like the three requests below, answered beside a running Cell; never starts a Kernel.
+	 */
+	async listActivity(): Promise<KernelActivity | undefined> {
+		const [bash, work] = await Promise.all([
+			this.askOutOfBand({ type: "bash_activity", action: "list" }),
+			this.askOutOfBand({ type: "task_activity", action: "list" }),
+		]);
+		return bash && work ? parseActivity(bash, work) : undefined;
+	}
+
+	/** The last output lines of a listed command; undefined when it is gone. */
+	async tailCommand(activityId: string, lines: number): Promise<string | undefined> {
+		const frame = await this.askOutOfBand({ type: "bash_activity", action: "tail", activityId, lines });
+		return typeof frame?.tail === "string" ? frame.tail : undefined;
+	}
+
+	/** Stop a listed command for the user. `awaited`: the running Cell waits for it and gets its result. */
+	async killCommand(activityId: string): Promise<{ killed: boolean; awaited: boolean }> {
+		const frame = await this.askOutOfBand({ type: "bash_activity", action: "kill", activityId });
+		return { killed: frame?.killed === true, awaited: frame?.awaited === true };
+	}
+
+	/** Ask a listed task to stop; false when it already ended. It may ignore the request. */
+	async cancelTask(taskId: string): Promise<boolean> {
+		const frame = await this.askOutOfBand({ type: "task_activity", action: "cancel", taskId });
+		return frame?.cancelled === true;
+	}
+
+	/** The `done` frame of a request the runtime answers beside a running Cell; undefined when it failed or timed out. */
+	private async askOutOfBand(request: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
+		if (!this.isReady) return undefined;
 		const id = randomUUID().replaceAll("-", "");
 		const answered = new Promise<Record<string, unknown> | undefined>((resolve) => this.outOfBand.set(id, resolve));
-		this.write({ type: "bash_activity", action: "list", id }).catch(() => undefined);
+		this.write({ ...request, id }).catch(() => undefined);
 		const timeout = new AbortController();
 		const frame = await Promise.race([answered, delay(ACTIVITY_TIMEOUT_MS, timeout.signal).then(() => undefined)]);
 		timeout.abort();
 		this.outOfBand.delete(id);
-		const activities = frame?.status === "ok" && Array.isArray(frame.activities) ? frame.activities : [];
-		return activities.some((row) => typeof row === "object" && row !== null && (row as Record<string, unknown>).status === "running");
+		return frame?.status === "ok" ? frame : undefined;
 	}
 
 	/** Raise KeyboardInterrupt in the running Cell. */

@@ -35,9 +35,10 @@ event.
 | `list_names` | `{"type":"list_names","id":str}` |
 | `mcp_status` | `{"type":"mcp_status","id":str,"servers":[str,...],"timeout_ms"?:number}` — host-side view query: per-server tool listing (opens each server on demand, bounded by `timeout_ms` per server; default 10s); the `done` frame carries `connections: [{server, tools: [{name, description}] | null, error: str | null}]` |
 | `bash_activity` | `{"type":"bash_activity","id":str,"action":"list"|"tail"|"kill","activityId"?:str,"lines"?:int}` — out-of-band even during a running cell; tail lines 1–200, response capped at 16 KiB; opaque IDs resolve only against this kernel’s handles |
+| `task_activity` | `{"type":"task_activity","id":str,"action":"list"|"cancel","taskId"?:str}` — out-of-band like `bash_activity`: the asyncio tasks and threads cells started; see [Task activity](#task-activity) |
 | `shutdown` | `{"type":"shutdown","id"?:str}` |
 
-Requests other than `interrupt`, `host_reply`, and `bash_activity` run strictly in order, one at
+Requests other than `interrupt`, `host_reply`, `bash_activity`, and `task_activity` run strictly in order, one at
 a time. A malformed line
 produces `{"event":"error","id":null,"ename":"ProtocolError",...}` and the
 runtime keeps serving. Closing stdin is equivalent to `shutdown`.
@@ -87,13 +88,18 @@ runtime keeps serving. Closing stdin is equivalent to `shutdown`.
   host must not reuse this snapshot later); a restore `done` adds `restored`,
   `failed`; a `list_names` `done` adds `names`; a failed snapshot/restore adds
   `reason`. Bash activity `done` carries `activities` (list), `tail` (tail),
-  or `killed` (kill); `status:"error"` with `reason` on unknown IDs.
+  or `killed` (kill, with `awaited`: the executing cell waits for the command);
+  `status:"error"` with `reason` on unknown IDs.
   The daemon advertises `kernel_bash_activity`; clients poll `list_kernel_bash`
   for updates (no push events). Each row contains opaque `id`, `command`,
   `pid`, `durationMs`, and `status` (`running` or `finished`). Finished rows
   are retained for the latest 64 completions within a live kernel only; restart
   invalidates all IDs. `tail_kernel_bash` returns `{id,tail}`, and
   `kill_kernel_bash` returns `{id,killed}`. Neither action accepts a PID.
+  Rows also carry `stoppedByUser` (a `kill` request stopped it) and `scope`:
+  `cell` (the executing cell started or awaits it), `background` (it runs, or
+  ran, on after its cell), `settling` (its result came less than 1 s ago and
+  its process group is still exiting), or `done` (it ended with its cell).
   Restoring a missing file reports `status:"ok"` with empty
   `restored`/`failed` lists and `reason:"snapshot not found"`.
 
@@ -163,11 +169,38 @@ through tasks it waits for, the runtime sends that cell one `display` event,
 tagged with the awaiting cell's id (not the command's creating cell), carrying
 `application/vnd.unharnessed.bash-status+json`:
 `{command, exitCode, duration}` plus `timeoutSeconds` when it timed out,
-`middleDropped: true` when its output dropped the middle, and `logPath`,
+`stoppedByUser: true` when a `bash_activity` `kill` ended it (reported even with
+exit 0), `middleDropped: true` when its output dropped the middle, and `logPath`,
 `logRotated` when a Command log holds that output.
 At most one per handle per cell; it never fails the cell.
 
+## Task activity
+
+`task_activity` `list` answers with `tasks`, `threads` (at most 50 rows each),
+`omitted` (rows left out), and `backgroundTasks`, `backgroundThreads` (exact
+counts). It never runs user code.
+
+- A task row has an opaque `id`, `name`, `function`, `scope`, and `cancelling`
+  (a cancel was requested and it still runs), plus `location` and `line`, the
+  innermost line of cell code it waits at, when known.
+- A thread row has `name`, `function`, and `scope`. A thread cannot be stopped.
+- `scope` is `cell` for work of the executing cell, else `background`. A task
+  is tied to its cell by its context (on Python 3.11, by whether it existed when
+  the cell started), an `asyncio.to_thread` call by its context, and any other
+  thread by whether it was running when the cell started.
+- The runtime's own tasks and threads, the cell's main task, and idle executor
+  workers are left out; a busy worker is listed with the function it runs.
+
+`cancel` asks the listed task `taskId` to stop, with the message "Cancelled by
+the user", once the event loop is free; the task may ignore it. `cancelled` is
+false when the task already ended.
+
 ## Host bridge
+
+A command that a `bash_activity` `kill` stopped sends no `bash.completed`. When
+it outlived its cell, the runtime sends `{"type":"bash.user_stopped"}` once it
+has exited, so the host can release notices that waited for it.
+
 
 `await rlm.repl.host_request(data)` ships a `host_request` event with a
 runtime-minted id and awaits the matching `host_reply`, returning its `data`

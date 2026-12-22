@@ -145,6 +145,11 @@ The model reads the full rules with `help(pi.context)`. [ADR 0009](docs/adr/0009
 
 - When a Cell prints more than `output.maxBytes` or `output.maxLines`, the result keeps the start and the end. The full output goes to a Spill file. A smaller limit, such as `16384` bytes, means the model re-reads less on later turns but may need extra Cells to read the Spill file.
 - A `bash()` command that still runs after its Cell ends is a Background command. When it finishes, the model gets a `[bash-done …]` notice, which can start a new turn. After 5 such turns in a row, notices wait for your next message.
+- `/kernel` lists what the Kernel is running, also during a Cell: `bash()` commands, asyncio tasks, and threads, grouped into the current Cell and Background work, plus the last 10 finished Background commands. The list refreshes every second.
+  - Press Enter to show a command's latest output, `k` twice to kill a command, or `c` twice to cancel a task. A task can ignore a cancel. Python can't stop a thread safely, so threads are view only.
+  - The model learns that you stopped something with its next request; this never starts a turn. If the current Cell awaits the command you kill, the Cell gets the result and continues. Looking at the list tells the model nothing.
+  - In RPC mode, `/kernel` returns the list as text. Print and JSON modes don't support it.
+- The footer counts Background work, such as `2 bash · 1 task · 1 thread`.
 - When a `bash()` command prints more than 2 MiB, the full output goes to a Command log of up to `commandLog.maxBytes`. pi-ipython deletes Command logs when the session ends.
 
 ## Configuration

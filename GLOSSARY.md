@@ -20,9 +20,21 @@ _Avoid_: Script, snippet, execution
 A `bash()` command still running after the Cell that started it has ended.
 _Avoid_: detached bash, background job, async bash
 
+**Background task**:
+An asyncio task or thread started by a Cell's code and still running after that Cell has ended.
+_Avoid_: background function, async job, Background command (that is a `bash()` command)
+
+**Background work**:
+Every Background command and Background task of the Kernel, taken together.
+_Avoid_: background jobs, activity, processes
+
 **Background-command notice**:
 The message telling the model that a Background command finished, which can start a turn while the session is idle.
 _Avoid_: bash-done message, wake-up, completion event
+
+**User-stop notice**:
+The message telling the model that the user, not a failure, stopped a piece of Background work; it never starts a turn.
+_Avoid_: kill notice, cancel message, Background-command notice (that is for a command that finished on its own)
 
 **Running-command notice**:
 The one-off message telling the model, when a run that cannot be woken later is about to end, which Background commands are still running and that it should await or kill them before answering.

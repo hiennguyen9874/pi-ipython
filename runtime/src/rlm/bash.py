@@ -54,8 +54,8 @@ _COMPLETION_NOTICE_COMMAND_CAP = 1000
 # The Command-status line's display payload, for a result an awaiting cell got that is not ok
 # or whose output dropped its middle.
 _COMMAND_STATUS_MIME = "application/vnd.unharnessed.bash-status+json"
-# A command still running after this many seconds is stopped like a panel stop,
-# so its notice wakes the model; bash(cmd, timeout=None) lifts the limit.
+# A command still running after this many seconds is stopped by the harness,
+# and its notice wakes the model; bash(cmd, timeout=None) lifts the limit.
 _DEFAULT_TIMEOUT = 600.0
 _ASYNCIO_WRAPPER_CALLBACKS = {
     ("asyncio.tasks", "gather.<locals>._done_callback"),
@@ -70,6 +70,9 @@ _live_handles: set["BashHandle"] = set()
 _activity_handles: dict[str, "BashHandle"] = {}
 _activity_order: deque[str] = deque()
 _ACTIVITY_HISTORY_CAP = 64
+# After its result, how long a command's group may take to exit before the host
+# counts it as left running (`cmd &`).
+_SETTLE_SECONDS = 1.0
 _live_lock = threading.Lock()
 _hook_installed = False
 _hook_lock = threading.Lock()
@@ -82,6 +85,30 @@ def _current_cell_completion_context() -> tuple[asyncio.Event, asyncio.Task[Any]
 
         if repl.is_active():
             return repl.current_cell_completion_context()
+    except (ImportError, RuntimeError):
+        pass
+    return None
+
+
+def _executing_cell_id() -> str | None:
+    """The cell executing right now; None from its `done` on."""
+    try:
+        from . import repl
+
+        if repl.is_active() and repl._executing is not None:
+            return repl._executing[0]
+    except (ImportError, RuntimeError):
+        pass
+    return None
+
+
+def _creating_cell_id() -> str | None:
+    """The cell whose code (or task) is running this call; None in a thread."""
+    try:
+        from . import repl
+
+        if repl.is_active():
+            return repl._current_cell.get()
     except (ImportError, RuntimeError):
         pass
     return None
@@ -363,7 +390,10 @@ class BashHandle:
         completion_context = _current_cell_completion_context()
         self._creating_cell_finished = completion_context[0] if completion_context else None
         self._creating_cell_task = completion_context[1] if completion_context else None
+        self._creating_cell_id = _creating_cell_id()
         self._awaited_by_creating_cell = False
+        # Tasks awaiting it now.
+        self._awaiters: list[asyncio.Task[Any]] = []
         # The last cell given this result's Command-status line.
         self._status_reported_cell: str | None = None
         # Awaited before any other API use: a one-shot the awaiting cell owns.
@@ -374,6 +404,13 @@ class BashHandle:
         self._killed = False
         # Stopped by the agent's own code before it ended: no completion notice.
         self._killed_by_agent = False
+        # Stopped by the user from the host's list: the host tells the model so
+        # instead of the completion notice.
+        self._killed_by_user = False
+        # That stop came before the result, so it is why the command ended.
+        self._result_stopped_by_user = False
+        # Ran on after its creating cell, fixed when it is reaped.
+        self._outlived_cell = False
         self._buffer = _command_log_buffer(self._activity_id)
         self._done = threading.Event()
         self._eof = threading.Event()
@@ -716,6 +753,9 @@ class BashHandle:
             delivered = self._reap_group()
             cell_finished = self._creating_cell_finished
             self._reaped_in_creating_cell = cell_finished is not None and not cell_finished.is_set()
+            self._outlived_cell = not self._reaped_in_creating_cell and not (
+                self._awaited_by_creating_cell and self._settling()
+            )
             self._reaped = True
             if not _IS_POSIX:
                 # Reaped: pid fallbacks are gone, so the handle may finally close.
@@ -900,6 +940,11 @@ class BashHandle:
             if self._reaped_in_creating_cell:
                 return
             await cell_finished.wait()
+            if self._killed_by_user and repl.is_active():
+                # No notice: the host already told the model, but others may
+                # have waited for this command to end.
+                await repl.host_request({"type": "bash.user_stopped"})
+                return
             if (
                 self._awaited_by_creating_cell
                 or self._result_consumed
@@ -1128,11 +1173,15 @@ class BashHandle:
         wait = self._wait_owned() if owned else self._wait()
         self._released = True
         completed = False
+        if current_task is not None:
+            self._awaiters.append(current_task)
         try:
             result = yield from wait.__await__()
             completed = True
             return result
         finally:
+            if current_task is not None:
+                self._awaiters.remove(current_task)
             if (completed or owned) and (
                 creating_cell_waited
                 or _creating_cell_waits_for(self._creating_cell_task, current_task)
@@ -1144,13 +1193,13 @@ class BashHandle:
 
     def _report_status(self, awaiter: asyncio.Task[Any] | None) -> None:
         """Send the Command-status line to the live cell that awaited a result
-        that is not ok or whose output dropped its middle, once per cell. It
-        reports; it never fails the cell."""
+        that is not ok, that the user stopped or whose output dropped its middle,
+        once per cell. It reports; it never fails the cell."""
         result = self._result
         if result is None:
             return
         dropped = self._middle_dropped
-        if result.ok and not dropped:
+        if result.ok and not dropped and not self._result_stopped_by_user:
             return
         try:
             from . import repl
@@ -1181,6 +1230,7 @@ class BashHandle:
                         "exitCode": result.exit_code,
                         "duration": result.duration,
                         **({"timeoutSeconds": self._timeout} if result.timed_out else {}),
+                        **({"stoppedByUser": True} if self._result_stopped_by_user else {}),
                         **({"middleDropped": True} if dropped else {}),
                         **({"logPath": log_path, "logRotated": log_rotated} if log_path else {}),
                     }
@@ -1188,6 +1238,33 @@ class BashHandle:
             )
         except (OSError, RuntimeError, ValueError):
             return
+
+    def _settling(self) -> bool:
+        """Its result is out and its process group is about to be reaped."""
+        result = self._result
+        return result is not None and time.monotonic() - self._started - result.duration < _SETTLE_SECONDS
+
+    def _awaited_by_live_cell(self) -> bool:
+        """Whether the cell executing now waits for this command. Called off the
+        loop thread, which may change asyncio's containers meanwhile."""
+        for _ in range(10):
+            try:
+                owner = _live_cell_owner()
+                return any(_creating_cell_waits_for(owner, awaiter) for awaiter in list(self._awaiters))
+            except RuntimeError:
+                continue
+        return False
+
+    def _scope(self) -> str:
+        """Whose the command is now: "cell" (the executing cell started or awaits
+        it), "background" (it outlived its cell), "settling" (its result is out,
+        its group is being reaped), or "done" (it ended with its cell)."""
+        if self._reaped:
+            return "background" if self._outlived_cell else "done"
+        executing = _executing_cell_id()
+        if executing is not None and (self._creating_cell_id == executing or self._awaited_by_live_cell()):
+            return "cell"
+        return "settling" if self._settling() else "background"
 
     def _is_background(self) -> bool:
         """A command the agent left running: its handle API was used before
@@ -1208,8 +1285,8 @@ def bash(command: str, timeout: float | None = _DEFAULT_TIMEOUT) -> BashHandle:
 
     A command whose process group still runs after `timeout` seconds (10 min
     by default) gets SIGTERM, then SIGKILL after 5 s; a line in its output and
-    its completion notice say so, and the notice wakes the model as for a
-    panel stop. `timeout=None` sets no limit (a server, a long build).
+    its completion notice say so, and the notice wakes the model.
+    `timeout=None` sets no limit (a server, a long build).
 
     `await bash(cmd)` is a one-shot: cancelling the await (e.g. an interrupt)
     kills the command's process group. `h = bash(cmd)` used as a background
@@ -1532,6 +1609,8 @@ def activity_request(action: str, activity_id: str | None = None, lines: int = 5
                 "exitCode": handle._result.exit_code if handle._result else None,
                 "background": handle._is_background(),
                 "killed": handle._killed,
+                "scope": handle._scope(),
+                "stoppedByUser": handle._killed_by_user,
             }
             for key, handle in handles
         ]
@@ -1565,9 +1644,14 @@ def activity_request(action: str, activity_id: str | None = None, lines: int = 5
     if action == "kill":
         if handle._reaped:
             return {"activityId": activity_id, "killed": False}
-        # The user's stop, not the agent's: the completion notice still goes out.
+        # The user's stop, not the agent's: the host tells the model, unless the
+        # executing cell awaits the command and gets its Command-status line.
+        awaited = handle._awaited_by_live_cell()
+        if not handle._done.is_set():
+            handle._result_stopped_by_user = True
+        handle._killed_by_user = True
         handle._stop()
-        return {"activityId": activity_id, "killed": True}
+        return {"activityId": activity_id, "killed": True, "awaited": awaited}
     if action == "kill_all":
         # The host's cleanup once the work they served is over (a finished
         # goal): every command still running stops, without a notice.

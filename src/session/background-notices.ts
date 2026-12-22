@@ -77,6 +77,11 @@ export class BackgroundNotices {
 			}
 			return {};
 		},
+		// The user stopped a Background command: the User-stop notice already says so, but notices may have waited for it.
+		"bash.user_stopped": async () => {
+			this.flush();
+			return {};
+		},
 		"bash.consumed": async (data) => {
 			const { pid, command } = parseIdentity(data);
 			// Pids are reused across handles: match the command too.

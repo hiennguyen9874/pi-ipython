@@ -21,7 +21,9 @@ import { hostJournalPath, reapDeadHosts } from "./kernel/orphans.ts";
 import { isOutlinePackage } from "./kernel/packages.ts";
 import { contextHintLine, extendSystemPrompt, modelCallsSection, piToolsSection } from "./prompt/system-prompt.ts";
 import { preludeNames } from "./kernel/prelude.ts";
+import { activityText, KernelView } from "./render/kernel-view.ts";
 import { BackgroundNotices, isCancelledBackgroundNotice } from "./session/background-notices.ts";
+import { BackgroundStatus } from "./session/background-status.ts";
 import { CellTags } from "./session/cell-tags.ts";
 import { COMPACTED_CELLS_TYPE, compactedCellsNotice, compactedTags } from "./session/compacted-cells.ts";
 import { addKernelSummaryNote } from "./session/kernel-summary-note.ts";
@@ -64,6 +66,7 @@ import {
 	PI_CONTEXT_USAGE_REQUEST,
 	withMeter,
 } from "./session/context-pressure.ts";
+import { commandStopMessage, taskStopMessage, type UserStopMessage } from "./session/user-stop.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME, kernelBootstrapCode, STATE_LOST_NOTICE } from "./tool/ipython-tool.ts";
 
 export { COMPACTED_CELLS_TYPE, STATE_LOST_NOTICE };
@@ -141,6 +144,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 		unannouncedStateLoss = error.message;
 		voidPendingStateNotice();
 		notices.drop();
+		backgroundStatus.stop();
 	};
 
 	/** The prelude statements of the current config. */
@@ -162,6 +166,21 @@ export default function piIpython(pi: ExtensionAPI): void {
 		notify: (message) => report(message, "info"),
 	});
 	const hostHandlers = notices.hostHandlers;
+	/** Shows the footer status. Set on session start. */
+	let showStatus = (_text: string | undefined) => {};
+	const backgroundStatus = new BackgroundStatus({
+		listActivity: () => kernel?.listActivity() ?? Promise.resolve(undefined),
+		isKernelReady: () => kernel?.isReady ?? false,
+		show: (text) => showStatus(text),
+	});
+	/** Commands and tasks the model was told the user stopped, by their Kernel's opaque ids. */
+	const userStops = new Set<string>();
+	/** Tells the model once. Never starts a turn: during a run it joins the next request, while idle the next prompt. */
+	const sendUserStop = (id: string, message: UserStopMessage) => {
+		if (userStops.has(id)) return;
+		userStops.add(id);
+		pi.sendMessage(message, { triggerTurn: false });
+	};
 
 	const getOutputLimits = () => config.output;
 	/** When the one-off Context-pressure notice may fire again. */
@@ -221,6 +240,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 			killKernel: async () => {
 				voidPendingStateNotice();
 				notices.drop();
+				backgroundStatus.stop();
 				await kernel?.shutdown();
 				kernel = undefined;
 			},
@@ -320,6 +340,40 @@ export default function piIpython(pi: ExtensionAPI): void {
 		}),
 	);
 
+	pi.registerCommand("kernel", {
+		description: "Show what the Kernel is running, and stop Background work",
+		handler: async (_args, ctx) => {
+			if (ctx.mode !== "tui" && ctx.mode !== "rpc") return report("/kernel needs the TUI or RPC mode.", "warning");
+			if (!kernel?.isReady) {
+				return ctx.ui.notify(kernel?.isRunning ? "The Kernel is still starting." : "No Kernel is running. The first Cell starts one.", "info");
+			}
+			if (ctx.mode === "rpc") {
+				const activity = await kernel.listActivity();
+				return ctx.ui.notify(activity ? activityText(activity) : "The Kernel is not answering.", activity ? "info" : "warning");
+			}
+			await ctx.ui.custom<void>((tui, theme, keybindings, done) => new KernelView(tui, theme, keybindings, {
+				list: () => kernel?.listActivity() ?? Promise.resolve(undefined),
+				isKernelReady: () => kernel?.isReady ?? false,
+				tail: (command, lines) => kernel?.tailCommand(command.id, lines) ?? Promise.resolve(undefined),
+				kill: async (command) => {
+					const { killed, awaited } = await kernel?.killCommand(command.id) ?? { killed: false, awaited: false };
+					// The Cell that awaits it gets a Command-status line instead.
+					if (killed && !awaited) sendUserStop(command.id, commandStopMessage(command));
+					return killed;
+				},
+				cancel: async (task) => {
+					const cancelled = await kernel?.cancelTask(task.id) ?? false;
+					if (cancelled) sendUserStop(task.id, taskStopMessage(task));
+					return cancelled;
+				},
+			}, () => done()));
+		},
+	});
+
+	pi.on("tool_execution_end", (event, ctx) => {
+		if (event.toolName === IPYTHON_TOOL_NAME && ctx.hasUI) void backgroundStatus.refresh();
+	});
+
 	pi.on("session_start", (event, ctx) => {
 		pendingNotices = [];
 		pendingBranchNotice = false;
@@ -340,6 +394,11 @@ export default function piIpython(pi: ExtensionAPI): void {
 			else console.error(message);
 		};
 		isIdle = () => ctx.isIdle();
+		backgroundStatus.stop();
+		showStatus = (text) => {
+			// A poll or a lost Kernel can report after pi replaced this context: a footer must not crash pi.
+			try { ctx.ui.setStatus(BACKGROUND_STATUS_KEY, text); } catch {}
+		};
 		notices.reset();
 		// Print and JSON modes exit once the prompt is done: nothing could start the turn.
 		notices.enabled = config.backgroundNotices && (ctx.mode === "tui" || ctx.mode === "rpc");
@@ -517,6 +576,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 			: KEEP_KERNEL;
 		if (choice === RESTART_KERNEL) {
 			notices.drop();
+			backgroundStatus.stop();
 			await kernel.shutdown();
 			kernel = undefined;
 			unannouncedStateLoss = undefined;
@@ -620,6 +680,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 	pi.on("session_shutdown", async () => {
 		pendingNotices = [];
 		notices.drop();
+		backgroundStatus.stop();
 		await kernel?.shutdown();
 		kernel = undefined;
 		rmSync(stateDir, { recursive: true, force: true });
@@ -630,6 +691,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 function newStateDir(): string {
 	return path.join(tmpdir(), `pi-ipython-session-${randomUUID()}`);
 }
+
+const BACKGROUND_STATUS_KEY = "pi-ipython";
 
 export const STATE_LOST_TYPE = "ipython_state_lost";
 

@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
 import { BACKGROUND_NOTICE_TYPE } from "./background-notices.ts";
+import { USER_STOP_TYPE } from "./user-stop.ts";
 import { cellTagOf } from "./cell-tags.ts";
 import { COLLAPSE_COMMIT_TYPE, COMPACTED_CELLS_TYPE, parseCellTag } from "./originals.ts";
 
@@ -20,6 +21,7 @@ export const NOTICE_LABELS: Readonly<Record<string, string>> = {
 	ipython_state: "a Python-state notice",
 	[COMPACTED_CELLS_TYPE]: "a Compacted-Cells notice",
 	ipython_state_lost: "a State-loss notice",
+	[USER_STOP_TYPE]: "a User-stop notice",
 };
 
 type AgentMessage = ProjectedSessionEntry["messages"][number];
