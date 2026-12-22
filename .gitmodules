@@ -16,3 +16,6 @@
 [submodule "references/maki"]
 	path = references/maki
 	url = https://github.com/tontinton/maki.git
+[submodule "references/billion-context"]
+	path = references/billion-context
+	url = https://github.com/ranxianglei/billion-context.git
