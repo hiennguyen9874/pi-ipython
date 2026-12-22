@@ -64,21 +64,21 @@ _Avoid_: exit line, error marker, Background-command notice (that is for unawait
 The Kernel process that ran earlier Cells is gone for any reason (crash, protocol break, user kill, user restart, new session), so the next Cell runs in a different process.
 _Avoid_: restart, reset, crash (as the umbrella term)
 
-**Pi tool**:
+**Harness tool**:
 A tool registered in the pi session other than `ipython`, which a Cell may call from Python.
-_Avoid_: host tool, extension tool
+_Avoid_: Pi tool, host tool, extension tool
 
 **Bridged call**:
-One call a Cell makes to a Pi tool, subject to pi's tool hooks and permission checks.
+One call a Cell makes to a **Harness tool**, subject to pi's tool hooks and permission checks.
 _Avoid_: nested call, host request, tool bridge call
 
 **Call contract**:
-What the model needs to know before its first call to a Pi tool: the parameters it takes, its usage guidelines, and the shape of what it returns.
+What the model needs to know before its first call to a **Harness tool**: the parameters it takes, its usage guidelines, and the shape of what it returns.
 _Avoid_: schema, signature, tool spec
 
 **Model call**:
 One request a Cell makes to a model outside the session's conversation, with no tools and no Kernel of its own: either a chat model answering a prompt (text, optionally with images) with text, or a classifier answering typed questions about given data.
-_Avoid_: sub-call, LLM call, subagent, Bridged call (that is a Pi tool's)
+_Avoid_: sub-call, LLM call, subagent, Bridged call (that is a Harness tool's)
 
 **Kernel package**:
 A third-party Python package installed for the Kernel from config (a default or a configured one). A package the model installs during a session is not a Kernel package and can be lost.
@@ -91,6 +91,14 @@ _Avoid_: skeleton, index, symbol map
 **Python state**:
 The user-defined names (variables, functions, imports) living in the Kernel's namespace between Cells.
 _Avoid_: Kernel memory, variables, notebook state
+
+**Kernel builtin**:
+A name bound in every Kernel before the first Cell for the model to call, such as `harness` or `bash`; it is not **Python state**, and only `harness` is bound again when a Cell rebinds it.
+_Avoid_: reserved name, global helper, prelude import
+
+**Builtin-rebind line**:
+The line in a **Cell** result saying that the **Cell** rebound a **Kernel builtin**, and whether it was bound again or is still reachable under `harness`.
+_Avoid_: overwrite warning, shadow notice, Command-status line (that is a `bash()` command's)
 
 **Python-state notice**:
 The message telling the model which Python state survived after a compaction.
