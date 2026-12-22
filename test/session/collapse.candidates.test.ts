@@ -40,7 +40,7 @@ async function eachInOwnPrompt(harness: Harness, ...cells: string[]): Promise<To
 
 test("the notice names spans separated by a user message as separate runs, largest saving first, and each is accepted", async () => {
 	h = await start();
-	await eachInOwnPrompt(h, printing("a", 5), printing("b", 6));
+	await eachInOwnPrompt(h, printing("a", 6), printing("b", 7));
 	const [notice] = notices(h);
 	const line = candidateLine(notice!)!;
 	const parsed = /^Spans you could collapse now, largest saving first: c2 \(~([\d,]+) tokens\), c1 \(~([\d,]+) tokens\)\.$/.exec(line);
@@ -101,9 +101,9 @@ const SEPARATE = /^Spans you could collapse now, largest saving first: c3 \(~[\d
 test("a run broken by another tool's call is listed as separate runs, never as one span", async () => {
 	h = await start();
 	h.setResponses([
-		call(printing("a", 5)),
+		call(printing("a", 6)),
 		fauxAssistantMessage(fauxToolCall("read", { path: "nowhere" }), { stopReason: "toolUse" }),
-		call(printing("b", 6)),
+		call(printing("b", 7)),
 		fauxAssistantMessage("done"),
 	]);
 	await h.session.prompt("go");
@@ -114,12 +114,12 @@ test("a run broken by another tool's call is listed as separate runs, never as o
 test("a run broken by a State-loss notice is listed as separate runs, never as one span", async () => {
 	h = await start();
 	h.setResponses([
-		call(`import os, threading\nthreading.Timer(0.2, lambda: os._exit(9)).start()\n${printing("a", 5)}`),
+		call(`import os, threading\nthreading.Timer(0.2, lambda: os._exit(9)).start()\n${printing("a", 6)}`),
 		async () => {
 			await sleep(1_000);
 			return call("1");
 		},
-		call(printing("b", 6)),
+		call(printing("b", 7)),
 		fauxAssistantMessage("done"),
 	]);
 	await h.session.prompt("go");

@@ -172,7 +172,7 @@ test("invalid inputs raise in the Cell and append no edit", async () => {
 	await run(h, bulky("x"), bulky("y"), "1");
 	await expectRejected(h, tryCollapse('"c9"', '"c2"'), "Unknown Cell tag c9: no Cell on the current branch has it");
 	await expectRejected(h, tryCollapse('"c2"', '"c1"'), "The start tag c2 comes after the end tag c1");
-	await expectRejected(h, tryCollapse('"c1"', '"c2"', "s".repeat(2001)), "The summary is 2001 characters; keep it to about 2000");
+	await expectRejected(h, tryCollapse('"c1"', '"c2"', "s".repeat(4001)), "The summary is 4001 characters; keep it to at most 4000");
 	await expectRejected(h, tryCollapse('"c1"', '"c2"', ""), "The summary is empty");
 	// c3 printed only "1": header plus summary are not clearly shorter than that span.
 	await expectRejected(h, tryCollapse('"c3"', '"c3"', "One Cell that printed 1."), /must be at most half of the span c3 as currently visible/);

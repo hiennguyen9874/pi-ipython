@@ -29,8 +29,8 @@ type AgentMessage = ProjectedSessionEntry["messages"][number];
 type AssistantContent = AssistantMessage["content"][number] | { type: "image" };
 
 export const PI_CONTEXT_COLLAPSE_REQUEST = "harness.context.collapse";
-/** About 2,000 characters, counted as JavaScript string length. */
-export const SUMMARY_MAX_CHARS = 2_000;
+/** At most 4,000 characters, counted as JavaScript string length. */
+export const SUMMARY_MAX_CHARS = 4_000;
 /** Header plus summary may take at most this share of the span's text as currently visible. */
 const MAX_VISIBLE_SHARE = 0.5;
 /**
@@ -253,7 +253,7 @@ export function checkCollapse(
 ): CheckedSpan {
 	if (summary.trim() === "") throw new CollapseError("The summary is empty: write what later turns need from the span");
 	if (summary.length > SUMMARY_MAX_CHARS) {
-		throw new CollapseError(`The summary is ${summary.length} characters; keep it to about ${SUMMARY_MAX_CHARS}`);
+		throw new CollapseError(`The summary is ${summary.length} characters; keep it to at most ${SUMMARY_MAX_CHARS}`);
 	}
 
 	const records = collapseRecords(branch, pendingRecords);

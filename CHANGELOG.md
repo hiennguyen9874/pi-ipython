@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A Collapse summary may now be up to 4,000 characters (was 2,000). The other Collapse rules are unchanged.
+
 ## [0.8.0] - 2026-12-22
 
 ### Changed (breaking)
