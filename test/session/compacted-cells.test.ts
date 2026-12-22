@@ -2,7 +2,7 @@ import { type Context, fauxAssistantMessage, fauxToolCall, type ToolResultMessag
 import { type FileEntry, SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test } from "vitest";
 import { COMPACTED_CELLS_TYPE, PYTHON_STATE_TYPE } from "../../src/index.ts";
-import { createHarness, type Harness, resultText, runTurns, writeConfigs } from "../harness.ts";
+import { createHarness, type Harness, originalText, resultText, runTurns, writeConfigs } from "../harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -14,7 +14,7 @@ const config = (contextManagement: Record<string, unknown> = {}) =>
 	(dirs: { cwd: string; agentDir: string }) => writeConfigs(dirs, { contextManagement: { enabled: true, ...contextManagement } });
 
 /** A Cell's output without its Cell tag line. */
-const untagged = (result: ToolResultMessage) => resultText(result).replace(/^\[c\d+\]\n?/, "");
+const untagged = (result: ToolResultMessage) => resultText(result).replace(/^<cell id="c\d+"\/>\n?/, "");
 
 /** `/compact`, with the faux model writing the summary. Keeps almost nothing, so small sessions compact. */
 async function compact(harness: Harness, keepRecentTokens = 1): Promise<void> {
@@ -45,16 +45,16 @@ const noticeEntries = (harness: Harness) => harness.session.sessionManager.getBr
 
 /** The Cell tags of the ipython results on the active branch, in order. */
 const branchTags = (harness: Harness) => harness.session.sessionManager.getBranch().flatMap((e) =>
-	e.type === "message" && e.message.role === "toolResult" ? [Number(/^\[c(\d+)\]/.exec(resultText(e.message))?.[1])] : []);
+	e.type === "message" && e.message.role === "toolResult" ? [Number(/^<cell id="c(\d+)"\/>/.exec(resultText(e.message))?.[1])] : []);
 
 /** The Cell tags of the ipython results a request carries, in order. */
 const seenTags = (seen: string) => (JSON.parse(seen) as { role: string; content: unknown }[]).flatMap((m) =>
-	m.role === "toolResult" ? [Number(/^\[c(\d+)\]/.exec(JSON.stringify(m.content).replace(/^\[\{"type":"text","text":"/, ""))?.[1])] : []);
+	m.role === "toolResult" ? [Number(/^<cell id=\\"c(\d+)\\"\/>/.exec(JSON.stringify(m.content).replace(/^\[\{"type":"text","text":"/, ""))?.[1])] : []);
 
 const notice = (named: string, first: string) =>
-	`[compacted-cells]\n\nCompaction summarized your Cells ${named}. Their originals stay in the session: \`await pi.context.original("${first}")\` returns one's code and result.`;
+	`<compacted-cells>\nCompaction summarized your Cells ${named}. Their originals stay in the session: \`await pi.context.original("${first}")\` returns one's code and result.\n</compacted-cells>`;
 const singleNotice = (tag: string) =>
-	`[compacted-cells]\n\nCompaction summarized your Cell ${tag}. Its original stays in the session: \`await pi.context.original("${tag}")\` returns its code and result.`;
+	`<compacted-cells>\nCompaction summarized your Cell ${tag}. Its original stays in the session: \`await pi.context.original("${tag}")\` returns its code and result.\n</compacted-cells>`;
 
 test("after /compact the next request names exactly the summarized tags, with other branches' Cells as gaps, and original() reads one back", async () => {
 	h = await createHarness({ setup: config() });
@@ -71,10 +71,10 @@ test("after /compact the next request names exactly the summarized tags, with ot
 	await compact(h, 10);
 	const { result, seen } = await runCellSeeing(h, "print(await pi.context.original('c5'))");
 	expect(seenTags(seen)).toEqual([7]);
-	expect(seen.match(/\[compacted-cells\]/g)).toHaveLength(1);
+	expect(seen.match(/<compacted-cells>/g)).toHaveLength(1);
 	expect(noticeEntries(h)).toEqual([notice("c1-c2, c5-c6", "c1")]);
 	expect(JSON.stringify(JSON.parse(seen).at(-2))).toContain(JSON.stringify(notice("c1-c2, c5-c6", "c1")).slice(1, -1));
-	expect(untagged(result)).toBe("[c5 original code]\nprint('five')\n[c5 original result]\nfive");
+	expect(untagged(result)).toBe(originalText(5, "print('five')", "five"));
 });
 
 test("a long tag list names only its ends and the count", async () => {
@@ -98,7 +98,7 @@ test("a long tag list names only its ends and the count", async () => {
 	expect(content).toBe(notice("c1 … c299 (150 Cells)", "c1"));
 	expect(content!.length).toBeLessThan(500);
 	const [read] = await h.runCells("print(await pi.context.original('c151'))");
-	expect(untagged(read!)).toBe("[c151 original code]\n151\n[c151 original result]\n151");
+	expect(untagged(read!)).toBe(originalText(151, "151", "151"));
 });
 
 test.each(["threshold", "overflow"] as const)("%s compaction during a run sends it too, after the Python-state notice, and later requests keep both in place", async (reason) => {
@@ -128,14 +128,14 @@ test.each(["threshold", "overflow"] as const)("%s compaction during a run sends 
 	]);
 	await h.session.prompt("continue");
 	expect(reasons).toContain(reason);
-	expect(seen.match(/\[compacted-cells\]/g)).toHaveLength(1);
+	expect(seen.match(/<compacted-cells>/g)).toHaveLength(1);
 	expect(seen).toContain("Compaction summarized your Cell c1.");
-	expect(seen.indexOf("[python-state]")).toBeGreaterThan(0);
-	expect(seen.indexOf("[python-state]")).toBeLessThan(seen.indexOf("[compacted-cells]"));
+	expect(seen.indexOf("<python-state>")).toBeGreaterThan(0);
+	expect(seen.indexOf("<python-state>")).toBeLessThan(seen.indexOf("<compacted-cells>"));
 	expect(noticeEntries(h)).toHaveLength(1);
 
 	const { seen: later } = await runCellSeeing(h, "a + 1");
-	expect(later.match(/\[compacted-cells\]/g)).toHaveLength(1);
+	expect(later.match(/<compacted-cells>/g)).toHaveLength(1);
 	// pi persisted both notices after the turn; later requests keep them where the model first saw them (ADR 0006).
 	// As sent, without timestamps; the system prompt names each harness's own cwd.
 	const sent = (json: string) => (JSON.parse(json) as { role: string }[]).filter((m) => m.role !== "system")
@@ -159,7 +159,7 @@ test("sent with no running Kernel; with a running one the Python-state notice is
 	expect(h.session.sessionManager.getBranch().some((e) => e.type === "custom_message" && e.customType === PYTHON_STATE_TYPE)).toBe(false);
 	const { seen: delivered } = await runCellSeeing(h, "1");
 	expect(delivered).toContain(JSON.stringify(singleNotice("c1")).slice(1, -1));
-	expect(delivered).not.toContain("[python-state]");
+	expect(delivered).not.toContain("<python-state>");
 	await h.dispose();
 
 	const stateNotice = async (setup: ReturnType<typeof config>) => {
@@ -187,7 +187,7 @@ test("not sent with the feature off, with collapse off, or when the compaction s
 		await h.runCells("a = 1", "b = 2");
 		await compact(h);
 		const { seen } = await runCellSeeing(h, "1");
-		expect(seen).not.toContain("[compacted-cells]");
+		expect(seen).not.toContain("<compacted-cells>");
 		expect(h.session.sessionManager.getEntries().some((e) => e.type === "custom_message" && e.customType === COMPACTED_CELLS_TYPE)).toBe(false);
 		await h.dispose();
 		h = undefined;
@@ -245,7 +245,7 @@ test("original() keeps working after collapse is turned off while the branch car
 	await h.dispose();
 	h = await createHarness({ setup: config({ collapse: false }), entries: saved, sessionStartEvent: { type: "session_start", reason: "resume" } });
 	const [read] = await h.runCells("print(await pi.context.original('c1'))");
-	expect(resultText(read!)).toBe("[c1 original code]\nprint('one')\n[c1 original result]\none");
+	expect(resultText(read!)).toBe(originalText(1, "print('one')", "one"));
 });
 
 test("compactions in consecutive turns: a notice whose anchor the second summarized follows its summary, and new notices follow the last message", async () => {
@@ -264,7 +264,7 @@ test("compactions in consecutive turns: a notice whose anchor the second summari
 		// After the first compaction, its notices follow c2's result. The second compaction keeps exactly this turn and
 		// those notices, which pi stores after it: it summarizes their anchor but not them.
 		(context: Context) => {
-			const notices = context.messages.filter((m) => /\[(python-state|compacted-cells)\]/.test(textOf(m)));
+			const notices = context.messages.filter((m) => /<(python-state|compacted-cells)>/.test(textOf(m)));
 			const chars = (m: Context["messages"][number]) => typeof m.content === "string"
 				? m.content.length
 				: (m.content as { type: string; text?: string }[]).reduce((sum, b) => sum + (b.text?.length ?? 0), 0);
@@ -289,9 +289,9 @@ test("compactions in consecutive turns: a notice whose anchor the second summari
 
 	const shown = seen.filter((m) => m.role !== "system").map((m) => {
 		const text = textOf(m);
-		if (text.includes("[python-state]")) return "state";
-		if (text.includes("[compacted-cells]")) return /Cells? (c\d+(?:-c\d+)?)/.exec(text)![1]!;
-		if (m.role === "toolResult") return `result ${/\[c(\d+)\]/.exec(text)?.[1]}`;
+		if (text.includes("<python-state>")) return "state";
+		if (text.includes("<compacted-cells>")) return /Cells? (c\d+(?:-c\d+)?)/.exec(text)![1]!;
+		if (m.role === "toolResult") return `result ${/<cell id=\\"c(\d+)\\"\/>/.exec(text)?.[1]}`;
 		return text.includes("Summary.") ? "summary" : m.role;
 	});
 	// The first compaction's notices (state, c1) followed c2's result, which the second summarized: they follow its

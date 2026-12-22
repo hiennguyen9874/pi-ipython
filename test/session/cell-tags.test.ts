@@ -16,7 +16,7 @@ const config = (extra: Record<string, unknown> = {}, contextManagement: Record<s
 	(dirs: { cwd: string; agentDir: string }) => writeConfigs(dirs, { contextManagement, ...extra });
 
 /** The Cell tag numbers the results start with, in order; NaN for a result without one. */
-const tags = (results: ToolResultMessage[]) => results.map((r) => Number(/^\[c(\d+)\]\n/.exec(resultText(r))?.[1]));
+const tags = (results: ToolResultMessage[]) => results.map((r) => Number(/^<cell id="c(\d+)"\/>\n/.exec(resultText(r))?.[1]));
 
 /** The ipython results the provider receives on the next request. */
 async function seenResults(harness: Harness): Promise<ToolResultMessage[]> {
@@ -39,25 +39,25 @@ test("with Collapse on, every kind of Cell result starts with a Cell tag, and ta
 		ui: { confirm: async () => approve },
 	});
 	const [ok, failed] = await h.runCells("40 + 2", "raise ValueError('boom')");
-	expect(resultText(ok!)).toBe("[c1]\n42");
+	expect(resultText(ok!)).toBe('<cell id="c1"/>\n42');
 	expect(failed!.isError).toBe(true);
-	expect(resultText(failed!)).toMatch(/^\[c2\]\nTraceback[\s\S]*ValueError: boom/);
+	expect(resultText(failed!)).toMatch(/^<cell id="c2"\/>\nTraceback[\s\S]*ValueError: boom/);
 
 	approve = false;
 	const [rejected] = await h.runCells("1");
 	expect(rejected!.isError).toBe(true);
-	expect(resultText(rejected!)).toBe("[c3]\nCell rejected by user: it did not run.");
+	expect(resultText(rejected!)).toBe('<cell id="c3"/>\nCell rejected by user: it did not run.');
 
 	approve = true;
 	await h.runCells(DIE_SOON);
 	await sleep(1_000);
 	const [lost] = await h.runCells("1");
 	expect(lost!.isError).toBe(true);
-	expect(resultText(lost!).startsWith(`[c5]\n${STATE_LOST_NOTICE}`)).toBe(true);
+	expect(resultText(lost!).startsWith(`<cell id="c5"/>\n${STATE_LOST_NOTICE}`)).toBe(true);
 
 	// After the Kernel replacement, numbering goes on.
 	const [fresh] = await h.runCells("globals().get('x', 'state gone')");
-	expect(resultText(fresh!)).toBe("[c6]\n'state gone'");
+	expect(resultText(fresh!)).toBe(`<cell id="c6"/>\n'state gone'`);
 
 	expect(tags(await seenResults(h))).toEqual([1, 2, 3, 4, 5, 6]);
 });
@@ -68,7 +68,7 @@ test.skipIf(process.platform === "win32")("an aborted Cell's result starts with 
 	await h.runCells("1");
 	const started = join(h.cwd, "started");
 	const aborted = await runAndAbort(h, `open(${JSON.stringify(started)}, "w").close()\nwhile True:\n    pass`, started);
-	expect(resultText(aborted)).toMatch(/^\[c2\]\n[\s\S]*\[Cell aborted\]/);
+	expect(resultText(aborted)).toMatch(/^<cell id="c2"\/>\n[\s\S]*\[Cell aborted\]/);
 	const seen = await seenResults(h);
 	expect(tags(seen)).toEqual([1, 2]);
 	expect(resultText(seen[1]!)).toMatch(/\[Cell aborted\]/);
@@ -93,8 +93,8 @@ test("results pi makes without running the Cell start with a Cell tag too", asyn
 	const seen = await seenResults(h);
 	expect(tags(seen)).toEqual([1, 2, 3]);
 	expect(seen[0]!.isError).toBe(true);
-	expect(resultText(seen[1]!)).toBe("[c2]\nblocked by policy");
-	expect(resultText(seen[2]!)).toBe("[c3]\n1");
+	expect(resultText(seen[1]!)).toBe('<cell id="c2"/>\nblocked by policy');
+	expect(resultText(seen[2]!)).toBe('<cell id="c3"/>\n1');
 });
 
 /** The tag numbers in the details of the session's ipython results, in file order. */
@@ -133,13 +133,13 @@ test("after branch navigation, new Cells get tags no other branch uses", async (
 
 test("text that looks like a Cell tag does not count: only tags pi-ipython stored do", async () => {
 	h = await createHarness({ setup: config({}, { enabled: false }) });
-	await h.runCells("print('[c9007199254740992]')", "print('[c99]')");
+	await h.runCells(`print('<cell id="c9007199254740992"/>')`, `print('<cell id="c99"/>')`);
 	const entries = h.fileEntries();
 	await h.dispose();
 
 	h = await createHarness({ setup: config(), entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
-	const [result] = await h.runCells("print('[c7]')");
-	expect(resultText(result!)).toBe("[c1]\n[c7]");
+	const [result] = await h.runCells(`print('<cell id="c7"/>')`);
+	expect(resultText(result!)).toBe('<cell id="c1"/>\n<cell id="c7"/>');
 	expect(tags(await h.runCells("2"))).toEqual([2]);
 });
 
@@ -154,7 +154,7 @@ test("with the feature off, or with collapse off, Cell results are byte-identica
 		return seen.map(({ content, isError }) => JSON.stringify({ content, isError }));
 	};
 	const baseline = await run();
-	expect(baseline.join("")).not.toContain("[c1]");
+	expect(baseline.join("")).not.toContain('<cell id="c1"/>');
 	expect(await run(config({}, { enabled: false, collapse: true }))).toEqual(baseline);
 	expect(await run(config({}, { enabled: true, collapse: false }))).toEqual(baseline);
 });

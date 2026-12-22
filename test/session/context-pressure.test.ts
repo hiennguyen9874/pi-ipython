@@ -25,7 +25,7 @@ const enabled = (contextManagement: Record<string, unknown> = {}) => (dirs: { cw
 	writeConfigs(dirs, { contextManagement: { enabled: true, ...contextManagement } });
 
 /** A Cell's output without the Cell tag it starts with while Collapse is on, or the per-Cell meter line it may end with. */
-const untagged = (result: ToolResultMessage) => resultText(result).replace(/^\[c\d+\]\n/, "").replace(/\n\[context ~[^\]\n]*\]$/, "");
+const untagged = (result: ToolResultMessage) => resultText(result).replace(/^<cell id="c\d+"\/>\n/, "").replace(/\n\[context ~[^\]\n]*\]$/, "");
 
 interface Request {
 	system: string;
@@ -68,7 +68,7 @@ const digest = (requests: Request[]) => requests.map((r) => createHash("sha1").u
 const notices = (harness: Harness): SessionEntry[] =>
 	harness.session.sessionManager.getBranch().filter((e) => e.type === "custom_message" && e.customType === CONTEXT_PRESSURE_TYPE);
 const compactions = (harness: Harness) => harness.session.sessionManager.getBranch().filter((e) => e.type === "compaction");
-const NOTICE = "[context-pressure]";
+const NOTICE = "<context-pressure>";
 
 /** Each notice reached the provider before pi compacted the context it was appended to. */
 function expectDeliveredBeforeCompaction(harness: Harness, requests: Request[]): void {
@@ -222,10 +222,9 @@ test("the notice does not fire when the count is at or above pi's compaction tri
 
 test("a notice that would itself push the context past the compaction trigger is held back", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
-	// Turn-end estimates run about 1,830, 2,345, 2,860: the second is over the count and under the trigger,
-	// 2,600, but not by the notice's own size. The trigger sits mid-band (about 2,510 to 2,680 passes) so
-	// small prompt changes do not move the test.
-	autoCompact(h, WINDOW - 2600);
+	// The second turn-end estimate is over the count and under the trigger, 2,660, but not by the notice's own
+	// size. The trigger sits mid-band (about 2,610 to 2,710 passes) so small prompt changes do not move the test.
+	autoCompact(h, WINDOW - 2660);
 	const requests = play(h, Array.from({ length: 5 }, () => bulky(500)));
 	await h.session.prompt("go");
 	expect(compactions(h).length).toBeGreaterThan(0);
@@ -417,7 +416,7 @@ test("with collapse off, the hint line names only usage() and the notice runs al
 	expect(requests[0]!.description).not.toMatch(/collapse/i);
 	const notice = notices(h);
 	expect(notice).toHaveLength(1);
-	expect((notice[0] as { content: string }).content).not.toMatch(/collapse|original\(|\[c\d/i);
+	expect((notice[0] as { content: string }).content).not.toMatch(/collapse|original\(|\bc\d/i);
 	expect((notice[0] as { content: string }).content).not.toContain(CACHE_COST);
 	expect(requests.some((r) => r.messages.includes(NOTICE))).toBe(true);
 });

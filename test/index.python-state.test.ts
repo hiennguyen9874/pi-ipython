@@ -56,7 +56,7 @@ test("after /compact, the next context lists the live Python names", async () =>
 
 	await compact(h);
 	const { result, seen } = await runCellSeeing(h, "a + 1");
-	expect(seen).toContain("[python-state]");
+	expect(seen).toContain("<python-state>");
 	expect(seen).toContain("Your Python kernel persisted through compaction");
 	expect(seen).toContain("These names are still defined: a, b, base64, outline.");
 	expect(resultText(result)).toBe("2");
@@ -104,7 +104,7 @@ test("no Python-state notice when the Kernel was never started", async () => {
 	await compact(h);
 	expect(noticeEntries(h)).toEqual([]);
 	const { seen } = await runCellSeeing(h, "1");
-	expect(seen).not.toContain("[python-state]");
+	expect(seen).not.toContain("<python-state>");
 });
 
 test("no Python-state notice after the Kernel was shut down", async () => {
@@ -183,11 +183,11 @@ test.each(["threshold", "overflow"] as const)("%s compaction during a run reache
 	await h.session.prompt("continue");
 	expect(reasons).toContain(reason);
 	expect(seen).toContain(reason === "threshold" ? "These names are still defined: a, b." : "These names are still defined: a.");
-	expect(seen.match(/\[python-state\]/g)).toHaveLength(1);
+	expect(seen.match(/<python-state>/g)).toHaveLength(1);
 	expect(requests).toBe(2);
 	expect(noticeEntries(h)).toHaveLength(1);
 	const { seen: later } = await runCellSeeing(h, "a + 1");
-	expect(later.match(/\[python-state\]/g)).toHaveLength(1);
+	expect(later.match(/<python-state>/g)).toHaveLength(1);
 	// pi persisted the notice after the turn; later requests keep it where the model first saw it (ADR 0006).
 	expect(extendsRequest(later, seen)).toBe(true);
 });
@@ -303,14 +303,14 @@ test("a Kernel that dies after compaction during a run leaves the State-loss not
 	await h.session.prompt("continue");
 	expect(seen).toContain("ipython_state_lost");
 	// The notice the model already saw stays (ADR 0006), and the State-loss notice after it corrects it.
-	expect(seen.match(/\[python-state\]/g)).toHaveLength(1);
+	expect(seen.match(/<python-state>/g)).toHaveLength(1);
 	expect(JSON.parse(carried).slice(-3)).toEqual([
 		expect.objectContaining({ role: "user", content: "First note." }),
 		expect.objectContaining({ role: "user", content: "Second note." }),
-		expect.objectContaining({ content: [expect.objectContaining({ text: expect.stringContaining("[python-state]") })] }),
+		expect.objectContaining({ content: [expect.objectContaining({ text: expect.stringContaining("<python-state>") })] }),
 	]);
-	expect(seen.indexOf("[python-state]")).toBeLessThan(seen.lastIndexOf("ipython_state_lost"));
-	expect(seen.indexOf("Third note.")).toBeGreaterThan(seen.indexOf("[python-state]"));
+	expect(seen.indexOf("<python-state>")).toBeLessThan(seen.lastIndexOf("ipython_state_lost"));
+	expect(seen.indexOf("Third note.")).toBeGreaterThan(seen.indexOf("<python-state>"));
 	expect(extendsRequest(seen, carried)).toBe(true);
 	expect(noticeEntries(h)).toHaveLength(1);
 });
@@ -351,11 +351,11 @@ test("a notice no request carried is dropped when its Kernel dies first", async 
 	h.setResponses([reply, reply, reply, reply, reply, reply]);
 	await h.session.prompt("continue");
 	expect(seen).toHaveLength(3);
-	expect(seen[1]).not.toContain("[python-state]");
-	expect(seen[2]).not.toContain("[python-state]");
+	expect(seen[1]).not.toContain("<python-state>");
+	expect(seen[2]).not.toContain("<python-state>");
 	expect(seen[2]).toContain("ipython_state_lost");
 	const { seen: later } = await runCellSeeing(h, "1");
-	expect(later).not.toContain("[python-state]");
+	expect(later).not.toContain("<python-state>");
 });
 
 test.each([50, 51])("notice caps the count with %i eligible names", async (count) => {

@@ -14,7 +14,7 @@ const config = (contextManagement: Record<string, unknown> = {}) =>
 const harness = (options: HarnessOptions = {}) => createHarness({ setup: config(), ...options });
 
 /** A Cell's output without its Cell tag line. */
-const untagged = (result: ToolResultMessage) => resultText(result).replace(/^\[c\d+\]\n?/, "");
+const untagged = (result: ToolResultMessage) => resultText(result).replace(/^<cell id="c\d+"\/>\n?/, "");
 
 /** A Cell that prints 20,000 characters (about 5,000 tokens), so collapsing its turn saves more than the 4,000-token minimum. */
 const bulky = (label: string) => `print(${JSON.stringify(label)} * 20000)`;
@@ -69,17 +69,18 @@ test("list() returns one bounded row per visible Cell and per visible Collapsed 
 		["c1-c2", "c1", "c2", true], ["c3", "c3", "c3", false], ["c4", "c4", "c4", false],
 		["c5", "c5", "c5", false], ["c6", "c6", "c6", false],
 	]);
-	expect(after[0]!.preview).toBe("[collapsed c1-c2] Printed x and y lines; a = 1.");
+	expect(after[0]!.preview).toBe("Printed x and y lines; a = 1.");
 	expect(after[0]!.chars).toBeLessThan(500);
 
 	// A nested Collapse whose start falls inside the earlier span widens to it and flattens into one row.
-	const [nested] = (await run(h, collapse("c2", "c3", "x, y and z lines; a = 1."))).results;
+	const [nested] = (await run(h, collapse("c2", "c3", "x, y and z lines </collapsed>; a = 1."))).results;
 	expect(untagged(nested!)).toContain("Collapse of c1-c3 staged");
 	const flattened = await list(h);
 	expect(flattened.map((r) => [r.tag, r.collapsed])).toEqual([
 		["c1-c3", true], ["c4", false], ["c5", false], ["c6", false], ["c7", false], ["c8", false],
 	]);
-	expect(flattened[0]!.preview).toBe("[collapsed c1-c3] x, y and z lines; a = 1.");
+	// A closing tag in the summary is escaped, so it cannot end the Collapse early.
+	expect(flattened[0]!.preview).toBe("x, y and z lines <\\/collapsed>; a = 1.");
 });
 
 test("the list and each preview stay bounded on a long session of parallel Cells, with code and result paired", async () => {

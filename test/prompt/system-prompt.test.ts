@@ -140,7 +140,7 @@ const PARALLEL_RULES = [
 	"\n- While independent work remains, keep `h`, do that work, and `await h` in a later Cell.\n",
 ];
 const WAIT_RULE = "\n- When the task needs a command's result, `r = await h` and check `r.ok` before relying on it.";
-const NOTICE_BRANCH = " If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.\n";
+const NOTICE_BRANCH = " If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `<bash-done …>` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.\n";
 
 describe.each([true, false])("with parallelWorkPrompt %s", (parallel) => {
 	test.each([false, true])("and backgroundNotices %s, the waiting decision is in the shell rules once, after any parallel-work rules", async (notices) => {

@@ -5,6 +5,7 @@
 
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { cellTagOf } from "./cell-tags.ts";
+import { element, LEADING_CELL_TAG } from "./harness-markup.ts";
 
 export const PI_CONTEXT_ORIGINAL_REQUEST = "pi.context.original";
 export const COLLAPSE_OFF_ERROR = "Collapse is turned off (contextManagement.collapse: false)";
@@ -18,12 +19,12 @@ export const COLLAPSE_COMMIT_TYPE = "ipython_collapse";
 /** Custom type of the Compacted-Cells notice (sent by compacted-cells.ts). */
 export const COMPACTED_CELLS_TYPE = "ipython_compacted_cells";
 
-/** The Cell tag number a request names: `12`, `"c12"` or `"[c12]"`; undefined for anything else. */
+/** The Cell tag number a request names: `12`, `"c12"`, `"[c12]"` or `'<cell id="c12"/>'`; undefined for anything else. */
 export function parseCellTag(tag: unknown): number | undefined {
 	if (typeof tag === "number") return Number.isSafeInteger(tag) && tag > 0 ? tag : undefined;
 	if (typeof tag !== "string") return undefined;
-	const match = /^\s*(?:c([1-9]\d*)|\[c([1-9]\d*)\])\s*$/.exec(tag);
-	const n = match ? Number(match[1] ?? match[2]) : NaN;
+	const match = /^\s*(?:c([1-9]\d*)|\[c([1-9]\d*)\]|<cell\s+id="c([1-9]\d*)"\s*\/?>)\s*$/.exec(tag);
+	const n = match ? Number(match[1] ?? match[2] ?? match[3]) : NaN;
 	return Number.isSafeInteger(n) ? n : undefined;
 }
 
@@ -55,18 +56,14 @@ export function readOriginal(branch: readonly SessionEntry[], n: number, toolNam
 		code = typeof args?.code === "string" ? args.code : `(no code; arguments ${JSON.stringify(call.arguments ?? null)})`;
 	}
 
-	const tagLine = `[${label}]`;
 	const blocks = result.content.map((block, i) => {
 		if (block.type === "image") return `[image ${block.mimeType}: not re-sent]`;
-		// The stored text starts with the Cell tag line; the heading below names the tag instead.
-		if (i === 0 && block.text.startsWith(`${tagLine}\n`)) return block.text.slice(tagLine.length + 1);
-		return i === 0 && block.text === tagLine ? "" : block.text;
+		// The stored text starts with the Cell tag line (`[c12]` in older sessions); the elements below name the tag instead.
+		return i === 0 ? block.text.replace(LEADING_CELL_TAG, "") : block.text;
 	});
 	const text = blocks.filter((block, i) => block !== "" || i > 0).join("\n");
 	return [
-		`[${label} original code]`,
-		code ?? "(code not found on the current branch)",
-		`[${label} original result${result.isError ? " (error)" : ""}]`,
-		text === "" ? "(no output)" : text,
+		element("cell", { id: label, part: "code" }, code ?? "(code not found on the current branch)"),
+		element("cell", { id: label, part: "result", error: result.isError }, text === "" ? "(no output)" : text),
 	].join("\n");
 }

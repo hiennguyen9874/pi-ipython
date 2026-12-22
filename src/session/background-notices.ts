@@ -8,6 +8,7 @@
 
 import type { BeforeAgentStartEvent } from "@earendil-works/pi-coding-agent";
 import type { HostRequestHandler } from "../kernel/client.ts";
+import { element } from "./harness-markup.ts";
 
 export const BACKGROUND_NOTICE_TYPE = "ipython_bash_done";
 /** How long a notice may wait for the commands still running beside it, so they wake the model once. */
@@ -201,7 +202,7 @@ export class BackgroundNotices {
 function noticeMessage(notices: Notice[]): NoticeMessage {
 	return {
 		customType: BACKGROUND_NOTICE_TYPE,
-		content: `${notices.map(noticeText).join("\n\n")}\n${HANDLE_LINE}`,
+		content: notices.map(noticeText).join("\n\n"),
 		display: true,
 		details: { notices: notices.map(({ receivedAt: _, ...notice }) => notice) },
 	};
@@ -212,7 +213,7 @@ function noticeText({ pid, command, exitCode, timeoutSeconds, logPath, logRotate
 	const log = logPath === undefined ? "" : logRotated
 		? `\n\nLatest output: ${logPath}.1 and ${logPath}`
 		: `\n\nFull output: ${logPath}`;
-	return `[bash-done pid:${pid} exit:${exitCode}]\n\nCommand: ${JSON.stringify(command)}${killed}${log}`;
+	return element("bash-done", { pid, exit: exitCode }, `Command: ${JSON.stringify(command)}${killed}${log}\n${HANDLE_LINE}`);
 }
 
 function parseIdentity(data: Record<string, unknown>): { pid: number; command: string } {

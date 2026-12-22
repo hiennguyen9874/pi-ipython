@@ -26,6 +26,7 @@ import { BackgroundNotices, isCancelledBackgroundNotice } from "./session/backgr
 import { BackgroundStatus } from "./session/background-status.ts";
 import { CellTags } from "./session/cell-tags.ts";
 import { COMPACTED_CELLS_TYPE, compactedCellsNotice, compactedTags } from "./session/compacted-cells.ts";
+import { element } from "./session/harness-markup.ts";
 import { addKernelSummaryNote } from "./session/kernel-summary-note.ts";
 import {
 	anchorAfter,
@@ -709,7 +710,13 @@ const STATE_NOTICE_MAX_CHARS = 2_000;
 
 /** The Python-state notice; `names` is null when the listing failed. */
 function pythonStateNotice(names: string[] | null): string {
-	const base = "[python-state]\n\nYour Python kernel persisted through compaction; its remaining variables, imports, and helpers are still available.";
+	return element("python-state", {}, pythonStateText(names));
+}
+
+/** The Python-state notice's text inside its element, within the notice's character limit. */
+function pythonStateText(names: string[] | null): string {
+	const maxChars = STATE_NOTICE_MAX_CHARS - element("python-state", {}, "").length;
+	const base = "Your Python kernel persisted through compaction; its remaining variables, imports, and helpers are still available.";
 	if (names === null) return `${base} Could not list Python names; inspect \`globals()\`.`;
 
 	const filtered = " Private and bootstrap names are not listed.";
@@ -723,7 +730,7 @@ function pythonStateNotice(names: string[] | null): string {
 		const rendered = /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : JSON.stringify(name);
 		const candidate = [...listed, rendered];
 		const text = `${base}${filtered} These names are still defined: ${candidate.join(", ")}.${omittedText(names.length - candidate.length)}`;
-		if (text.length > STATE_NOTICE_MAX_CHARS) break;
+		if (text.length > maxChars) break;
 		listed.push(rendered);
 	}
 	const detail = listed.length > 0 ? ` These names are still defined: ${listed.join(", ")}.` : "";

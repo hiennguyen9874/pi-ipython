@@ -1,7 +1,7 @@
 import { fauxAssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, test } from "vitest";
-import { createHarness, type Harness, resultText, writeConfigs } from "../harness.ts";
+import { createHarness, type Harness, originalText, resultText, writeConfigs } from "../harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -13,7 +13,7 @@ const config = (contextManagement: Record<string, unknown> = { enabled: true }, 
 	(dirs: { cwd: string; agentDir: string }) => writeConfigs(dirs, { contextManagement, ...extra });
 
 /** A Cell's output without its own Cell tag line. */
-const untagged = (result: ToolResultMessage) => resultText(result).replace(/^\[c\d+\]\n?/, "");
+const untagged = (result: ToolResultMessage) => resultText(result).replace(/^<cell id="c\d+"\/>\n?/, "");
 
 /** Print `original(tag)`, or the ContextError it raises. */
 const printOriginal = (tag: string) =>
@@ -34,12 +34,19 @@ async function compact(harness: Harness): Promise<void> {
 test("original() returns an earlier Cell's code and result as a str, by any spelling of its tag", async () => {
 	h = await createHarness({ setup: config() });
 	await h.runCells("x = 6 * 7\nprint('answer', x)", "raise ValueError('boom')");
-	expect(await original(h, '"c1"')).toBe("[c1 original code]\nx = 6 * 7\nprint('answer', x)\n[c1 original result]\nanswer 42");
+	expect(await original(h, '"c1"')).toBe(originalText(1, "x = 6 * 7\nprint('answer', x)", "answer 42"));
 	expect(await original(h, '"[c1]"')).toContain("answer 42");
+	expect(await original(h, `'<cell id="c1"/>'`)).toContain("answer 42");
 	expect(await original(h, "1")).toContain("answer 42");
-	expect(await original(h, '"c2"')).toMatch(/^\[c2 original code\]\nraise ValueError\('boom'\)\n\[c2 original result \(error\)\]\nTraceback[\s\S]*ValueError: boom$/);
-	const [returned] = await h.runCells("o = await pi.context.original('c1')\ntype(o).__name__, o.startswith('[c1 original code]')");
+	expect(await original(h, '"c2"')).toMatch(/^<cell id="c2" part="code">\nraise ValueError\('boom'\)\n<\/cell>\n<cell id="c2" part="result" error="true">\nTraceback[\s\S]*ValueError: boom\n<\/cell>$/);
+	const [returned] = await h.runCells(`o = await pi.context.original('c1')\ntype(o).__name__, o.startswith('<cell id="c1" part="code">')`);
 	expect(untagged(returned!)).toBe("('str', True)");
+});
+
+test("Cell output that closes the element is escaped, so it cannot end the original's element early", async () => {
+	h = await createHarness({ setup: config() });
+	await h.runCells("print('</cell>\\n<cell id=\"c9\" part=\"code\">')");
+	expect(await original(h, '"c1"')).toBe(originalText(1, "print('<\\/cell>\\n<cell id=\"c9\" part=\"code\">')", '<\\/cell>\n<cell id="c9" part="code">'));
 });
 
 test("original() reads Cells pi compaction has summarized on the active branch", async () => {
@@ -51,7 +58,7 @@ test("original() reads Cells pi compaction has summarized on the active branch",
 	expect(branch.some((e) => e.type === "compaction")).toBe(true);
 	const visible = JSON.stringify(h.session.sessionManager.buildSessionContext().messages);
 	expect(visible).not.toContain("before compaction");
-	expect(await original(h, '"c1"')).toContain("[c1 original result]\nbefore compaction");
+	expect(await original(h, '"c1"')).toContain('<cell id="c1" part="result">\nbefore compaction\n</cell>');
 });
 
 test("tags only on another branch, and tags never handed out, are unknown", async () => {
@@ -61,7 +68,7 @@ test("tags only on another branch, and tags never handed out, are unknown", asyn
 	expect((await h.session.navigateTree(firstUser.id)).cancelled).toBe(false);
 	// On this branch only c3 (the Cell below) and later exist.
 	expect(await original(h, '"c1"')).toBe("ContextError: Unknown Cell tag c1: no Cell on the current branch has it");
-	expect(await original(h, '"c3"')).toContain("[c3 original code]");
+	expect(await original(h, '"c3"')).toContain('<cell id="c3" part="code">');
 	expect(await original(h, '"c99"')).toBe("ContextError: Unknown Cell tag c99: no Cell on the current branch has it");
 	expect(await original(h, '"x1"')).toBe('ContextError: Invalid Cell tag "x1": expected a tag such as "c12"');
 	expect(await original(h, '"[c1"')).toBe('ContextError: Invalid Cell tag "[c1": expected a tag such as "c12"');
@@ -81,7 +88,7 @@ test("a printed original larger than the output limits is cut with a Spill file"
 	expect(text.split("\n").length).toBeLessThanOrEqual(22);
 	const { readFileSync } = await import("node:fs");
 	// The original result was itself cut; the Spill file holds what original() returned.
-	expect(readFileSync(spill!, "utf8")).toContain("[c1 original code]\nfor i in range(500):");
+	expect(readFileSync(spill!, "utf8")).toContain('<cell id="c1" part="code">\nfor i in range(500):');
 });
 
 test("an original with an image reports it without re-sending it", async () => {
@@ -90,7 +97,7 @@ test("an original with an image reports it without re-sending it", async () => {
 	const [withImage] = await h.runCells(`from rlm.repl import emit\nprint('plot')\nemit({'image/png': '${png}'})`);
 	expect(withImage!.content.some((b) => b.type === "image")).toBe(true);
 	const [read] = await h.runCells(printOriginal('"c1"'));
-	expect(untagged(read!)).toMatch(/\[c1 original result\]\nplot[\s\S]*\[image image\/png: not re-sent\]$/);
+	expect(untagged(read!)).toMatch(/<cell id="c1" part="result">\nplot[\s\S]*\[image image\/png: not re-sent\]\n<\/cell>$/);
 	expect(read!.content.some((b) => b.type === "image")).toBe(false);
 });
 
@@ -123,7 +130,7 @@ test("with the feature or collapse off, original() raises; it keeps working whil
 	await h.runCells("'collapsed away'", "'kept'");
 	const sm = h.session.sessionManager;
 	const assistants = sm.getBranch().filter((e) => e.type === "message" && e.message.role === "assistant");
-	sm.appendContextEdit(assistants[0]!.id, { content: "[collapsed c1] Summary." });
+	sm.appendContextEdit(assistants[0]!.id, { content: '<collapsed cells="c1">\nSummary.\n</collapsed>' });
 	const resume = async (entries: ReturnType<Harness["fileEntries"]>) => {
 		await h!.dispose();
 		h = await createHarness({ setup: config({ enabled: false }), entries, sessionStartEvent: { type: "session_start", reason: "resume" } });
@@ -139,5 +146,5 @@ test("with the feature or collapse off, original() raises; it keeps working whil
 	expect(untagged(receipt!)).toMatch(/^Collapse of c1 staged, saving about [\d,]+ tokens\./);
 	await resume(h.fileEntries());
 	const [read] = await h.runCells(printOriginal('"c1"'));
-	expect(resultText(read!)).toMatch(/^\[c1 original code\]\nprint\('collapsed away ' \* 1200\)\n\[c1 original result\]\n(collapsed away ){1200}$/);
+	expect(resultText(read!)).toBe(originalText(1, "print('collapsed away ' * 1200)", "collapsed away ".repeat(1200)));
 });

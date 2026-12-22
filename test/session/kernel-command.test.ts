@@ -174,7 +174,7 @@ test("one key press stops nothing; killing while idle starts no turn and tells t
 	await sleep(500);
 	expect(h.session.isIdle).toBe(true);
 	expect(h.session.messages.length).toBe(before + 1);
-	expect(stops(h)[0]!.content).toMatch(/^\[user-stop pid:\d+\]\n\nCommand: "trap .*"\n\nThe user stopped this command from \/kernel, so its exit code does not mean it failed\. If you kept its handle/);
+	expect(stops(h)[0]!.content).toMatch(/^<user-stop pid="\d+">\nCommand: "trap .*"\n\nThe user stopped this command from \/kernel, so its exit code does not mean it failed\. If you kept its handle/);
 
 	let request = "";
 	h.setResponses([(context) => {
@@ -182,8 +182,8 @@ test("one key press stops nothing; killing while idle starts no turn and tells t
 		return fauxAssistantMessage("ok");
 	}]);
 	await h.session.prompt("next");
-	expect(occurrences(request, "[user-stop pid:")).toBe(1);
-	expect(request).not.toContain("[bash-done pid:");
+	expect(occurrences(request, "<user-stop pid")).toBe(1);
+	expect(request).not.toContain("<bash-done pid");
 });
 
 test("stopping Background work during a run tells that run's next request", async () => {
@@ -222,9 +222,9 @@ test("stopping Background work during a run tells that run's next request", asyn
 	writeFileSync(join(h.cwd, "release"), "");
 	await run;
 	expect(requests).toHaveLength(2);
-	expect(requests[0]).not.toContain("[user-stop");
-	expect(occurrences(requests[1]!, "[user-stop pid:")).toBe(1);
-	expect(occurrences(requests[1]!, "[user-stop task:")).toBe(1);
+	expect(requests[0]).not.toContain("<user-stop");
+	expect(occurrences(requests[1]!, "<user-stop pid")).toBe(1);
+	expect(occurrences(requests[1]!, "<user-stop task")).toBe(1);
 	expect(requests[1]).toContain("The user asked this asyncio task to cancel");
 	await until(() => statuses.at(-1) === "1 thread");
 });

@@ -3,6 +3,7 @@
 
 import { buildSessionProjection, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { formatTags, projectedTags } from "./collapse.ts";
+import { element } from "./harness-markup.ts";
 import { COMPACTED_CELLS_TYPE } from "./originals.ts";
 
 export { COMPACTED_CELLS_TYPE };
@@ -36,11 +37,7 @@ export function compactedCellsNotice(tags: readonly number[]): string {
 	const listed = formatTags(tags);
 	const named = listed.length <= COMPACTED_TAGS_MAX_CHARS ? listed : `c${first} … c${tags.at(-1)} (${tags.length} Cells)`;
 	const readBack = `\`await pi.context.original("c${first}")\``;
-	return [
-		"[compacted-cells]",
-		"",
-		tags.length === 1
-			? `Compaction summarized your Cell ${named}. Its original stays in the session: ${readBack} returns its code and result.`
-			: `Compaction summarized your Cells ${named}. Their originals stay in the session: ${readBack} returns one's code and result.`,
-	].join("\n");
+	return element("compacted-cells", {}, tags.length === 1
+		? `Compaction summarized your Cell ${named}. Its original stays in the session: ${readBack} returns its code and result.`
+		: `Compaction summarized your Cells ${named}. Their originals stay in the session: ${readBack} returns one's code and result.`);
 }

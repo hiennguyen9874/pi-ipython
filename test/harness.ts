@@ -97,6 +97,11 @@ export function resultText(message: ToolResultMessage): string {
 	return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
 }
 
+/** What `pi.context.original("c<n>")` returns for a Cell with this code and result text. */
+export function originalText(n: number, code: string, result: string, error = false): string {
+	return `<cell id="c${n}" part="code">\n${code}\n</cell>\n<cell id="c${n}" part="result"${error ? ' error="true"' : ""}>\n${result}\n</cell>`;
+}
+
 /** Zeroes assistant usage, so pi cannot estimate the context from a provider report after a compaction. */
 /** Print about `tokens` tokens: the faux provider estimates one token per four characters. */
 export const bulky = (tokens: number) => `print("x" * ${tokens * 4})`;

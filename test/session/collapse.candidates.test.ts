@@ -15,7 +15,7 @@ const LINE = "Spans you could collapse now, largest saving first:";
 const config = (contextManagement: Record<string, unknown> = {}) => (dirs: { cwd: string; agentDir: string }) =>
 	writeConfigs(dirs, { contextManagement: { enabled: true, ...contextManagement } });
 
-const untagged = (result: ToolResultMessage) => resultText(result).replace(/^\[c\d+\]\n?/, "");
+const untagged = (result: ToolResultMessage) => resultText(result).replace(/^<cell id="c\d+"\/>\n?/, "");
 
 /** A Cell that prints `thousands` * 4,000 characters, about that many 1,000 tokens. */
 const printing = (label: string, thousands: number) => `print(${JSON.stringify(label)} * ${thousands * 4000})`;
@@ -69,7 +69,7 @@ test("with no span above the minimum saving the line is absent", async () => {
 	h = await start();
 	await eachInOwnPrompt(h, printing("a", 3), printing("b", 3), printing("c", 3));
 	const [notice] = notices(h);
-	expect(notice).toContain("[context-pressure]");
+	expect(notice).toContain("<context-pressure>");
 	expect(notice).toContain("pi.context.collapse");
 	expect(notice).not.toContain(LINE);
 });
@@ -78,7 +78,7 @@ test("with collapse off the notice has no candidate line", async () => {
 	h = await start({ collapse: false });
 	await runTurns(h, [printing("a", 5), printing("b", 5)]);
 	const [notice] = notices(h);
-	expect(notice).toContain("[context-pressure]");
+	expect(notice).toContain("<context-pressure>");
 	expect(notice).not.toContain(LINE);
 	expect(notice).not.toContain("pi.context.collapse");
 });

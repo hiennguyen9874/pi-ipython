@@ -134,7 +134,7 @@ Context management is off by default. To help the model keep its context small, 
 
 - A Context-pressure notice when pi's token estimate passes `contextManagement.noticeThreshold`.
 - `await pi.context.usage()`, which returns the token estimate, the context window, the compaction trigger, and the notice threshold.
-- A Cell tag, such as `[c12]`, at the start of each result.
+- A Cell tag, such as `<cell id="c12"/>`, at the start of each result.
 - `await pi.context.collapse(start_tag, end_tag, summary)`, which replaces finished turns with the model's summary in later requests. pi's session history keeps the originals, and Python state doesn't change. Each Collapse costs one provider cache miss, so it must save at least 4,000 tokens, or 5% of pi's context estimate when that is more; the receipt reports the approximate saving. The notice also names up to three spans worth collapsing (tags and estimated savings, largest first), so the model need not search its context or turn on `list`. The notice tells the model what a good summary keeps: exact paths, errors and values, decisions with reasons, one-line dead ends, Python state by name rather than value, and a closing `Open:` line.
 - `await pi.context.original(tag)`, which returns a Cell's original code and result.
 - A notice after each compaction that names the Cell tags it summarized.
@@ -144,7 +144,7 @@ The model reads the full rules with `help(pi.context)`. [ADR 0009](docs/adr/0009
 ## Output and background commands
 
 - When a Cell prints more than `output.maxBytes` or `output.maxLines`, the result keeps the start and the end. The full output goes to a Spill file. A smaller limit, such as `16384` bytes, means the model re-reads less on later turns but may need extra Cells to read the Spill file.
-- A `bash()` command that still runs after its Cell ends is a Background command. When it finishes, the model gets a `[bash-done …]` notice, which can start a new turn. After 5 such turns in a row, notices wait for your next message.
+- A `bash()` command that still runs after its Cell ends is a Background command. When it finishes, the model gets a `<bash-done …>` notice, which can start a new turn. After 5 such turns in a row, notices wait for your next message.
 - `/kernel` lists what the Kernel is running, also during a Cell: `bash()` commands, asyncio tasks, and threads, grouped into the current Cell and Background work, plus the last 10 finished Background commands. The list refreshes every second.
   - Press Enter to show a command's latest output, `k` twice to kill a command, or `c` twice to cancel a task. A task can ignore a cancel. Python can't stop a thread safely, so threads are view only.
   - The model learns that you stopped something with its next request; this never starts a turn. If the current Cell awaits the command you kill, the Cell gets the result and continues. Looking at the list tells the model nothing.
@@ -202,7 +202,7 @@ Defaults:
 | Key | Default | Effect |
 |---|---|---|
 | `confirmEachCell` | `false` | Asks you to approve each Cell before it runs. |
-| `backgroundNotices` | `true` | Sends `[bash-done …]` notices. TUI and RPC modes only. |
+| `backgroundNotices` | `true` | Sends `<bash-done …>` notices. TUI and RPC modes only. |
 | `parallelWorkPrompt` | `true` | Adds prompt guidance for parallel commands, doing other work while one runs, and concurrent Bridged calls. The rule for waiting on a command is always in the prompt. |
 | `editHelper` | `true` | Binds `edit(path, old, new)` in the Kernel and tells the model to edit files with it. `edit` replaces `old` only if it occurs exactly once, otherwise raises and writes nothing, and returns a diff. Set to `false` to leave `edit` unbound and keep the prompt rule to replace text that occurs once after checking the count. |
 | `python.source` | `"uv"` | `"uv"` uses a separate environment that uv manages. `"project"` uses `<cwd>/.venv` and doesn't need uv. |

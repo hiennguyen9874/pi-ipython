@@ -35,9 +35,9 @@ test("with the meter on, each Cell result the provider sees ends with one usage 
 	for (const text of last) {
 		expect(meters(text)).toHaveLength(1);
 		// The tag starts the result and the meter ends it, on its own line.
-		expect(text).toMatch(/^\[c\d+\]\n[\s\S]*\n\[context ~\d+\/5000 tokens, notice at 3000, compaction at 4000; latest available estimate, not counting this result\]$/);
+		expect(text).toMatch(/^<cell id="c\d+"\/>\n[\s\S]*\n\[context ~\d+\/5000 tokens, notice at 3000, compaction at 4000; latest available estimate, not counting this result\]$/);
 	}
-	expect(last[0]).toMatch(/^\[c1\]\na\n\[context ~/);
+	expect(last[0]).toMatch(/^<cell id="c1"\/>\na\n\[context ~/);
 	// Each result's meter is the estimate before that result: it grows across turns.
 	const tokens = last.map((text) => Number(meters(text)[0]![1]));
 	expect(tokens[3]!).toBeGreaterThan(tokens[0]!);
@@ -79,7 +79,7 @@ test("with the meter off, results are unchanged", async () => {
 	}
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ meter: false }) });
 	const [result] = await h.runCells("print('a')");
-	expect(resultText(result!)).toBe("[c1]\na");
+	expect(resultText(result!)).toBe('<cell id="c1"/>\na');
 });
 
 test("with collapse off the meter still runs, on results without a Cell tag, failed ones included", async () => {
@@ -99,7 +99,7 @@ test("the meter is omitted while the estimate is unknown", async () => {
 	h.setResponses([fauxAssistantMessage("Summary."), fauxAssistantMessage("Prefix.")]);
 	await h.session.compact();
 	const [after] = await h.runCells("print('after')");
-	expect(resultText(after!)).toMatch(/^\[c\d+\]\nafter$/);
+	expect(resultText(after!)).toMatch(/^<cell id="c\d+"\/>\nafter$/);
 });
 
 test("a result ending in an image gets the meter as a text block after the image", async () => {
@@ -122,14 +122,14 @@ test("a meter pi's settings cannot produce is left out, and the result keeps its
 	// Pi then rejects the settings itself when it checks compaction after the run; the stored result is what matters.
 	await expect(h.runCells("print('a')")).rejects.toThrow("Invalid compaction.reserveTokens setting");
 	const result = h.session.messages.findLast((m): m is ToolResultMessage => m.role === "toolResult");
-	expect(resultText(result!)).toBe("[c1]\na");
+	expect(resultText(result!)).toBe('<cell id="c1"/>\na');
 });
 
 /** A Cell that prints pi's estimate as `usage()` reads it (the one its meter would show), then about `tokens` more. */
 const probe = (tokens = 0) => `print((await pi.context.usage())['tokens'])\n${bulky(tokens)}`;
 
 /** The estimate a `probe` Cell printed. */
-const probed = (result: ToolResultMessage) => Number(resultText(result).replace(/^\[c\d+\]\n/, "").split("\n")[0]);
+const probed = (result: ToolResultMessage) => Number(resultText(result).replace(/^<cell id="c\d+"\/>\n/, "").split("\n")[0]);
 
 /**
  * One prompt with one Cell per turn that also answers pi's compaction summary requests (they carry no tools); returns
@@ -164,19 +164,19 @@ test("by default (\"auto\") the meter appears once the estimate reaches the noti
 		expect(Number(meter![1])).toBeGreaterThanOrEqual(15000);
 		expect(meter![3]).toBe("15000");
 	}
-	expect(resultText(results[4]!)).toMatch(/^\[c5\]\ne\n\[context ~\d+\/20000 tokens, notice at 15000; latest available estimate, not counting this result\]$/);
+	expect(resultText(results[4]!)).toMatch(/^<cell id="c5"\/>\ne\n\[context ~\d+\/20000 tokens, notice at 15000; latest available estimate, not counting this result\]$/);
 	// Earlier results are never rewritten: each request carries the earlier ones byte-identical, before and after the
 	// Collapse (whose span is replaced by its header).
 	const firstSeen = new Map<string, string>();
 	for (const texts of sent) {
 		for (const text of texts) {
-			const tag = /^\[c\d+\]/.exec(text)![0];
+			const tag = /^<cell id="c\d+"\/>/.exec(text)![0];
 			expect(text).toBe(firstSeen.get(tag) ?? text);
 			firstSeen.set(tag, text);
 		}
 	}
 	expect(sent.at(-1)!).toEqual(carried(requests.at(-1)!));
-	expect(sent.at(-1)!.map((t) => /^\[c\d+\]/.exec(t)![0])).toEqual(["[c1]", "[c5]", "[c6]", "[c7]", "[c8]"]);
+	expect(sent.at(-1)!.map((t) => /^<cell id="c\d+"\/>/.exec(t)![0])).toEqual([1, 5, 6, 7, 8].map((n) => `<cell id="c${n}"/>`));
 });
 
 test("a Context-pressure notice held back because it would trip compaction still starts the \"auto\" meter", async () => {
@@ -251,7 +251,7 @@ test("\"auto\" shows no meter while the estimate is unknown", async () => {
 	h.setResponses([fauxAssistantMessage("S".repeat(8000)), fauxAssistantMessage("Prefix.")]);
 	await h.session.compact();
 	const [after] = await h.runCells("print('after')");
-	expect(resultText(after!)).toMatch(/^\[c\d+\]\nafter$/);
+	expect(resultText(after!)).toMatch(/^<cell id="c\d+"\/>\nafter$/);
 });
 
 test("an invalid meter value is a config warning and falls back to \"auto\"", async () => {
@@ -267,5 +267,5 @@ test("an invalid meter value is a config warning and falls back to \"auto\"", as
 	expect(loaded.config.contextManagement.meter).toBe("auto");
 	expect(reported).toEqual([expect.stringContaining('"contextManagement.meter" must be')]);
 	const [result] = await h.runCells("print('a')");
-	expect(resultText(result!)).toBe("[c1]\na");
+	expect(resultText(result!)).toBe('<cell id="c1"/>\na');
 });

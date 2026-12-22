@@ -51,7 +51,7 @@ test("a Background command that finishes while idle wakes the model with a notic
 
 	await waitFor(() => notices(h!).length === 1);
 	await h.session.waitForIdle();
-	expect(notices(h)[0]!.content).toBe(`[bash-done pid:${pid} exit:0]\n\nCommand: "sleep 1; printf hi"\n${HANDLE_LINE}`);
+	expect(notices(h)[0]!.content).toBe(`<bash-done pid="${pid}" exit="0">\nCommand: "sleep 1; printf hi"\n${HANDLE_LINE}\n</bash-done>`);
 	const last = h.session.messages.at(-1);
 	expect(last?.role === "assistant" && last.content).toEqual([{ type: "text", text: "noted" }]);
 });
@@ -108,7 +108,7 @@ test("the notice says when the command's timeout killed it", async () => {
 
 	await waitFor(() => notices(h!).length === 1);
 	await h.session.waitForIdle();
-	expect(notices(h)[0]!.content).toMatch(new RegExp(`^\\[bash-done pid:${pid} exit:-?\\d+\\]\n\nCommand: "sleep 30"\n\nKilled: still running after its 0.5 s timeout.\n`));
+	expect(notices(h)[0]!.content).toMatch(new RegExp(`^<bash-done pid="${pid}" exit="-?\\d+">\nCommand: "sleep 30"\n\nKilled: still running after its 0.5 s timeout.\n`));
 });
 
 test("a command whose output dropped the middle names its Command log, deleted with the session", async () => {
@@ -121,7 +121,7 @@ test("a command whose output dropped the middle names its Command log, deleted w
 	await h.session.waitForIdle();
 	const content = notices(h)[0]!.content;
 	const logPath = /\n\nFull output: (\S+\.log)\n/.exec(content)?.[1];
-	expect(content).toBe(`[bash-done pid:${pid} exit:0]\n\nCommand: "sleep 0.5; seq 1 400000; echo last"\n\nFull output: ${logPath}\n${HANDLE_LINE}`);
+	expect(content).toBe(`<bash-done pid="${pid}" exit="0">\nCommand: "sleep 0.5; seq 1 400000; echo last"\n\nFull output: ${logPath}\n${HANDLE_LINE}\n</bash-done>`);
 	expect(readFileSync(logPath!, "utf8")).toBe(`${Array.from({ length: 400_000 }, (_, i) => i + 1).join("\n")}\nlast\n`);
 
 	const [tail] = await h.runCells("print(h.tail(1))");
@@ -147,7 +147,7 @@ test("a rotated Command log notice names both retained files without claiming fu
 	const content = notices(h)[0]!.content;
 	const logPath = /\n\nLatest output: (.+\.log)\.1 and \1\n/.exec(content)?.[1];
 	expect(logPath).toBeDefined();
-	expect(content).toBe(`[bash-done pid:${pid} exit:0]\n\nCommand: ${JSON.stringify(command)}\n\nLatest output: ${logPath}.1 and ${logPath}\n${HANDLE_LINE}`);
+	expect(content).toBe(`<bash-done pid="${pid}" exit="0">\nCommand: ${JSON.stringify(command)}\n\nLatest output: ${logPath}.1 and ${logPath}\n${HANDLE_LINE}\n</bash-done>`);
 	expect(readFileSync(logPath! + ".1")).toHaveLength(2_500_000);
 	expect(readFileSync(logPath!, "utf8").endsWith("600000\n")).toBe(true);
 });
@@ -190,7 +190,7 @@ test("the prompt has the notice rule only when notices are on", async () => {
 	expect(shell).toContain("check it before reporting success");
 	expect(shell).toContain(PROMPT_RULE);
 	// How to read the result travels with the notice itself.
-	expect(shell).toContain("A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.");
+	expect(shell).toContain("A `<bash-done …>` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.");
 	await h.dispose();
 	h = await harness({ setup: noticesOff });
 	expect(await providerSystemPrompt(h)).not.toContain(PROMPT_RULE);
@@ -261,7 +261,7 @@ test("commands that finish close together notify the model in one turn", async (
 	await sleep(500);
 	expect(notices(h)).toHaveLength(1);
 	const [notice] = notices(h);
-	expect(notice!.content).toMatch(/^\[bash-done pid:\d+ exit:0\]\n\nCommand: "sleep 0.6; printf a"\n\n\[bash-done pid:\d+ exit:0\]\n\nCommand: "sleep 1.2; printf b"\n/);
+	expect(notice!.content).toMatch(/^<bash-done pid="\d+" exit="0">\nCommand: "sleep 0.6; printf a"\n[^\n]+\n<\/bash-done>\n\n<bash-done pid="\d+" exit="0">\nCommand: "sleep 1.2; printf b"\n[^\n]+\n<\/bash-done>$/);
 	expect(notice!.details).toMatchObject({ notices: [{ command: "sleep 0.6; printf a" }, { command: "sleep 1.2; printf b" }] });
 });
 
@@ -309,9 +309,9 @@ test("after five consecutive turns started by notices, notices wait for the user
 	expect(h.session.messages.indexOf(notices(h)[5] as never)).toBeGreaterThan(userIndex);
 });
 
-const NOTICE_RULE = "A `[bash-done …]` notice starts a later turn for it";
+const NOTICE_RULE = "A `<bash-done …>` notice starts a later turn for it";
 
-test("Background-command notices are on by default in TUI and RPC, so the prompt has the [bash-done …] rule", async () => {
+test("Background-command notices are on by default in TUI and RPC, so the prompt has the <bash-done …> rule", async () => {
 	h = await createHarness({ mode: "rpc" });
 	expect(await systemPrompt(h)).toContain(NOTICE_RULE);
 	await h.dispose();

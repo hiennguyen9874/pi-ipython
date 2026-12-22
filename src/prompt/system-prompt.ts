@@ -37,7 +37,7 @@ const PARALLEL_WORK_RULES = [
 const WAIT_RULE = "- When the task needs a command's result, `r = await h` and check `r.ok` before relying on it.";
 
 /** Appended to WAIT_RULE with Background-command notices on; the notice itself says how to read the result. */
-const BACKGROUND_NOTICE_BRANCH = "If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `[bash-done …]` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.";
+const BACKGROUND_NOTICE_BRANCH = "If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `<bash-done …>` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.";
 
 const PI_TOOLS_HEAD = [
 	"- `pi`: the session's other tools (extension tools such as subagents or MCP servers), callable from Python",

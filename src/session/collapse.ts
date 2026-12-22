@@ -15,6 +15,7 @@ import { BACKGROUND_NOTICE_TYPE } from "./background-notices.ts";
 import { USER_STOP_TYPE } from "./user-stop.ts";
 import { cellTagOf } from "./cell-tags.ts";
 import { COLLAPSE_COMMIT_TYPE, COMPACTED_CELLS_TYPE, parseCellTag } from "./originals.ts";
+import { element, LEADING_CELL_TAG, openTag } from "./harness-markup.ts";
 
 /** What the harness's own notices are, by custom type, in Collapse errors. */
 export const NOTICE_LABELS: Readonly<Record<string, string>> = {
@@ -91,14 +92,27 @@ export function formatTags(tags: readonly number[]): string {
 	return runs.join(", ");
 }
 
-/** The host header the summary follows: which Cells it replaced and how to read one back. */
-export function collapseHeader(tags: readonly number[]): string {
-	const named = formatTags(tags);
-	const first = tags[0]!;
-	return [
-		`[collapsed ${named}]`,
-		`You collapsed ${tags.length === 1 ? "Cell" : "Cells"} ${named} into the summary below. Their originals stay in the session: \`await pi.context.original("c${first}")\` returns one.`,
-	].join("\n");
+/** The text that replaces a Collapsed span: which Cells it replaced and how to read one back, then the summary. */
+export function collapseText(tags: readonly number[], summary: string): string {
+	return element("collapsed", { cells: formatTags(tags) }, `${collapseHowTo(tags)}\n\n${summary}`);
+}
+
+/** The line under a Collapse's tag: which Cells the summary replaced, and how to read one back. */
+function collapseHowTo(tags: readonly number[]): string {
+	return `You collapsed ${tags.length === 1 ? "Cell" : "Cells"} ${formatTags(tags)} into the summary below. Their originals stay in the session: \`await pi.context.original("c${tags[0]}")\` returns one.`;
+}
+
+/**
+ * The summary in a Collapse's text, as written (closing tags in it stay escaped), in the current form or the older
+ * one (a `[collapsed c1-c2]` line, no closing tag); the whole text if it is neither.
+ */
+function collapseSummary(text: string, tags: readonly number[]): string {
+	const how = `\n${collapseHowTo(tags)}\n\n`;
+	const current = `${openTag("collapsed", { cells: formatTags(tags) })}${how}`;
+	const close = "\n</collapsed>";
+	if (text.startsWith(current) && text.endsWith(close)) return text.slice(current.length, -close.length);
+	const legacy = `[collapsed ${formatTags(tags)}]${how}`;
+	return text.startsWith(legacy) ? text.slice(legacy.length) : text;
 }
 
 /** Committed Collapses on the branch, by header entry; a later commit on the same entry wins. */
@@ -293,7 +307,7 @@ export function checkCollapse(
 	widen(spanUnits.at(-1)!, end, "end");
 
 	const tags = [...new Set(spanUnits.flatMap((u) => u.tags))].sort((a, b) => a - b);
-	const text = `${collapseHeader(tags)}\n\n${summary}`;
+	const text = collapseText(tags, summary);
 	const items = spanUnits.flatMap((u) => u.items);
 	const spanChars = items.reduce((sum, t) => sum + visibleChars(t.message), 0);
 	if (text.length > spanChars * MAX_VISIBLE_SHARE) {
@@ -477,7 +491,7 @@ export function projectedTags(
 /** A Cell result's text as the model sees it, without its tag line; images are named. */
 function resultPreviewText(result: ToolResultMessage): string {
 	const text = result.content.map((block) => block.type === "text" ? block.text : `[image ${block.mimeType}]`).join("\n");
-	return text.replace(/^\[c\d+\]\n?/, "");
+	return text.replace(LEADING_CELL_TAG, "");
 }
 
 /**
@@ -493,11 +507,8 @@ export function listRows(
 	for (const unit of units(projection, records, toolName, undefined)) {
 		if (unit.kind === "collapsed") {
 			const record = records.get(unit.items[0]!.entry.id)!;
-			// The header's tag line, then the summary; the header's fixed how-to line would only crowd the summary out.
-			const header = collapseHeader(unit.tags);
-			const preview = record.text.startsWith(`${header}\n\n`)
-				? `${header.split("\n")[0]} ${record.text.slice(header.length + 2)}`
-				: record.text;
+			// The summary alone: the row names the Cells, and the header's fixed how-to line would only crowd the summary out.
+			const preview = collapseSummary(record.text, unit.tags);
 			rows.push({
 				tag: formatTags(unit.tags), start: `c${unit.tags[0]}`, end: `c${unit.tags.at(-1)}`, collapsed: true,
 				chars: visibleChars(unit.items[0]!.message), preview: clip(preview, LIST_PREVIEW_CHARS),
@@ -568,5 +579,5 @@ export function parseCollapseTags(data: Record<string, unknown>): { start: numbe
 
 /** The short notice that a staged Collapse failed its turn-end check and was not applied. */
 export function collapseFailedNotice(staged: Pick<StagedCollapse, "start" | "end">, reason: string): string {
-	return `[collapse-failed]\n\nYour Collapse of c${staged.start}-c${staged.end} was not applied: ${reason}. Nothing was collapsed; to try again, stage a Collapse of Cells that are still visible.`;
+	return element("collapse-failed", {}, `Your Collapse of c${staged.start}-c${staged.end} was not applied: ${reason}. Nothing was collapsed; to try again, stage a Collapse of Cells that are still visible.`);
 }

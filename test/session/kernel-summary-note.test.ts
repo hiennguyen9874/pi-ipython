@@ -50,7 +50,7 @@ test("/compact gives the note to the history and split-turn summaries, beside th
 	}
 	// Pi still wrote the summary, and the session does not store the note.
 	expect(latestCompaction(h).fromHook).toBeFalsy();
-	expect(JSON.stringify(h.fileEntries())).not.toContain("[kernel-summary-note]");
+	expect(JSON.stringify(h.fileEntries())).not.toContain("<kernel-summary-note>");
 
 	// The next compaction updates that summary and carries one note again.
 	await h.runCells("c = 3");
@@ -100,8 +100,8 @@ test.each(["threshold", "overflow"] as const)("%s compaction during a run carrie
 	expect(reasons).toContain(reason);
 	expect(prompts.length).toBeGreaterThan(0);
 	expect(prompts.map(occurrences)).toEqual(prompts.map(() => 1));
-	expect(next).toContain("[python-state]");
-	expect(next).not.toContain("[kernel-summary-note]");
+	expect(next).toContain("<python-state>");
+	expect(next).not.toContain("<kernel-summary-note>");
 });
 
 test("no note without a running Kernel", async () => {
@@ -110,11 +110,11 @@ test("no note without a running Kernel", async () => {
 	await h.session.prompt("hello");
 	const never = await compact(h);
 	expect(never.length).toBeGreaterThan(0);
-	expect(never.join()).not.toContain("[kernel-summary-note]");
+	expect(never.join()).not.toContain("<kernel-summary-note>");
 
 	await h.runCells("a = 1");
 	await h.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 	const stopped = await compact(h);
 	expect(stopped.length).toBeGreaterThan(0);
-	expect(stopped.join()).not.toContain("[kernel-summary-note]");
+	expect(stopped.join()).not.toContain("<kernel-summary-note>");
 });

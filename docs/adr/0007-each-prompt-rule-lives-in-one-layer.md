@@ -4,7 +4,7 @@ pi-ipython tells the model how to use the Kernel through four layers, and each r
 
 1. **`<ipython>` system prompt section** (always loaded, fixed for the run): the Cell and Kernel model, `bash()` and its handle and result, checking `r.ok` (exit 0 and not timed out), environments, and the workflow every task needs.
 2. **`ipython` tool description** (always loaded, refreshed each turn by `prepareLoadout`): what can change within a run, namely the `pi` API and Spill files. It also owns how to write Cell code (raw strings, `{{ }}` in f-strings): both raw Python and JSON requests include the tool description, but only JSON requests include the `code` parameter schema.
-3. **Runtime notices** (only when the situation happens): the `[bash-done …]` notice says how to read the result, and the State-loss notice says what was lost.
+3. **Runtime notices** (only when the situation happens): the `<bash-done …>` notice says how to read the result, and the State-loss notice says what was lost.
 4. **Lookup** (`help()` on an object): full signatures the model rarely needs, such as `.kill(sig, grace)`.
 
 Before #61 the same advice sat in several places (raw strings three times, packages twice), and situation-specific advice cost attention on every turn. Rules state the behaviour to produce rather than the one to avoid, because a prohibition primes the behaviour it forbids. Keep a prohibition only when a real-model eval shows the positive rule alone regresses, and pair it with the target behaviour: "Wait with `await h`, not `sleep` loops."

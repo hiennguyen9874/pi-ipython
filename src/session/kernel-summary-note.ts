@@ -2,15 +2,14 @@
 // the names are for. The Python-state notice that follows a compaction can only list them.
 
 import type { SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
+import { element } from "./harness-markup.ts";
 
 export const KERNEL_SUMMARY_NOTE_TYPE = "ipython_kernel_summary_note";
 // Pi serializes the note as a `[User]:` line, so it says that it is not from the user and sets no requirement: without
 // the last sentence, summaries listed it under "Constraints & Preferences".
-export const KERNEL_SUMMARY_NOTE = [
-	"[kernel-summary-note]",
-	"",
+export const KERNEL_SUMMARY_NOTE = element("kernel-summary-note", {},
 	"Automatic note from the harness, not from the user: the Python kernel keeps running after this conversation is summarized, so its variables, imports and helpers stay available, but the Cells that defined them will not be shown. With the context needed to continue, the summary should name each variable and helper that holds ongoing work, what it holds and when to use it, without copying its values. This note is not a user requirement.",
-].join("\n");
+);
 
 /**
  * Adds the note to the messages pi is about to summarize. `session_before_compact` cannot return

@@ -319,7 +319,7 @@ class _Context:
         return await _context_call({"type": "pi.context.usage"})
 
     async def original(self, tag: str | int) -> str:
-        """The original code and result text of the Cell tagged ``tag`` (``"c12"``, ``"[c12]"`` or ``12``), as one str.
+        """The original code and result text of the Cell tagged ``tag`` (``"c12"``, ``12``, or the tag as shown, ``'<cell id="c12"/>'``), as one str.
 
         Read from the session history of the current branch, including Cells that compaction or a Collapse has
         summarized; tags from other branches are unknown. Image blocks are reported, not re-sent. Read-only: your
@@ -331,7 +331,7 @@ class _Context:
 
     async def collapse(self, start_tag: str | int, end_tag: str | int, summary: str) -> str:
         """Stage a Collapse: from the next request on, the turns of the Cells ``start_tag`` through ``end_tag``
-        (``"c3"``, ``"[c3]"`` or ``3``) are replaced by a header naming their tags plus your ``summary``.
+        (``"c3"`` or ``3``) are replaced by a header naming their tags plus your ``summary``.
 
         It applies only once this turn ends, and only if this Cell succeeds; your current context is unchanged.
         Returns a receipt naming the span actually used and about how many tokens it saves: an end inside a turn

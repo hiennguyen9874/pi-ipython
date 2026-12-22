@@ -113,7 +113,7 @@ A contiguous run of completed assistant turns and their **Cell** results that a 
 _Avoid_: archived range, collapsed block
 
 **Cell tag**:
-The short label at the start of each **Cell** result that the model uses to name the ends of a **Collapsed span** and to read originals back.
+The label naming a **Cell**, at the start of each of its results, that the model uses to name the ends of a **Collapsed span** and to read originals back.
 _Avoid_: entry ID (that is pi's), event tag
 
 **Per-Cell meter**:
