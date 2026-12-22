@@ -181,9 +181,10 @@ test("by default (\"auto\") the meter appears once the estimate reaches the noti
 
 test("a Context-pressure notice held back because it would trip compaction still starts the \"auto\" meter", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ noticeThreshold: 2000 }) });
-	// Turn-end estimates grow about 520 a turn: the second, about 2,400, is past the count and under the trigger, 2,422, but
-	// not by the notice's own size, so the notice is held back.
-	autoCompact(h, WINDOW - 2422);
+	// Turn-end estimates grow about 520 a turn: the second, about 2,430, is past the count and under the trigger, 2,680, but
+	// not by the notice's own size, so the notice is held back. The trigger sits mid-band, so small prompt changes do not
+	// move the test.
+	autoCompact(h, WINDOW - 2680);
 	await runTurns(h, Array.from({ length: 3 }, () => bulky(500)));
 	const branch = h.session.sessionManager.getBranch();
 	const metered = branch.findIndex((e) => e.type === "message" && e.message.role === "toolResult" && meters(resultText(e.message)).length === 1);
@@ -194,7 +195,7 @@ test("a Context-pressure notice held back because it would trip compaction still
 	expect(meter![3]).toBe("2000");
 	// The estimate was at or past the count and below the trigger, so the notice was due: only its own size held it back.
 	expect(Number(meter![1])).toBeGreaterThanOrEqual(2000);
-	expect(Number(meter![1])).toBeLessThan(2422);
+	expect(Number(meter![1])).toBeLessThan(2680);
 });
 
 test("with the notice threshold at or above the trigger, \"auto\" never shows the meter", async () => {

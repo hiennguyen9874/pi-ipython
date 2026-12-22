@@ -36,15 +36,15 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@earendil-works/pi-ai": ">=1.9.0",
-    "@earendil-works/pi-coding-agent": ">=1.9.0",
-    "@earendil-works/pi-tui": ">=1.9.0",
+    "@earendil-works/pi-ai": ">=1.11.0",
+    "@earendil-works/pi-coding-agent": ">=1.11.0",
+    "@earendil-works/pi-tui": ">=1.11.0",
     "typebox": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "^1.9.0",
-    "@earendil-works/pi-coding-agent": "^1.9.0",
-    "@earendil-works/pi-tui": "^1.9.0",
+    "@earendil-works/pi-ai": "^1.11.0",
+    "@earendil-works/pi-coding-agent": "^1.11.0",
+    "@earendil-works/pi-tui": "^1.11.0",
     "@types/node": "^26.6.6",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"

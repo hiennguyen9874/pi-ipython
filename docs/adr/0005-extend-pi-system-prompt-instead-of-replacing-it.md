@@ -18,3 +18,7 @@ pi-ipython no longer builds its own system prompt. In `before_agent_start` it ta
 ## Pi 1.9
 
 Pi still reapplies a forced prompt after `context_with_system`; changing that hook cannot reorder the final text. Its `prepareLoadout` hooks receive the same initial loadout, and their hidden declarations are combined for provider requests. They run when the loadout is applied, not as a guaranteed per-turn callback. Codemode now writes its inventory to a `codemode` prompt section in `before_agent_start` when active. pi-ipython deactivates codemode when enforcing its exclusive loadout and removes its structured section before freezing the prompt. Provider-facing tests re-enable codemode after startup and verify that neither extension order delivers its inventory alongside the `ipython` description.
+
+## Pi 1.11
+
+Pi's prompt now has a `<model>` section naming the model the next request goes to. The forced prompt freezes it with the rest, so after a model switch during a run, requests name the previous model until the next prompt.
