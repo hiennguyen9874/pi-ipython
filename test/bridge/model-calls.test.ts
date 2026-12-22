@@ -85,7 +85,7 @@ async function runCell(harness: Harness, code: string, reply: ModelReply = echo,
 	return { result, text: resultText(result), description, requests };
 }
 
-/** A session model without image input, so `pi.ask` takes no images. */
+/** A session model without image input, so `harness.ask` takes no images. */
 const TEXT_ONLY: HarnessOptions["fauxModels"] = [{ id: "faux-1", input: ["text"] }];
 
 function enabled(modelCalls: Record<string, unknown> = {}): HarnessOptions["setup"] {
@@ -95,25 +95,25 @@ function enabled(modelCalls: Record<string, unknown> = {}): HarnessOptions["setu
 const CATCH = (call: string) => [
 	"try:",
 	`    print(${call})`,
-	"except pi.ModelCallError as e:",
+	"except harness.ModelCallError as e:",
 	"    print(f'ModelCallError: {e}')",
 ].join("\n");
 
-test("Model calls are off by default: pi.ask raises pi.ModelCallError, sends nothing, and the description has no pi.ask", async () => {
+test("Model calls are off by default: harness.ask raises harness.ModelCallError, sends nothing, and the description has no harness.ask", async () => {
 	h = await createHarness();
 	const { result, text, description, requests } = await runCell(h, [
-		"print(issubclass(pi.ModelCallError, RuntimeError), 'ModelCallError' in pi.__all__, 'ask' in pi.__all__)",
-		CATCH("await pi.ask('hi')"),
+		"print(issubclass(harness.ModelCallError, RuntimeError), 'ModelCallError' in harness.__all__, 'ask' in harness.__all__)",
+		CATCH("await harness.ask('hi')"),
 	].join("\n"));
 	expect(result.isError).toBe(false);
 	expect(text).toBe("True True True\nModelCallError: Model calls are turned off (modelCalls.enabled: false)");
 	expect(requests).toEqual([]);
 	expect(result.usage).toBeUndefined();
-	expect(description).not.toContain("pi.ask");
+	expect(description).not.toContain("harness.ask");
 	expect(description).not.toContain("ModelCallError");
 });
 
-test("turning Model calls on appends only the pi.ask paragraph to the description, naming the limit and no model", async () => {
+test("turning Model calls on appends only the harness.ask paragraph to the description, naming the limit and no model", async () => {
 	h = await createHarness();
 	const off = (await runCell(h, "1")).description;
 	await h.dispose();
@@ -122,17 +122,17 @@ test("turning Model calls on appends only the pi.ask paragraph to the descriptio
 	expect(on.startsWith(`${off}\n\n`)).toBe(true);
 	const paragraph = on.slice(off.length + 2);
 	const [limits, lifetime, signature, ...guidance] = paragraph.split("\n");
-	expect(limits).toMatch(/^- Model calls \(`pi\.ask`\): at most 7 total per Cell, with at most 8 in flight\./);
+	expect(limits).toMatch(/^- Model calls \(`harness\.ask`\): at most 7 total per Cell, with at most 8 in flight\./);
 	expect(limits).toContain("remaining Cell budget");
-	expect(lifetime).toContain("Await Model calls in their originating Cell. Failed requests raise `pi.ModelCallError`.");
-	expect(signature).toMatch(/^- `await pi\.ask\(prompt: str, \*, system: str \| None = None\) -> str`/);
+	expect(lifetime).toContain("Await Model calls in their originating Cell. Failed requests raise `harness.ModelCallError`.");
+	expect(signature).toMatch(/^- `await harness\.ask\(prompt: str, \*, system: str \| None = None\) -> str`/);
 	expect(guidance.join("\n")).toContain("request a structured answer and validate it");
 	expect(guidance.join("\n")).toContain("return_exceptions=True");
 	expect(guidance.join("\n")).not.toMatch(/at most|ModelCallError/);
-	expect(paragraph).not.toMatch(/faux|pi\.classify/);
+	expect(paragraph).not.toMatch(/faux|harness\.classify/);
 });
 
-test("the pi.ask paragraph is present even when no Pi tool is callable, and the system prompt never mentions it", async () => {
+test("the harness.ask paragraph is present even when no Harness tool is callable, and the system prompt never mentions it", async () => {
 	h = await createHarness({ setup: enabled() });
 	let prompt = "";
 	const { description } = await runCell(h, "1");
@@ -141,20 +141,20 @@ test("the pi.ask paragraph is present even when no Pi tool is callable, and the 
 		return fauxAssistantMessage("hi");
 	}]);
 	await h.session.prompt("hi");
-	expect(description).toContain("pi.ask");
-	expect(description).not.toContain("`pi`:");
-	expect(prompt).not.toContain("pi.ask");
+	expect(description).toContain("harness.ask");
+	expect(description).not.toContain("`harness`:");
+	expect(prompt).not.toContain("harness.ask");
 	expect(prompt).not.toContain("Model call");
 });
 
-test("pi.ask returns the configured model's answer text without thinking, sending system, maxTokens, and reasoning", async () => {
+test("harness.ask returns the configured model's answer text without thinking, sending system, maxTokens, and reasoning", async () => {
 	h = await createHarness({
 		fauxModels: [{ id: "faux-1" }, { id: "thinker", reasoning: true, maxTokens: 1000 }],
 		setup: enabled({ model: "faux/thinker", thinking: "high", maxOutputTokens: 4096 }),
 	});
 	const { result, text, requests } = await runCell(
 		h,
-		"print(repr(await pi.ask('Classify: apple', system='Answer in one word.')))",
+		"print(repr(await harness.ask('Classify: apple', system='Answer in one word.')))",
 		() => fauxAssistantMessage([fauxThinking("it is a fruit"), fauxText("fruit")]),
 	);
 	expect(result.isError).toBe(false);
@@ -169,7 +169,7 @@ test("unset modelCalls.model uses the session model: maxOutputTokens caps maxTok
 		fauxModels: [{ id: "faux-1", reasoning: false, maxTokens: 16384 }, { id: "other" }],
 		setup: enabled({ thinking: "high", maxOutputTokens: 256 }),
 	});
-	const { text, requests } = await runCell(h, "print(await pi.ask('hi'))");
+	const { text, requests } = await runCell(h, "print(await harness.ask('hi'))");
 	expect(text).toBe("answer: hi");
 	expect(requests.map((r) => [r.model, r.system])).toEqual([["faux/faux-1", undefined]]);
 	expect(requests[0]!.options?.maxTokens).toBe(256);
@@ -178,8 +178,8 @@ test("unset modelCalls.model uses the session model: maxOutputTokens caps maxTok
 
 test("the tool result's usage is the sum over the Cell's Model calls", async () => {
 	h = await createHarness({ setup: enabled() });
-	const one = (await runCell(h, "print(await pi.ask('same prompt'))")).result.usage!;
-	const three = await runCell(h, "print(await asyncio.gather(*(pi.ask('same prompt') for _ in range(3))))");
+	const one = (await runCell(h, "print(await harness.ask('same prompt'))")).result.usage!;
+	const three = await runCell(h, "print(await asyncio.gather(*(harness.ask('same prompt') for _ in range(3))))");
 	expect(one.totalTokens).toBeGreaterThan(0);
 	expect(one.output).toBeGreaterThan(0);
 	expect(three.requests).toHaveLength(3);
@@ -199,7 +199,7 @@ test("asyncio.gather over 20 Model calls never has more than 8 in flight", async
 	let most = 0;
 	const { text, requests } = await runCell(
 		h,
-		"rs = await asyncio.gather(*(pi.ask(f'q{i}') for i in range(20)))\nprint(len(rs), rs[0], rs[19])",
+		"rs = await asyncio.gather(*(harness.ask(f'q{i}') for i in range(20)))\nprint(len(rs), rs[0], rs[19])",
 		async (request) => {
 			most = Math.max(most, ++inFlight);
 			await sleep(50);
@@ -239,7 +239,7 @@ test("the advertised fan-out keeps answers from a budget-sized batch when anothe
 
 test("the call after maxPerCell raises before it is sent; the next Cell gets a fresh budget", async () => {
 	h = await createHarness({ setup: enabled({ maxPerCell: 3 }) });
-	const { text, requests } = await runCell(h, "for i in range(4):\n" + CATCH("await pi.ask(f'q{i}')").replace(/^/gm, "    "));
+	const { text, requests } = await runCell(h, "for i in range(4):\n" + CATCH("await harness.ask(f'q{i}')").replace(/^/gm, "    "));
 	expect(text.split("\n")).toEqual([
 		"answer: q0",
 		"answer: q1",
@@ -247,19 +247,19 @@ test("the call after maxPerCell raises before it is sent; the next Cell gets a f
 		"ModelCallError: Model call limit reached: at most 3 per Cell (modelCalls.maxPerCell)",
 	]);
 	expect(requests.map((r) => r.prompt)).toEqual(["q0", "q1", "q2"]);
-	expect((await runCell(h, "print(await pi.ask('again'))")).text).toBe("answer: again");
+	expect((await runCell(h, "print(await harness.ask('again'))")).text).toBe("answer: again");
 });
 
-test("a provider error raises pi.ModelCallError with its text", async () => {
+test("a provider error raises harness.ModelCallError with its text", async () => {
 	h = await createHarness({ setup: enabled() });
-	const { text } = await runCell(h, CATCH("await pi.ask('hi')"), () =>
+	const { text } = await runCell(h, CATCH("await harness.ask('hi')"), () =>
 		fauxAssistantMessage([], { stopReason: "error", errorMessage: "rate limited" }));
 	expect(text).toBe("ModelCallError: rate limited");
 });
 
-test("pi.ask rejects truncated text without dropping its usage", async () => {
+test("harness.ask rejects truncated text without dropping its usage", async () => {
 	h = await createHarness({ setup: enabled({ maxOutputTokens: 4 }) });
-	const { result, text, requests } = await runCell(h, "await pi.ask('Extract a JSON name')", () =>
+	const { result, text, requests } = await runCell(h, "await harness.ask('Extract a JSON name')", () =>
 		fauxAssistantMessage('{"name": "', { stopReason: "length" }));
 	expect(result.isError).toBe(true);
 	expect(text).toContain("ModelCallError: Model answer truncated at the output limit; request a shorter answer or split the input");
@@ -275,43 +275,43 @@ test.each([false, true])("an unknown chat model isn't advertised or used (usable
 		...(classify ? withClassifier({ model: "faux/nope" }) : { setup: enabled({ model: "faux/nope" }) }),
 	});
 	expect(notices).toEqual([{
-		message: "pi-ipython config: Model faux/nope (modelCalls.model) not found; every pi.ask call will fail",
+		message: "pi-ipython config: Model faux/nope (modelCalls.model) not found; every harness.ask call will fail",
 		type: "warning",
 	}]);
-	const code = [CATCH("await pi.ask('hi')"), ...(classify ? [`print(await pi.classify({}, ${QUESTIONS}))`] : [])];
+	const code = [CATCH("await harness.ask('hi')"), ...(classify ? [`print(await harness.classify({}, ${QUESTIONS}))`] : [])];
 	const { text, requests, description } = await runCell(h, code.join("\n"));
 	expect(text.split("\n")).toEqual([
 		"ModelCallError: Model faux/nope (modelCalls.model) not found",
 		...(classify ? ["{}"] : []),
 	]);
 	expect(requests).toEqual([]);
-	expect(description).not.toMatch(/pi\.ask|asyncio\.gather/);
+	expect(description).not.toMatch(/harness\.ask|asyncio\.gather/);
 	if (classify) {
-		expect(description).toContain("- Model calls (`pi.classify`):");
+		expect(description).toContain("- Model calls (`harness.classify`):");
 		expect(description).toContain(CLASSIFY_SIGNATURE);
 		expect(h.classifier.requests).toHaveLength(1);
 	} else {
-		expect(description).not.toMatch(/pi\.classify|Model calls|ModelCallError/);
+		expect(description).not.toMatch(/harness\.classify|Model calls|ModelCallError/);
 	}
 });
 
-test("pi.ask using the session model is advertised only while credentials are available", async () => {
+test("harness.ask using the session model is advertised only while credentials are available", async () => {
 	const auth = vi.spyOn(ModelRegistry.prototype, "hasConfiguredAuth").mockReturnValue(false);
 	try {
 		const notices: string[] = [];
 		h = await createHarness({ ui: { notify: (message) => notices.push(message) }, setup: enabled() });
 		expect(notices).toEqual([
-			"pi-ipython config: No credentials for faux/faux-1, the model for Model calls; every pi.ask call will fail",
+			"pi-ipython config: No credentials for faux/faux-1, the model for Model calls; every harness.ask call will fail",
 		]);
-		const { text, requests, description } = await runCell(h, CATCH("await pi.ask('hi')"));
+		const { text, requests, description } = await runCell(h, CATCH("await harness.ask('hi')"));
 		expect(text).toBe("ModelCallError: No credentials for faux/faux-1, the model for Model calls");
 		expect(requests).toEqual([]);
-		expect(description).not.toContain("pi.ask");
+		expect(description).not.toContain("harness.ask");
 	} finally {
 		auth.mockRestore();
 	}
-	const available = await runCell(h!, "print(await pi.ask('hi'))");
-	expect(available.description).toContain("await pi.ask(");
+	const available = await runCell(h!, "print(await harness.ask('hi'))");
+	expect(available.description).toContain("await harness.ask(");
 	expect(available.text).toBe("answer: hi");
 });
 
@@ -321,9 +321,9 @@ test("aborting a Cell during a Model call aborts the call and retains completed 
 	const started = new Promise<void>((resolve) => { markStarted = resolve; });
 	let aborted = false;
 	const fast: ModelReply = () => fauxAssistantMessage("A deliberately longer answer than the slow call will return.");
-	const completed = (await runCell(h, "await pi.ask('fast')", fast)).result.usage!;
+	const completed = (await runCell(h, "await harness.ask('fast')", fast)).result.usage!;
 	expect(completed.output).toBeGreaterThan(2);
-	const run = runCell(h, "await pi.ask('fast')\nx = await pi.ask('slow')", async (request, options) => {
+	const run = runCell(h, "await harness.ask('fast')\nx = await harness.ask('slow')", async (request, options) => {
 		if (request.prompt === "fast") return fast(request, options);
 		markStarted();
 		await new Promise((resolve) => options?.signal?.addEventListener("abort", resolve, { once: true }));
@@ -378,11 +378,11 @@ test.each(["abort", "close"])("image preparation cannot queue after Cell %s", as
 
 test("a Kernel replacement preserves usage already gathered by the Cell", async () => {
 	h = await createHarness({ setup: enabled() });
-	const first = await runCell(h, "await pi.ask('fast')");
+	const first = await runCell(h, "await harness.ask('fast')");
 	expect(first.result.usage?.totalTokens).toBeGreaterThan(0);
 	const [pid] = kernelPids();
 	expect(pid).toBeDefined();
-	const { result } = await runCell(h, "await pi.ask('fast')\nawait pi.ask('replace')", (request, options) => {
+	const { result } = await runCell(h, "await harness.ask('fast')\nawait harness.ask('replace')", (request, options) => {
 		if (request.prompt === "fast") return echo(request, options);
 		process.kill(pid!, "SIGKILL");
 		return new Promise((resolve) => {
@@ -393,14 +393,14 @@ test("a Kernel replacement preserves usage already gathered by the Cell", async 
 	expect(result.usage).toEqual(first.result.usage);
 });
 
-test("a background task calling pi.ask after its Cell returned raises pi.ModelCallError and sends nothing", async () => {
+test("a background task calling harness.ask after its Cell returned raises harness.ModelCallError and sends nothing", async () => {
 	h = await createHarness({ setup: enabled() });
 	const first = await runCell(h, [
 		"async def late():",
 		"    await asyncio.sleep(0.2)",
 		"    try:",
-		"        return await pi.ask('late')",
-		"    except pi.ModelCallError as e:",
+		"        return await harness.ask('late')",
+		"    except harness.ModelCallError as e:",
 		"        return f'ModelCallError: {e}'",
 		"background = asyncio.create_task(late())",
 	].join("\n"));
@@ -423,13 +423,13 @@ test.each([
 		setup: (dirs) => writeConfigs(dirs, {}, invalid),
 	});
 	expect(notices).toEqual(['pi-ipython config: Project "modelCalls" is ignored because the project is not trusted']);
-	const untrusted = await runCell(h, CATCH("await pi.ask('hi')"));
+	const untrusted = await runCell(h, CATCH("await harness.ask('hi')"));
 	expect(untrusted.text).toBe("ModelCallError: Model calls are turned off (modelCalls.enabled: false)");
-	expect(untrusted.description).not.toContain("pi.ask");
+	expect(untrusted.description).not.toContain("harness.ask");
 	await h.dispose();
 
 	h = await createHarness({ projectTrusted: true, setup: (dirs) => writeConfigs(dirs, {}, valid) });
-	expect((await runCell(h, "print(await pi.ask('hi'))")).text).toBe("answer: hi");
+	expect((await runCell(h, "print(await harness.ask('hi'))")).text).toBe("answer: hi");
 });
 
 test("invalid modelCalls values are reported with the file and key, and the defaults apply", async () => {
@@ -453,7 +453,7 @@ test("invalid modelCalls values are reported with the file and key, and the defa
 		`pi-ipython config: ${file}: "modelCalls.thinking" must be one of ${levels}, got "extreme"`,
 		`pi-ipython config: ${file}: unknown key "modelCalls.budget"`,
 	]);
-	const { text } = await runCell(h, CATCH("await pi.ask('hi')"));
+	const { text } = await runCell(h, CATCH("await harness.ask('hi')"));
 	expect(text).toBe("ModelCallError: Model calls are turned off (modelCalls.enabled: false)");
 });
 
@@ -473,7 +473,7 @@ test("valid modelCalls values apply: maxOutputTokens, maxPerCell, and thinking r
 		fauxModels: [{ id: "faux-1", reasoning: true }],
 		setup: enabled({ maxPerCell: 1, maxOutputTokens: 77, thinking: "minimal" }),
 	});
-	const { text, requests } = await runCell(h, ["print(await pi.ask('a'))", CATCH("await pi.ask('b')")].join("\n"));
+	const { text, requests } = await runCell(h, ["print(await harness.ask('a'))", CATCH("await harness.ask('b')")].join("\n"));
 	expect(text).toBe("answer: a\nModelCallError: Model call limit reached: at most 1 per Cell (modelCalls.maxPerCell)");
 	expect(requests[0]!.options).toMatchObject({ maxTokens: 77, reasoning: "minimal" });
 	// Budget-based reasoning adapters may add thinking tokens up to the request model's ceiling.
@@ -546,7 +546,7 @@ test.each([
 	if (cost) priceModelCalls(cost);
 	h = await createHarness({ setup: enabled() });
 	const updates = recordUpdates(h);
-	const { result } = await runCell(h, "print(await pi.ask('hi'))\nawait asyncio.sleep(0.3)");
+	const { result } = await runCell(h, "print(await harness.ask('hi'))\nawait asyncio.sleep(0.3)");
 	const tokens = result.usage!.totalTokens;
 	expect(tokens).toBeGreaterThan(0);
 	expect(tokens).toBeLessThan(1000);
@@ -566,7 +566,7 @@ test.each([
 	h = await createHarness({ setup: enabled() });
 	const updates = recordUpdates(h);
 	const long = "x".repeat(2000);
-	const { result } = await runCell(h, "for i in range(3):\n    await pi.ask(f'q{i}')\nawait asyncio.sleep(0.3)", async () => {
+	const { result } = await runCell(h, "for i in range(3):\n    await harness.ask(f'q{i}')\nawait asyncio.sleep(0.3)", async () => {
 		await sleep(150);
 		return fauxAssistantMessage(long);
 	});
@@ -585,7 +585,7 @@ test.each([
 	if (cost) expect(live.some((text) => /^\d model calls? · \S+ tok · \$0\.010$/m.test(text))).toBe(true);
 });
 
-// pi.classify: classifier Model calls, answered by the harness's faux classifier.
+// harness.classify: classifier Model calls, answered by the harness's faux classifier.
 
 /** A bool, a choice, and a score question, as a Python expression. */
 const QUESTIONS = `{
@@ -614,15 +614,15 @@ function withClassifier(modelCalls: Record<string, unknown> = {}): HarnessOption
 	return { fauxClassifier: {}, setup: enabled({ classifier: FAUX_CLASSIFIER, ...modelCalls }) };
 }
 
-const CLASSIFY_SIGNATURE = "- `await pi.classify(state: dict, questions: dict) -> dict`";
+const CLASSIFY_SIGNATURE = "- `await harness.classify(state: dict, questions: dict) -> dict`";
 
-test("pi.classify returns the classifier's bool, choice, and score answers unchanged, sending exactly the Cell's state and questions", async () => {
+test("harness.classify returns the classifier's bool, choice, and score answers unchanged, sending exactly the Cell's state and questions", async () => {
 	h = await createHarness({ ...withClassifier(), fauxModels: TEXT_ONLY });
 	h.classifier.setReply(() => ({ answers: ANSWERS, usage: USAGE }));
 	const { result, text, description, requests } = await runCell(h, [
-		"print('classify' in pi.__all__)",
+		"print('classify' in harness.__all__)",
 		`state = {"review": "Great, but it arrived late", "stars": 4, "tags": ["late", None], "meta": {"verified": True, "score": 0.5}}`,
-		`answers = await pi.classify(state, ${QUESTIONS})`,
+		`answers = await harness.classify(state, ${QUESTIONS})`,
 		"print(json.dumps(answers, sort_keys=True))",
 	].join("\n"));
 	expect(result.isError).toBe(false);
@@ -642,10 +642,10 @@ test("pi.classify returns the classifier's bool, choice, and score answers uncha
 	expect(result.details).toMatchObject({ modelCalls: { count: 1, totalTokens: 102, cost: 0.0015 } });
 	const lines = description.split("\n");
 	const shared = lines.findIndex((line) => line.startsWith("- Model calls ("));
-	const ask = lines.findIndex((line) => line.startsWith("- `await pi.ask("));
+	const ask = lines.findIndex((line) => line.startsWith("- `await harness.ask("));
 	const classify = lines.findIndex((line) => line.startsWith(CLASSIFY_SIGNATURE));
 	expect(shared).toBeGreaterThanOrEqual(0);
-	expect(lines[shared]).toMatch(/^- Model calls \(`pi\.ask` and `pi\.classify`\): at most 100 total per Cell, with at most 8 in flight\./);
+	expect(lines[shared]).toMatch(/^- Model calls \(`harness\.ask` and `harness\.classify`\): at most 100 total per Cell, with at most 8 in flight\./);
 	expect(ask).toBeGreaterThan(shared);
 	expect(classify).toBeGreaterThan(ask);
 	const classifierGuidance = lines.slice(classify).join("\n");
@@ -658,7 +658,7 @@ test("the advertised classifier example passes a question-ID map and reads a typ
 	h = await createHarness(withClassifier());
 	h.classifier.setReply(() => ({ answers: { positive: ANSWERS.positive } }));
 	const { description } = await runCell(h, "1");
-	const example = description.match(/`(a = await pi\.classify\([^`]+\))`; read `([^`]+)`/);
+	const example = description.match(/`(a = await harness\.classify\([^`]+\))`; read `([^`]+)`/);
 	expect(example).not.toBeNull();
 	const { result, text } = await runCell(h, `text = 'Great!'\n${example![1]}\nprint(${example![2]})`);
 	expect(result.isError).toBe(false);
@@ -675,7 +675,7 @@ test("the advertised classifier example passes a question-ID map and reads a typ
 	}]);
 });
 
-test("pi.ask and pi.classify share the 8-in-flight cap", async () => {
+test("harness.ask and harness.classify share the 8-in-flight cap", async () => {
 	h = await createHarness(withClassifier());
 	let inFlight = 0;
 	let most = 0;
@@ -688,7 +688,7 @@ test("pi.ask and pi.classify share the 8-in-flight cap", async () => {
 	h.classifier.setReply(() => slow({ answers: { positive: ANSWERS.positive } }));
 	const { text, requests } = await runCell(h, [
 		"async def one(i):",
-		`    return await (pi.classify({"i": i}, ${QUESTIONS}) if i % 2 else pi.ask(f"q{i}"))`,
+		`    return await (harness.classify({"i": i}, ${QUESTIONS}) if i % 2 else harness.ask(f"q{i}"))`,
 		"rs = await asyncio.gather(*(one(i) for i in range(20)))",
 		"print(len(rs), rs[0], rs[1]['positive']['probability'])",
 	].join("\n"), (request) => slow(fauxAssistantMessage(`answer: ${request.prompt}`)));
@@ -698,13 +698,13 @@ test("pi.ask and pi.classify share the 8-in-flight cap", async () => {
 	expect(most).toBe(8);
 });
 
-test("pi.ask and pi.classify share maxPerCell: the call over it raises without being sent", async () => {
+test("harness.ask and harness.classify share maxPerCell: the call over it raises without being sent", async () => {
 	h = await createHarness(withClassifier({ maxPerCell: 3 }));
 	const { text, requests } = await runCell(h, [
-		CATCH("await pi.ask('a')"),
-		CATCH(`await pi.classify({'n': 1}, ${QUESTIONS})`),
-		CATCH("await pi.ask('b')"),
-		CATCH(`await pi.classify({'n': 2}, ${QUESTIONS})`),
+		CATCH("await harness.ask('a')"),
+		CATCH(`await harness.classify({'n': 1}, ${QUESTIONS})`),
+		CATCH("await harness.ask('b')"),
+		CATCH(`await harness.classify({'n': 2}, ${QUESTIONS})`),
 	].join("\n"));
 	expect(text.split("\n")).toEqual([
 		"answer: a",
@@ -716,7 +716,7 @@ test("pi.ask and pi.classify share maxPerCell: the call over it raises without b
 	expect(h.classifier.requests.map((r) => r.state)).toEqual([{ n: 1 }]);
 });
 
-test("wrong pi.classify argument types raise TypeError or ValueError, send nothing, and use no budget", async () => {
+test("wrong harness.classify argument types raise TypeError or ValueError, send nothing, and use no budget", async () => {
 	h = await createHarness(withClassifier({ maxPerCell: 1 }));
 	const attempt = (call: string) => [
 		"try:",
@@ -725,13 +725,13 @@ test("wrong pi.classify argument types raise TypeError or ValueError, send nothi
 		"    print(type(e).__name__, e)",
 	].join("\n");
 	const { text } = await runCell(h, [
-		attempt(`pi.classify([1], ${QUESTIONS})`),
-		attempt(`pi.classify({'s': {1, 2}}, ${QUESTIONS})`),
-		attempt(`pi.classify({'x': float('nan')}, ${QUESTIONS})`),
-		attempt("pi.classify({'n': 1}, [])"),
-		attempt("pi.classify({'n': 1}, {})"),
-		attempt("pi.classify({'n': 1})"),
-		`print(await pi.classify({'n': 1}, ${QUESTIONS}))`,
+		attempt(`harness.classify([1], ${QUESTIONS})`),
+		attempt(`harness.classify({'s': {1, 2}}, ${QUESTIONS})`),
+		attempt(`harness.classify({'x': float('nan')}, ${QUESTIONS})`),
+		attempt("harness.classify({'n': 1}, [])"),
+		attempt("harness.classify({'n': 1}, {})"),
+		attempt("harness.classify({'n': 1})"),
+		`print(await harness.classify({'n': 1}, ${QUESTIONS}))`,
 	].join("\n"));
 	const lines = text.split("\n");
 	expect(lines).toHaveLength(7);
@@ -747,9 +747,9 @@ test("wrong pi.classify argument types raise TypeError or ValueError, send nothi
 test("non-JSON classifier questions raise ModelCallError without sending or using budget", async () => {
 	h = await createHarness(withClassifier({ maxPerCell: 1 }));
 	const { text } = await runCell(h, [
-		CATCH("await pi.classify({}, {'q': {'criteria': {1, 2}}})"),
-		CATCH("await pi.classify({}, {'q': {'criteria': [float('nan')]}})"),
-		`print(await pi.classify({'n': 1}, ${QUESTIONS}))`,
+		CATCH("await harness.classify({}, {'q': {'criteria': {1, 2}}})"),
+		CATCH("await harness.classify({}, {'q': {'criteria': [float('nan')]}})"),
+		`print(await harness.classify({'n': 1}, ${QUESTIONS}))`,
 	].join("\n"));
 	const lines = text.split("\n");
 	expect(lines).toHaveLength(3);
@@ -759,18 +759,18 @@ test("non-JSON classifier questions raise ModelCallError without sending or usin
 	expect(h.classifier.requests.map((request) => request.state)).toEqual([{ n: 1 }]);
 });
 
-test("with modelCalls.classifier unset, pi.classify is not described and fails naming the key, without counting", async () => {
+test("with modelCalls.classifier unset, harness.classify is not described and fails naming the key, without counting", async () => {
 	const notices: string[] = [];
 	h = await createHarness({ fauxClassifier: {}, ui: { notify: (message) => notices.push(message) }, setup: enabled({ maxPerCell: 1 }) });
-	const { text, description } = await runCell(h, [CATCH(`await pi.classify({'n': 1}, ${QUESTIONS})`), CATCH("await pi.ask('hi')")].join("\n"));
+	const { text, description } = await runCell(h, [CATCH(`await harness.classify({'n': 1}, ${QUESTIONS})`), CATCH("await harness.ask('hi')")].join("\n"));
 	expect(text.split("\n")).toEqual([
 		"ModelCallError: No classifier is set for Model calls (modelCalls.classifier)",
 		"answer: hi",
 	]);
 	expect(h.classifier.requests).toEqual([]);
 	expect(notices).toEqual([]);
-	expect(description).not.toContain("pi.classify");
-	expect(description).toContain("- Model calls (`pi.ask`): at most 1 total per Cell, with at most 8 in flight.");
+	expect(description).not.toContain("harness.classify");
+	expect(description).toContain("- Model calls (`harness.ask`): at most 1 total per Cell, with at most 8 in flight.");
 });
 
 test.each([
@@ -786,7 +786,7 @@ test.each([
 		apiKey: "$PI_IPYTHON_TEST_MISSING_CLASSIFIER_KEY",
 		error: `No credentials for ${FAUX_CLASSIFIER}, the classifier for Model calls`,
 	},
-])("a classifier $problem warns at start, is not described, and every pi.classify call fails", async ({ classifier, apiKey, error }) => {
+])("a classifier $problem warns at start, is not described, and every harness.classify call fails", async ({ classifier, apiKey, error }) => {
 	vi.stubEnv("PI_IPYTHON_TEST_MISSING_CLASSIFIER_KEY", undefined);
 	const notices: { message: string; type?: string }[] = [];
 	h = await createHarness({
@@ -794,21 +794,21 @@ test.each([
 		fauxClassifier: { apiKey },
 		ui: { notify: (message, type) => notices.push({ message, type }) },
 	});
-	expect(notices).toEqual([{ message: `pi-ipython config: ${error}; every pi.classify call will fail`, type: "warning" }]);
-	const { text, description } = await runCell(h, [CATCH(`await pi.classify({'n': 1}, ${QUESTIONS})`), CATCH("await pi.ask('hi')")].join("\n"));
+	expect(notices).toEqual([{ message: `pi-ipython config: ${error}; every harness.classify call will fail`, type: "warning" }]);
+	const { text, description } = await runCell(h, [CATCH(`await harness.classify({'n': 1}, ${QUESTIONS})`), CATCH("await harness.ask('hi')")].join("\n"));
 	expect(text.split("\n")).toEqual([`ModelCallError: ${error}`, "answer: hi"]);
 	expect(h.classifier.requests).toEqual([]);
-	expect(description).toContain("pi.ask");
-	expect(description).not.toContain("pi.classify");
+	expect(description).toContain("harness.ask");
+	expect(description).not.toContain("harness.classify");
 });
 
 test("a project modelCalls.classifier applies only when the project is trusted", async () => {
 	const setup: HarnessOptions["setup"] = (dirs) => writeConfigs(dirs, { modelCalls: { enabled: true } }, { modelCalls: { classifier: FAUX_CLASSIFIER } });
-	const call = CATCH(`await pi.classify({'n': 1}, ${QUESTIONS})`);
+	const call = CATCH(`await harness.classify({'n': 1}, ${QUESTIONS})`);
 	h = await createHarness({ fauxClassifier: {}, projectTrusted: false, setup });
 	const untrusted = await runCell(h, call);
 	expect(untrusted.text).toBe("ModelCallError: No classifier is set for Model calls (modelCalls.classifier)");
-	expect(untrusted.description).not.toContain("pi.classify");
+	expect(untrusted.description).not.toContain("harness.classify");
 	expect(h.classifier.requests).toEqual([]);
 	await h.dispose();
 
@@ -819,18 +819,18 @@ test("a project modelCalls.classifier applies only when the project is trusted",
 	expect(h.classifier.requests).toHaveLength(1);
 });
 
-test("modelCalls.enabled false makes pi.classify fail and leaves it undescribed", async () => {
+test("modelCalls.enabled false makes harness.classify fail and leaves it undescribed", async () => {
 	h = await createHarness({ fauxClassifier: {}, setup: (dirs) => writeConfigs(dirs, { modelCalls: { classifier: FAUX_CLASSIFIER } }) });
-	const { text, description } = await runCell(h, CATCH(`await pi.classify({'n': 1}, ${QUESTIONS})`));
+	const { text, description } = await runCell(h, CATCH(`await harness.classify({'n': 1}, ${QUESTIONS})`));
 	expect(text).toBe("ModelCallError: Model calls are turned off (modelCalls.enabled: false)");
-	expect(description).not.toContain("pi.classify");
+	expect(description).not.toContain("harness.classify");
 	expect(h.classifier.requests).toEqual([]);
 });
 
-test.each(["error", "aborted"] as const)("a classifier result with stopReason %s raises pi.ModelCallError with its text, and its usage still counts", async (stopReason) => {
+test.each(["error", "aborted"] as const)("a classifier result with stopReason %s raises harness.ModelCallError with its text, and its usage still counts", async (stopReason) => {
 	h = await createHarness(withClassifier());
 	h.classifier.setReply(() => ({ stopReason, errorMessage: "classifier overloaded", usage: USAGE }));
-	const { result, text } = await runCell(h, CATCH(`await pi.classify({'n': 1}, ${QUESTIONS})`));
+	const { result, text } = await runCell(h, CATCH(`await harness.classify({'n': 1}, ${QUESTIONS})`));
 	expect(text).toBe("ModelCallError: classifier overloaded");
 	expect(result.usage).toEqual(USAGE);
 	expect(result.details).toMatchObject({ modelCalls: { count: 1, totalTokens: 102 } });
@@ -840,14 +840,14 @@ test("a classifier result without usage counts in the Model-call line with 0 tok
 	h = await createHarness(withClassifier());
 	h.classifier.setReply(() => ({ answers: { positive: ANSWERS.positive } }));
 	const updates = recordUpdates(h);
-	const { result, text } = await runCell(h, `print(await pi.classify({'n': 1}, ${QUESTIONS}))`);
+	const { result, text } = await runCell(h, `print(await harness.classify({'n': 1}, ${QUESTIONS}))`);
 	expect(text).toBe("{'positive': {'type': 'bool', 'probability': 0.875}}");
 	expect(result.usage).toBeUndefined();
 	expect(result.details).toMatchObject({ modelCalls: { count: 1, totalTokens: 0, cost: 0 } });
 	expect(renderRows(h, updates, result).final.split("\n")).toContain("1 model call · 0 tok · $0");
 });
 
-test("aborting a Cell aborts its pi.classify call in flight", async () => {
+test("aborting a Cell aborts its harness.classify call in flight", async () => {
 	h = await createHarness(withClassifier());
 	let markStarted!: () => void;
 	const started = new Promise<void>((resolve) => { markStarted = resolve; });
@@ -858,7 +858,7 @@ test("aborting a Cell aborts its pi.classify call in flight", async () => {
 		aborted = options?.signal?.aborted === true;
 		return { stopReason: "aborted" };
 	});
-	const run = runCell(h, `x = await pi.classify({'n': 1}, ${QUESTIONS})`);
+	const run = runCell(h, `x = await harness.classify({'n': 1}, ${QUESTIONS})`);
 	await started;
 	await h.session.abort();
 	const { result, text } = await run;
@@ -867,14 +867,14 @@ test("aborting a Cell aborts its pi.classify call in flight", async () => {
 	expect(text).toContain("KeyboardInterrupt");
 });
 
-test("a background task calling pi.classify after its Cell returned raises pi.ModelCallError and sends nothing", async () => {
+test("a background task calling harness.classify after its Cell returned raises harness.ModelCallError and sends nothing", async () => {
 	h = await createHarness(withClassifier());
 	const first = await runCell(h, [
 		"async def late():",
 		"    await asyncio.sleep(0.2)",
 		"    try:",
-		`        return await pi.classify({'n': 1}, ${QUESTIONS})`,
-		"    except pi.ModelCallError as e:",
+		`        return await harness.classify({'n': 1}, ${QUESTIONS})`,
+		"    except harness.ModelCallError as e:",
 		"        return f'ModelCallError: {e}'",
 		"background = asyncio.create_task(late())",
 	].join("\n"));
@@ -911,7 +911,7 @@ test("classifier detects mixed paths and bytes from content, using the Kernel's 
 		"interleaved = bytearray(2 * len(payloads[2]))",
 		"interleaved[::2] = payloads[2]",
 		"raw = [payloads[0], bytearray(payloads[1]), memoryview(interleaved)[::2], payloads[3]]",
-		`print(await pi.classify({}, ${QUESTIONS}, images=paths + raw))`,
+		`print(await harness.classify({}, ${QUESTIONS}, images=paths + raw))`,
 		"assert not any(name == 'PIL' or name.startswith('PIL.') for name in sys.modules)",
 	].join("\n"));
 	expect(result.isError).toBe(false);
@@ -938,7 +938,7 @@ test("Pillow images mix with paths and bytes and reach the classifier as PNG wit
 		"from PIL import Image",
 		"from matplotlib.figure import Figure",
 		"try:",
-		`    await pi.classify({}, ${QUESTIONS}, images=[Figure()])`,
+		`    await harness.classify({}, ${QUESTIONS}, images=[Figure()])`,
 		"except TypeError:",
 		"    print('Figure rejected')",
 		`path = Path(${JSON.stringify(path)})`,
@@ -949,7 +949,7 @@ test("Pillow images mix with paths and bytes and reach the classifier as PNG wit
 		"integer.putpixel((0, 0), 1000)",
 		"integer.info['transparency'] = 1000",
 		"opaque = Image.new('I', (2, 3), 127)",
-		`print(await pi.classify({}, ${QUESTIONS}, images=[path, rgba, path.read_bytes(), cmyk, premultiplied, integer, opaque]))`,
+		`print(await harness.classify({}, ${QUESTIONS}, images=[path, rgba, path.read_bytes(), cmyk, premultiplied, integer, opaque]))`,
 		"assert cmyk.mode == 'CMYK'",
 		"assert integer.mode == 'I' and integer.info['transparency'] == 1000",
 	].join("\n"));
@@ -993,7 +993,7 @@ test.skipIf(process.platform === "win32")("classifier paths follow symlinks befo
 	const { result } = await runCell(h, [
 		`os.chdir(${JSON.stringify(h.cwd)})`,
 		"with open('link/../photo', 'rb') as photo:",
-		`    await pi.classify({}, ${QUESTIONS}, images=['link/../photo', photo.read()])`,
+		`    await harness.classify({}, ${QUESTIONS}, images=['link/../photo', photo.read()])`,
 	].join("\n"));
 	expect(result.isError).toBe(false);
 	const image = { type: "image", data: png.toString("base64"), mimeType: "image/png" };
@@ -1005,10 +1005,10 @@ test("image preparation errors send nothing and spend no budget or TUI count", a
 	const badFile = join(h.cwd, "bad.png");
 	await writeFile(badFile, "not an image");
 	const { result, text } = await runCell(h, [
-		CATCH(`await pi.classify({}, ${QUESTIONS}, images=[${JSON.stringify(badFile)}])`),
-		CATCH(`await pi.classify({}, ${QUESTIONS}, images=[b'not an image'])`),
-		CATCH(`await pi.classify({}, ${QUESTIONS}, images=[${JSON.stringify(join(h.cwd, "missing.png"))}])`),
-		CATCH(`await pi.classify({}, ${QUESTIONS}, images=[${JSON.stringify(h.cwd)}])`),
+		CATCH(`await harness.classify({}, ${QUESTIONS}, images=[${JSON.stringify(badFile)}])`),
+		CATCH(`await harness.classify({}, ${QUESTIONS}, images=[b'not an image'])`),
+		CATCH(`await harness.classify({}, ${QUESTIONS}, images=[${JSON.stringify(join(h.cwd, "missing.png"))}])`),
+		CATCH(`await harness.classify({}, ${QUESTIONS}, images=[${JSON.stringify(h.cwd)}])`),
 	].join("\n"));
 	expect(result.isError).toBe(false);
 	expect(text.match(/ModelCallError:/g)).toHaveLength(4);
@@ -1016,8 +1016,8 @@ test("image preparation errors send nothing and spend no budget or TUI count", a
 	expect(h.classifier.requests).toEqual([]);
 	expect(result.details).not.toHaveProperty("modelCalls");
 	const next = await runCell(h, [
-		CATCH(`await pi.classify({}, ${QUESTIONS}, images=[b'bad'])`),
-		`print(await pi.classify({}, ${QUESTIONS}, images=[]))`,
+		CATCH(`await harness.classify({}, ${QUESTIONS}, images=[b'bad'])`),
+		`print(await harness.classify({}, ${QUESTIONS}, images=[]))`,
 	].join("\n"));
 	expect(next.text).toMatch(/Unsupported image format.*\n\{\}/s);
 	expect(h.classifier.requests).toHaveLength(1);
@@ -1027,8 +1027,8 @@ test("image preparation errors send nothing and spend no budget or TUI count", a
 test("text-only classifier rejects images before counting and omits image guidance", async () => {
 	h = await createHarness({ ...withClassifier({ maxPerCell: 1 }), fauxModels: TEXT_ONLY });
 	const { result, text, description } = await runCell(h, [
-		CATCH(`await pi.classify({}, ${QUESTIONS}, images=[b'anything'])`),
-		`print(await pi.classify({}, ${QUESTIONS}, images=None))`,
+		CATCH(`await harness.classify({}, ${QUESTIONS}, images=[b'anything'])`),
+		`print(await harness.classify({}, ${QUESTIONS}, images=None))`,
 	].join("\n"));
 	expect(text).toBe("ModelCallError: Classifier does not accept image input\n{}");
 	expect(description).toContain(CLASSIFY_SIGNATURE);
@@ -1043,11 +1043,11 @@ test("invalid images arguments raise TypeError locally without spending budget",
 	const { result, text } = await runCell(h, [
 		...invalid.map((value) => [
 			"try:",
-			`    await pi.classify({}, ${QUESTIONS}, images=${value})`,
+			`    await harness.classify({}, ${QUESTIONS}, images=${value})`,
 			"except TypeError as e:",
 			"    print(type(e).__name__)",
 		].join("\n")),
-		`print(await pi.classify({}, ${QUESTIONS}))`,
+		`print(await harness.classify({}, ${QUESTIONS}))`,
 	].join("\n"));
 	expect(result.isError).toBe(false);
 	expect(text.split("\n")).toEqual([...invalid.map(() => "TypeError"), "{}"]);
@@ -1055,13 +1055,13 @@ test("invalid images arguments raise TypeError locally without spending budget",
 	expect(result.details).toMatchObject({ modelCalls: { count: 1 } });
 });
 
-const ASK_SIGNATURE = "- `await pi.ask(prompt: str, *, system: str | None = None) -> str`";
-const ASK_IMAGES_SIGNATURE = "- `await pi.ask(prompt: str, *, system: str | None = None, images: list | None = None) -> str`";
+const ASK_SIGNATURE = "- `await harness.ask(prompt: str, *, system: str | None = None) -> str`";
+const ASK_IMAGES_SIGNATURE = "- `await harness.ask(prompt: str, *, system: str | None = None, images: list | None = None) -> str`";
 const ASK_IMAGES_USE = "Pass `images` to read or describe many images without adding them to the context";
 const ASK_SELF_CONTAINED = "the model sees only what you pass and returns its answer text\n  - Use it for semantic work code cannot do reliably, such as summarizing or extracting from text. Make each prompt self-contained: paste in the text to process, the criteria, and the output format.";
 const IMAGES_LINE = "takes a list of paths, bytes, or PIL.Image; PNG/JPEG/WebP/GIF. Relative paths use the Kernel's current directory.";
 
-test("pi.ask sends mixed paths, bytes, and Pillow images in list order before the prompt text", async () => {
+test("harness.ask sends mixed paths, bytes, and Pillow images in list order before the prompt text", async () => {
 	h = await createHarness({ setup: enabled() });
 	const dir = join(h.cwd, "images");
 	const fixtures = await writeImageFixtures(dir);
@@ -1072,7 +1072,7 @@ test("pi.ask sends mixed paths, bytes, and Pillow images in list order before th
 		"interleaved = bytearray(2 * len(Path('2.txt').read_bytes()))",
 		"interleaved[::2] = Path('2.txt').read_bytes()",
 		"images = ['0.txt', Image.new('RGB', (3, 2), (1, 2, 3)), Path('1.txt'), memoryview(interleaved)[::2], bytearray(Path('3.txt').read_bytes())]",
-		"print(await pi.ask('Describe them', system='Be brief.', images=images))",
+		"print(await harness.ask('Describe them', system='Be brief.', images=images))",
 	].join("\n"));
 	expect(result.isError).toBe(false);
 	expect(text).toBe("answer: Describe them");
@@ -1092,8 +1092,8 @@ test("pi.ask sends mixed paths, bytes, and Pillow images in list order before th
 test("images for a text-only ask model raise before sending or counting; images=[] works", async () => {
 	h = await createHarness({ fauxModels: TEXT_ONLY, setup: enabled({ maxPerCell: 1 }) });
 	const { result, text, description, requests } = await runCell(h, [
-		CATCH("await pi.ask('hi', images=[b'anything'])"),
-		"print(await pi.ask('hi', images=[]))",
+		CATCH("await harness.ask('hi', images=[b'anything'])"),
+		"print(await harness.ask('hi', images=[]))",
 	].join("\n"));
 	expect(text).toBe("ModelCallError: Model faux/faux-1 does not accept image input\nanswer: hi");
 	expect(requests.map((r) => r.blocks)).toEqual([["text"]]);
@@ -1103,22 +1103,22 @@ test("images for a text-only ask model raise before sending or counting; images=
 	expect(description).not.toMatch(/images[=:]|`images`|PIL\.Image|PNG\/JPEG|without tools or history/);
 });
 
-test("pi.ask image errors raise ModelCallError before counting; invalid arguments raise TypeError", async () => {
+test("harness.ask image errors raise ModelCallError before counting; invalid arguments raise TypeError", async () => {
 	h = await createHarness({ setup: enabled({ maxPerCell: 1 }) });
 	await writeFile(join(h.cwd, "bad.png"), "not an image");
 	const invalid = ["'a.png'", "b'abc'", "()", "[1]", "[None]", "['ok.png', []]"];
 	const { result, text, requests } = await runCell(h, [
 		`os.chdir(${JSON.stringify(h.cwd)})`,
-		CATCH("await pi.ask('hi', images=['bad.png'])"),
-		CATCH("await pi.ask('hi', images=[b'GIF87'])"),
-		CATCH("await pi.ask('hi', images=['missing.png'])"),
+		CATCH("await harness.ask('hi', images=['bad.png'])"),
+		CATCH("await harness.ask('hi', images=[b'GIF87'])"),
+		CATCH("await harness.ask('hi', images=['missing.png'])"),
 		...invalid.map((value) => [
 			"try:",
-			`    await pi.ask('hi', images=${value})`,
+			`    await harness.ask('hi', images=${value})`,
 			"except TypeError as e:",
 			"    print(type(e).__name__)",
 		].join("\n")),
-		"print(await pi.ask('hi'))",
+		"print(await harness.ask('hi'))",
 	].join("\n"));
 	const lines = text.split("\n");
 	expect(lines.slice(0, 3)).toEqual([
@@ -1135,8 +1135,8 @@ test("a provider rejecting an image call counts it, raises ModelCallError, and k
 	h = await createHarness({ setup: enabled({ maxPerCell: 1 }) });
 	const png = await readFile(new URL("../fixtures/classifier/pixel.png", import.meta.url));
 	const { result, text, requests } = await runCell(h, [
-		CATCH(`await pi.ask('hi', images=[bytes.fromhex(${JSON.stringify(png.toString("hex"))})])`),
-		CATCH("await pi.ask('again')"),
+		CATCH(`await harness.ask('hi', images=[bytes.fromhex(${JSON.stringify(png.toString("hex"))})])`),
+		CATCH("await harness.ask('again')"),
 	].join("\n"), () => fauxAssistantMessage([], { stopReason: "error", errorMessage: "image too large" }));
 	expect(text).toBe([
 		"ModelCallError: image too large",
@@ -1147,7 +1147,7 @@ test("a provider rejecting an image call counts it, raises ModelCallError, and k
 	expect(result.usage?.input).toBeGreaterThan(0);
 });
 
-test("pi.ask image guidance follows the session model only while modelCalls.model is unset", async () => {
+test("harness.ask image guidance follows the session model only while modelCalls.model is unset", async () => {
 	const models: HarnessOptions["fauxModels"] = [{ id: "faux-1", input: ["text"] }, { id: "vision", input: ["text", "image"] }];
 	h = await createHarness({ fauxModels: models, setup: enabled() });
 	const registry = h.session.modelRuntime;
@@ -1192,9 +1192,9 @@ test.each([
 	const lines = description.split("\n");
 	expect(lines.filter((line) => line.endsWith(IMAGES_LINE))).toHaveLength(1);
 	const shared = lines.findIndex((line) => line.endsWith(IMAGES_LINE));
-	const apis = askImages && classifierImages ? " (for \`pi.ask\` and \`pi.classify\`)" : "";
+	const apis = askImages && classifierImages ? " (for \`harness.ask\` and \`harness.classify\`)" : "";
 	expect(lines[shared]).toBe(`  - \`images\`${apis} ${IMAGES_LINE}`);
-	const classifier = lines.findIndex((line) => line.startsWith("- \`await pi.classify("));
+	const classifier = lines.findIndex((line) => line.startsWith("- \`await harness.classify("));
 	if (askImages) {
 		expect(shared).toBeGreaterThan(lines.findIndex((line) => line.startsWith(ASK_IMAGES_SIGNATURE)));
 		expect(shared).toBeLessThan(classifier);

@@ -6,7 +6,7 @@ import { Type } from "typebox";
 import { afterEach, expect, test, vi } from "vitest";
 import { createHarness, type Harness } from "../harness.ts";
 
-// ADR 0006: while the callable Pi tool set stays the same, nothing a request carried may change, so provider caches stay warm.
+// ADR 0006: while the callable Harness tool set stays the same, nothing a request carried may change, so provider caches stay warm.
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -47,8 +47,8 @@ function recorder(): Seen & { step: (reply: ReturnType<typeof fauxAssistantMessa
 const cell = (code: string) => fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" });
 
 test.each([
-	["an extension Pi tool registered", [echo]],
-	["no Pi tools", []],
+	["an extension Harness tool registered", [echo]],
+	["no Harness tools", []],
 ])("with %s, every request carries the same ipython description and system prompt", async (_name, extensions) => {
 	h = await createHarness({
 		mode: "rpc",
@@ -61,7 +61,7 @@ test.each([
 	const seen = recorder();
 	h.setResponses([
 		seen.step(cell("a = 1")),
-		seen.step(cell("print(sorted(t['name'] for t in await pi.tools()))")),
+		seen.step(cell("print(sorted(t['name'] for t in await harness.tools()))")),
 		seen.step(cell("h = bash('sleep 0.3')")),
 		seen.step(fauxAssistantMessage("started")),
 		// The Background-command notice's turn.

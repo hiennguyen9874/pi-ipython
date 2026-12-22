@@ -27,7 +27,7 @@ test/                   # vitest integration tests (real Kernel)
 | Need | Pi API |
 |---|---|
 | Register the tool and make it exclusive | `pi.registerTool`, `pi.setActiveTools(["ipython"])` (also enforced in `before_agent_start` through `systemPromptOptions.selectedTools`) |
-| Extend the system prompt (#24, ADR 0005) | `before_agent_start` → insert `<ipython>` and `<skills>` into `event.systemPrompt` and return it as `systemPrompt`; the `pi` section goes in the `ipython` description via `prepareLoadout` |
+| Extend the system prompt (#24, ADR 0005) | `before_agent_start` → insert `<ipython>` and `<skills>` into `event.systemPrompt` and return it as `systemPrompt`; the `harness` section goes in the `ipython` description via `prepareLoadout` |
 | Venv warm-up | `session_start` |
 | Kill the Kernel | `session_shutdown` (all reasons) |
 | Branch switch prompt | `session_tree` + `ctx.ui` select (`ctx.hasUI` false → keep Kernel and notify) |
@@ -62,7 +62,7 @@ test/                   # vitest integration tests (real Kernel)
 - **v1.1 (#16):** harden the Kernel contract. v3 may proceed in parallel.
 - **v2 (#13):** snapshot/restore (no live pruning, ADR 0002), opt-in background-command notices, full renderer; Python skills deferred.
 - **v3 (#15):** pi tool bridge through `host_request` and `ctx.executeTool` (see `docs/prd.md`).
-- **v4 (#14):** MCP through the bridge; pi's MCP tools are plain Pi tools. Goals and autonomous mode are not planned (#29).
+- **v4 (#14):** MCP through the bridge; pi's MCP tools are plain Harness tools. Goals and autonomous mode are not planned (#29).
 
 ## Testing
 

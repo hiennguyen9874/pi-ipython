@@ -27,12 +27,12 @@ const LOOKUP = [
 	'    """',
 ].join("\n");
 
-test("pi.api() answers tool names, namespaces, searches, and loose spellings in one call, in argument order", async () => {
+test("harness.api() answers tool names, namespaces, searches, and loose spellings in one call, in argument order", async () => {
 	h = await createHarness({ extensions });
 	const [answer, index, shown] = await h.runCells(
-		"print(await pi.api('stats', ['docs', {'query': 'screenshot'}], 'docs.lookup', 'nothing_matches_zzz'))",
-		"x = await pi.api()\nprint(type(x).__name__, isinstance(x, str))\nprint(x)",
-		"await pi.api('echo')",
+		"print(await harness.api('stats', ['docs', {'query': 'screenshot'}], 'docs.lookup', 'nothing_matches_zzz'))",
+		"x = await harness.api()\nprint(type(x).__name__, isinstance(x, str))\nprint(x)",
+		"await harness.api('echo')",
 	);
 	expect(resultText(answer!)).toBe([
 		API_CALL_LINE,
@@ -45,7 +45,7 @@ test("pi.api() answers tool names, namespaces, searches, and loose spellings in 
 	].join("\n\n"));
 	expect(resultText(index!)).toBe([
 		"ApiText True",
-		'# Every callable Pi tool. pi.api("<tool>") shows its Call contract; pi.api("<namespace>") a namespace\'s tools.',
+		'# Every callable Harness tool. harness.api("<tool>") shows its Call contract; harness.api("<namespace>") a namespace\'s tools.',
 		"Tools: echo, stats, snapshot, explode, guarded",
 		"# mcp__docs (1 tool): Docs server.",
 		"mcp__docs__lookup",
@@ -112,9 +112,9 @@ const schemas: ExtensionFactory = (pi) => {
 	});
 };
 
-test("pi.api() derives Python stubs from JSON schemas: required first, defaults, unions, nested objects, and Any for what it cannot show", async () => {
+test("harness.api() derives Python stubs from JSON schemas: required first, defaults, unions, nested objects, and Any for what it cannot show", async () => {
 	h = await createHarness({ extensions: [schemas] });
-	const [full, hit] = await h.runCells("print(await pi.api('find-pages', 'weird'))", "print(await pi.api({'query': 'pages titles', 'limit': 1}))");
+	const [full, hit] = await h.runCells("print(await harness.api('find-pages', 'weird'))", "print(await harness.api({'query': 'pages titles', 'limit': 1}))");
 	const signature = (returns: string) => [
 		'async def find_pages(query: str, limit: int = 10, mode: Literal["fast", "exact"] | None = ..., tags: list[str] = ...,',
 		' range: {"from": int, "to": int = ...} = ..., node: {"child": Any = ...} = ..., either: str | float = ...,',
@@ -124,7 +124,7 @@ test("pi.api() derives Python stubs from JSON schemas: required first, defaults,
 	expect(resultText(full!)).toBe([
 		API_CALL_LINE,
 		[
-			'# pi.tool name: "find-pages"',
+			'# harness.tool name: "find-pages"',
 			signature('{"pages": list[{"slug": str = ..., "deep": {"deeper": {"x": str = ...} = ...} = ...}]}'),
 			'    """Find pages. Matches titles first.',
 			"    Second line.",
@@ -147,7 +147,7 @@ test("pi.api() derives Python stubs from JSON schemas: required first, defaults,
 		API_CALL_LINE,
 		[
 			'# best matches for "pages titles"',
-			'# pi.tool name: "find-pages"',
+			'# harness.tool name: "find-pages"',
 			signature('{"pages": list[{"slug": str = ..., "deep": {…} = ...}]}'),
 			'    """Find pages. Matches titles first.',
 			"    Second line.",
@@ -180,11 +180,11 @@ const composed: ExtensionFactory = (pi) => {
 	add("guessless", { type: "object", allOf: [{ properties: { a: { type: "string" } } }, { not: { required: ["a"] } }] });
 };
 
-test("pi.api() stubs keep required arguments from allOf, anyOf, and required names without a property", async () => {
+test("harness.api() stubs keep required arguments from allOf, anyOf, and required names without a property", async () => {
 	h = await createHarness({ extensions: [composed] });
 	const [full, hits] = await h.runCells(
-		"print(await pi.api('folders', 'either_id', 'bare', 'guessless'))",
-		"print('\\n'.join(l for l in (await pi.api({'query': 'composed arguments', 'limit': 4})).splitlines() if not l.startswith(('async def', ' ', '#'))))",
+		"print(await harness.api('folders', 'either_id', 'bare', 'guessless'))",
+		"print('\\n'.join(l for l in (await harness.api({'query': 'composed arguments', 'limit': 4})).splitlines() if not l.startswith(('async def', ' ', '#'))))",
 	);
 	expect(resultText(full!)).toBe([
 		API_CALL_LINE,
@@ -216,13 +216,13 @@ const namespaces: ExtensionFactory = (pi) => {
 	for (let i = 0; i < 120; i++) add("big", i);
 };
 
-test("pi.api() collapses a namespace to first sentences, then to names past the budget, and cuts a long answer", async () => {
+test("harness.api() collapses a namespace to first sentences, then to names past the budget, and cuts a long answer", async () => {
 	h = await createHarness({ extensions: [namespaces] });
 	const [medium, big, search, cut] = await h.runCells(
-		"print(await pi.api('medium'))",
-		"print(await pi.api('big'))",
-		"print(await pi.api({'query': 'invoices', 'namespace': 'big', 'limit': 3}))",
-		`r = await pi.api(*[f'{ns}__t{i:03}' for ns in ['medium', 'big'] for i in range(30)])\nprint(len(r), r.startswith(${JSON.stringify(`${API_CUT_LINE}\n${API_CALL_LINE}\n`)}), repr(r[-1]))`,
+		"print(await harness.api('medium'))",
+		"print(await harness.api('big'))",
+		"print(await harness.api({'query': 'invoices', 'namespace': 'big', 'limit': 3}))",
+		`r = await harness.api(*[f'{ns}__t{i:03}' for ns in ['medium', 'big'] for i in range(30)])\nprint(len(r), r.startswith(${JSON.stringify(`${API_CUT_LINE}\n${API_CALL_LINE}\n`)}), repr(r[-1]))`,
 	);
 	const mediumText = resultText(medium!);
 	expect(mediumText.startsWith([
@@ -242,7 +242,7 @@ test("pi.api() collapses a namespace to first sentences, then to names past the 
 	const names = Array.from({ length: 120 }, (_, i) => `big__t${String(i).padStart(3, "0")}`);
 	expect(resultText(big!)).toBe([
 		"# big: big server.",
-		'# 120 tools; Call contracts of several at once: pi.api("big__t000", "big__t001"); search: pi.api({"query": "what you want to do", "namespace": "big"})',
+		'# 120 tools; Call contracts of several at once: harness.api("big__t000", "big__t001"); search: harness.api({"query": "what you want to do", "namespace": "big"})',
 		names.join(", "),
 	].join("\n"));
 
@@ -251,7 +251,7 @@ test("pi.api() collapses a namespace to first sentences, then to names past the 
 	expect(lines[3]).toBe("# big: big server.");
 	expect(lines.filter((line) => line.startsWith("async def big__t"))).toHaveLength(2);
 	expect(lines.at(-2)).toMatch(/^big__t\d{3}\(id\)  # Tool \d+ of big handles invoices\.$/);
-	expect(lines.at(-1)).toBe('# whole Call contracts: pi.api("<name>", ...)');
+	expect(lines.at(-1)).toBe('# whole Call contracts: harness.api("<name>", ...)');
 
 	// The cut line leads; the whole answer, "…" last, is at most API_RESULT_CHARS (trailing whitespace is trimmed before "…").
 	const [length, leads, last] = resultText(cut!).split(" ");
@@ -285,19 +285,19 @@ const crowded: ExtensionFactory = (pi) => {
 	});
 };
 
-test("pi.api() with no items lists every namespace, without its tools' names when they do not fit one answer", async () => {
+test("harness.api() with no items lists every namespace, without its tools' names when they do not fit one answer", async () => {
 	h = await createHarness({ extensions: [crowded] });
 	const [r] = await h.runCells([
-		"index = await pi.api()",
+		"index = await harness.api()",
 		"print(len(index) <= 20000, 'Cut at' in index, '__a_fairly' in index)",
 		"print('\\n'.join(index.splitlines()[:4]))",
 		"print(index.splitlines()[-1])",
-		"ns = await pi.api('ns29')",
+		"ns = await harness.api('ns29')",
 		"print(all(f'ns29__a_fairly_long_tool_name_number_{i:03}' in ns for i in range(40)), 'Cut at' in ns)",
 	].join("\n"));
 	expect(resultText(r!)).toBe([
 		"True False False",
-		'# Every callable Pi tool; namespaces with their tool count, too many to name here. pi.api("<namespace>") names a namespace\'s tools; pi.api("<tool>") shows a Call contract.',
+		'# Every callable Harness tool; namespaces with their tool count, too many to name here. harness.api("<namespace>") names a namespace\'s tools; harness.api("<tool>") shows a Call contract.',
 		"Tools: plain",
 		"# ns00 (40 tools): ns00 server.",
 		"# ns01 (40 tools): ns01 server.",
@@ -306,12 +306,12 @@ test("pi.api() with no items lists every namespace, without its tools' names whe
 	].join("\n"));
 });
 
-test("pi.api() searches a namespace small enough to show whole by showing it, saying so, unless the search has a limit", async () => {
+test("harness.api() searches a namespace small enough to show whole by showing it, saying so, unless the search has a limit", async () => {
 	h = await createHarness({ extensions });
 	const [whole, none, ranked] = await h.runCells(
-		"print(await pi.api({'query': 'zzz', 'namespace': 'docs'}))",
-		"print(await pi.api({'query': 'zzz', 'namespace': 'docs', 'limit': 1}))",
-		"print(await pi.api({'query': 'page', 'namespace': 'docs', 'limit': 1}))",
+		"print(await harness.api({'query': 'zzz', 'namespace': 'docs'}))",
+		"print(await harness.api({'query': 'zzz', 'namespace': 'docs', 'limit': 1}))",
+		"print(await harness.api({'query': 'page', 'namespace': 'docs', 'limit': 1}))",
 	);
 	expect(resultText(whole!)).toBe([
 		API_CALL_LINE,
@@ -322,35 +322,35 @@ test("pi.api() searches a namespace small enough to show whole by showing it, sa
 	expect(resultText(ranked!)).toBe(`${API_CALL_LINE}\n\n# best matches for "page" in docs\n${DOCS_HEADER}\n${LOOKUP}`);
 });
 
-test("with piTools.search false, pi.api() still answers names, namespaces, and the index, and never searches", async () => {
-	h = await createHarness({ extensions, setup: (dirs) => writeConfigs(dirs, { piTools: { search: false } }) });
+test("with harnessTools.search false, harness.api() still answers names, namespaces, and the index, and never searches", async () => {
+	h = await createHarness({ extensions, setup: (dirs) => writeConfigs(dirs, { harnessTools: { search: false } }) });
 	const [r] = await h.runCells([
-		"print(await pi.api({'query': 'screenshot'}, 'zzz_unknown', {'query': 'page', 'namespace': 'docs'}, 'stats'))",
-		"print(len(await pi.tools()), (await pi.api()).splitlines()[1])",
-		"try:\n    await pi.search('x')\nexcept pi.ToolError as e:\n    print(e)",
+		"print(await harness.api({'query': 'screenshot'}, 'zzz_unknown', {'query': 'page', 'namespace': 'docs'}, 'stats'))",
+		"print(len(await harness.tools()), (await harness.api()).splitlines()[1])",
+		"try:\n    await harness.search('x')\nexcept harness.ToolError as e:\n    print(e)",
 	].join("\n"));
 	expect(resultText(r!)).toBe([
 		API_CALL_LINE,
-		"# search is turned off (piTools.search: false); pi.api() lists every callable tool",
-		'# no namespace or tool named "zzz_unknown"; pi.api() lists every callable tool',
-		'# search is turned off (piTools.search: false); showing namespace "docs"',
+		"# search is turned off (harnessTools.search: false); harness.api() lists every callable tool",
+		'# no namespace or tool named "zzz_unknown"; harness.api() lists every callable tool',
+		'# search is turned off (harnessTools.search: false); showing namespace "docs"',
 		`${DOCS_HEADER}\n${LOOKUP}`,
-		`${STATS}\n6 Tools: echo, stats, snapshot, explode, guarded\npi.search is turned off (piTools.search: false)`,
+		`${STATS}\n6 Tools: echo, stats, snapshot, explode, guarded\nharness.search is turned off (harnessTools.search: false)`,
 	].join("\n\n"));
 });
 
-test("pi.api() accepts the loose spellings pi.tool accepts, without needing search", async () => {
-	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { piTools: { search: false } }), extensions });
-	const [r] = await h.runCells("for n in ['Docs_Lookup', 'DocsLookup', 'MCP__Docs__Lookup']:\n    print(await pi.api(n))");
+test("harness.api() accepts the loose spellings harness.tool accepts, without needing search", async () => {
+	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { harnessTools: { search: false } }), extensions });
+	const [r] = await h.runCells("for n in ['Docs_Lookup', 'DocsLookup', 'MCP__Docs__Lookup']:\n    print(await harness.api(n))");
 	expect(resultText(r!)).toBe(Array(3).fill(`${API_CALL_LINE}\n\n${DOCS_HEADER}\n${LOOKUP}`).join("\n"));
 });
 
-test("pi.api() rejects items it cannot read before asking the host", async () => {
+test("harness.api() rejects items it cannot read before asking the host", async () => {
 	h = await createHarness({ extensions });
 	const [r] = await h.runCells([
 		"for items in [('',), (3,), ({},), ({'query': 'x', 'other': 1},), ({'query': 3},), ({'namespace': 'docs', 'limit': 0},), ({'query': 'x', 'limit': True},)]:",
 		"    try:",
-		"        await pi.api(*items)",
+		"        await harness.api(*items)",
 		"        print(items, 'no error')",
 		"    except TypeError as e:",
 		"        print(e)",

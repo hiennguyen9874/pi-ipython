@@ -40,30 +40,30 @@ const WAIT_RULE = "- When the task needs a command's result, `r = await h` and c
 const BACKGROUND_NOTICE_BRANCH = "If nothing else can proceed until a long command finishes, end the turn rather than await it: keep its handle and say what is pending. A `<bash-done …>` notice starts a later turn for it, possibly batched with other commands, delayed, or held until the user's next message.";
 
 const PI_TOOLS_HEAD = [
-	"- `pi`: the session's other tools (extension tools such as subagents or MCP servers), callable from Python",
-	"  - `await pi.tools()`: list the callable tools as dicts with `name`, `description` (first line), and `namespace`",
+	"- `harness`: the session's other tools (extension tools such as subagents or MCP servers), callable from Python",
+	"  - `await harness.tools()`: list the callable tools as dicts with `name`, `description` (first line), and `namespace`",
 ];
 
-const PI_SEARCH_LINE = "  - `await pi.search(query: str, limit: int = 8, namespace: str | None = None)`: the callable tools that best match `query` (words or a tool name), best first, as entries like `pi.tools()`; `namespace` searches only that namespace's tools";
+const PI_SEARCH_LINE = "  - `await harness.search(query: str, limit: int = 8, namespace: str | None = None)`: the callable tools that best match `query` (words or a tool name), best first, as entries like `harness.tools()`; `namespace` searches only that namespace's tools";
 
 const PI_TOOLS_CALLS = [
-	"  - `await pi.describe(name)`: a tool's full `description`, `parameters` JSON schema, usage `guidelines`, and `returns` (output schema, or `\"str\"`)",
-	"  - `await pi.describe_namespace(name)`: a namespace's (for example an MCP server's) `description` and `instructions`",
-	"  - `await pi.tool(name, args: dict | None = None)`: call a tool; returns a dict for tools with an output schema, otherwise text, and raises `pi.ToolError` on failure",
+	"  - `await harness.describe(name)`: a tool's full `description`, `parameters` JSON schema, usage `guidelines`, and `returns` (output schema, or `\"str\"`)",
+	"  - `await harness.describe_namespace(name)`: a namespace's (for example an MCP server's) `description` and `instructions`",
+	"  - `await harness.tool(name, args: dict | None = None)`: call a tool; returns a dict for tools with an output schema, otherwise text, and raises `harness.ToolError` on failure",
 ];
 
 /** With parallelWorkPrompt on. */
-const PI_CONCURRENCY_LINE = "  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(pi.tool(a, x), pi.tool(b, y))`.";
+const PI_CONCURRENCY_LINE = "  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(harness.tool(a, x), harness.tool(b, y))`.";
 
-/** Batched read-only discovery (#136), with or without parallelWorkPrompt: the baseline the #132 eval compares `pi.api` to. */
-const PI_DESCRIBE_FIRST_LINE = "  - Before first using a tool, call `await pi.describe(name)` to read its schema, guidelines, and returns; for several tools, `import asyncio; ds = await asyncio.gather(*(pi.describe(n) for n in names))`.";
+/** Batched read-only discovery (#136), with or without parallelWorkPrompt: the baseline the #132 eval compares `harness.api` to. */
+const PI_DESCRIBE_FIRST_LINE = "  - Before first using a tool, call `await harness.describe(name)` to read its schema, guidelines, and returns; for several tools, `import asyncio; ds = await asyncio.gather(*(harness.describe(n) for n in names))`.";
 
-/** With piTools.api on (#136): `pi.api` replaces `pi.tools`, `pi.search`, `pi.describe` and `pi.describe_namespace`. */
-const PI_API_LINE_START = "  - `print(await pi.api(*items))`: Call contracts as Python stubs. An item is a tool name (its whole contract), a namespace such as an MCP server (its tools' signatures, or only their names when it is large)";
+/** With harnessTools.api on (#136): `harness.api` replaces `harness.tools`, `harness.search`, `harness.describe` and `harness.describe_namespace`. */
+const PI_API_LINE_START = "  - `print(await harness.api(*items))`: Call contracts as Python stubs. An item is a tool name (its whole contract), a namespace such as an MCP server (its tools' signatures, or only their names when it is large)";
 const PI_API_QUERY = ", or `{\"query\": \"what you want to do\", \"namespace\": name}` to search (`namespace` optional)";
 const PI_API_LINE_END = "; no items lists every callable tool. Ask for everything you need in one call; \"…\" marks text cut short.";
-const PI_API_TOOL_LINE = "  - `await pi.tool(name, args: dict | None = None)`: call a tool with its parameters as `args`; returns a dict for tools with an output schema, otherwise text, and raises `pi.ToolError` on failure";
-const PI_API_FIRST_LINE = "  - Before first using a tool, read its Call contract with `print(await pi.api(name))`; batch every name you need in that call.";
+const PI_API_TOOL_LINE = "  - `await harness.tool(name, args: dict | None = None)`: call a tool with its parameters as `args`; returns a dict for tools with an output schema, otherwise text, and raises `harness.ToolError` on failure";
+const PI_API_FIRST_LINE = "  - Before first using a tool, read its Call contract with `print(await harness.api(name))`; batch every name you need in that call.";
 
 const ENVIRONMENT_LINE = "- Run each project in its own environment (`uv run`, `.venv/bin/python`, or its documented commands); Kernel packages serve Cells only.";
 
@@ -170,9 +170,9 @@ export function ipythonSection({ prelude, backgroundNotices = false, parallelWor
 }
 
 /**
- * The `pi` API, for the `ipython` description while a Pi tool is callable: it can change within a run,
- * which the forced prompt cannot. `search` is whether `pi.search` is on; `api` (`piTools.api`) teaches
- * `pi.api` instead of the separate discovery calls.
+ * The `harness` API, for the `ipython` description while a Harness tool is callable: it can change within a run,
+ * which the forced prompt cannot. `search` is whether `harness.search` is on; `api` (`harnessTools.api`) teaches
+ * `harness.api` instead of the separate discovery calls.
  */
 export function piToolsSection(search: boolean, parallelWorkPrompt = true, api = false): string {
 	if (api) {
@@ -193,28 +193,28 @@ export function piToolsSection(search: boolean, parallelWorkPrompt = true, api =
 	].join("\n");
 }
 
-const CONTEXT_USAGE_HINT = "- `await pi.context.usage()`: how full your context is";
-const CONTEXT_HELP_HINT = "`help(pi.context)` has the details.";
+const CONTEXT_USAGE_HINT = "- `await harness.context.usage()`: how full your context is";
+const CONTEXT_HELP_HINT = "`help(harness.context)` has the details.";
 
 /**
- * The one hint line for `pi.context`, in the `ipython` description while `contextManagement.enabled` is on: with
+ * The one hint line for `harness.context`, in the `ipython` description while `contextManagement.enabled` is on: with
  * `collapse` on, it also names `collapse()` and `original()`. It is fixed for the run; the signatures are behind
- * `help(pi.context)`, and the Collapse how-to is in the Context-pressure notice.
+ * `help(harness.context)`, and the Collapse how-to is in the Context-pressure notice.
  */
 export const CONTEXT_HINT_LINE =
 	`${CONTEXT_USAGE_HINT} (token estimate, window, compaction trigger, notice threshold); ${CONTEXT_HELP_HINT}`;
 export const CONTEXT_COLLAPSE_HINT_LINE =
-	`${CONTEXT_USAGE_HINT}; \`pi.context.collapse()\`: replace finished Cells with your summary; \`pi.context.original()\`: read a Cell back by its tag; ${CONTEXT_HELP_HINT}`;
+	`${CONTEXT_USAGE_HINT}; \`harness.context.collapse()\`: replace finished Cells with your summary; \`harness.context.original()\`: read a Cell back by its tag; ${CONTEXT_HELP_HINT}`;
 
 export const contextHintLine = (collapse: boolean): string => collapse ? CONTEXT_COLLAPSE_HINT_LINE : CONTEXT_HINT_LINE;
 
-const PI_ASK_SIGNATURE_START = "- `await pi.ask(prompt: str, *, system: str | None = None";
+const PI_ASK_SIGNATURE_START = "- `await harness.ask(prompt: str, *, system: str | None = None";
 const PI_ASK_SIGNATURE_END = ") -> str`: one Model call; the model sees only what you pass and returns its answer text";
 const PI_ASK_USE_LINE = "  - Use it for semantic work code cannot do reliably, such as summarizing or extracting from text. Make each prompt self-contained: paste in the text to process, the criteria, and the output format. Check the answer against the task before using it.";
 const PI_ASK_IMAGES_LINE = "  - Pass `images` to read or describe many images without adding them to the context; they are sent before `prompt`.";
 
 const PI_ASK_FALLBACK_LINE = "  - For yes/no, labels, or scores, request a structured answer and validate it before using it.";
-const PI_ASK_BATCH_LINE = "  - For independent prompts, take `batch = prompts[:remaining]` (`remaining` is the unused Cell budget), then `rs = await asyncio.gather(*(pi.ask(p) for p in batch), return_exceptions=True)`. Pair results with inputs; keep answers and handle exceptions separately.";
+const PI_ASK_BATCH_LINE = "  - For independent prompts, take `batch = prompts[:remaining]` (`remaining` is the unused Cell budget), then `rs = await asyncio.gather(*(harness.ask(p) for p in batch), return_exceptions=True)`. Pair results with inputs; keep answers and handle exceptions separately.";
 
 /** The shared images line; `apis` names the APIs it applies to when more than one takes images. */
 const imagesLine = (apis = "") =>
@@ -222,7 +222,7 @@ const imagesLine = (apis = "") =>
 
 const PI_CLASSIFY_LINES = [
 	"  - Prefer typed answers to parsing free text for yes/no, label selection, or scoring. Ask all questions about one `state` in one call.",
-	'  - Pass a non-empty `questions` dict mapping string IDs to question objects. For example: `a = await pi.classify({"review": text}, {"positive": {"type": "bool", "instructions": "Is the review positive?", "criteria": {"true": "Positive", "false": "Not positive"}}})`; read `a["positive"]["probability"]`.',
+	'  - Pass a non-empty `questions` dict mapping string IDs to question objects. For example: `a = await harness.classify({"review": text}, {"positive": {"type": "bool", "instructions": "Is the review positive?", "criteria": {"true": "Positive", "false": "Not positive"}}})`; read `a["positive"]["probability"]`.',
 	'  - Each question has `type`, `instructions` (a string), and `criteria`: for `bool`, `{"true": meaning, "false": meaning}`; for `choice`, `{label: meaning}`; for `score`, `[level, ...]` (lowest first). Meanings and levels are strings.',
 	'  - Answers include `type` and: for bool, `probability` of true; for choice, the label in `choice`, per-label `probabilities`, and `confidence`; for score, `score` (expected level index) and `confidence`.',
 ];
@@ -235,21 +235,21 @@ export function modelCallsSection({ maxPerCell, ask, classify, askImages = false
 	askImages?: boolean;
 	classifierImages?: boolean;
 }): string | undefined {
-	const calls = [ask && "`pi.ask`", classify && "`pi.classify`"].filter(Boolean).join(" and ");
+	const calls = [ask && "`harness.ask`", classify && "`harness.classify`"].filter(Boolean).join(" and ");
 	if (!calls) return undefined;
 	return [
 		`- Model calls (${calls}): at most ${maxPerCell} total per Cell, with at most ${MAX_MODEL_CALLS_IN_FLIGHT} in flight. The host queues calls waiting for a slot. Fit each batch within the remaining Cell budget and process the rest in later Cells.`,
-		"  - Await Model calls in their originating Cell. Failed requests raise `pi.ModelCallError`.",
+		"  - Await Model calls in their originating Cell. Failed requests raise `harness.ModelCallError`.",
 		...(ask ? [
 			`${PI_ASK_SIGNATURE_START}${askImages ? ", images: list | None = None" : ""}${PI_ASK_SIGNATURE_END}`,
 			PI_ASK_USE_LINE,
 			// The images line appears once, under the first API that takes images.
-			...(askImages ? [PI_ASK_IMAGES_LINE, imagesLine(classifierImages ? " (for `pi.ask` and `pi.classify`)" : "")] : []),
+			...(askImages ? [PI_ASK_IMAGES_LINE, imagesLine(classifierImages ? " (for `harness.ask` and `harness.classify`)" : "")] : []),
 			...(!classify ? [PI_ASK_FALLBACK_LINE] : []),
 			PI_ASK_BATCH_LINE,
 		] : []),
 		...(classify ? [
-			`- \`await pi.classify(state: dict, questions: dict${classifierImages ? ", *, images=None" : ""}) -> dict\`: ask a classifier model typed questions about the JSON \`state\`; returns the answers by question ID`,
+			`- \`await harness.classify(state: dict, questions: dict${classifierImages ? ", *, images=None" : ""}) -> dict\`: ask a classifier model typed questions about the JSON \`state\`; returns the answers by question ID`,
 			...(classifierImages && !askImages ? [imagesLine()] : []),
 			...PI_CLASSIFY_LINES,
 		] : []),

@@ -1,4 +1,4 @@
-// Loose tool names, shared by Bridged calls (`pi.tool`, `pi.describe`) and `pi.api`, so every lookup accepts the
+// Loose tool names, shared by Bridged calls (`harness.tool`, `harness.describe`) and `harness.api`, so every lookup accepts the
 // same spellings (#135).
 
 /**

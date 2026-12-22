@@ -52,9 +52,9 @@ const seenTags = (seen: string) => (JSON.parse(seen) as { role: string; content:
 	m.role === "toolResult" ? [Number(/^<cell id=\\"c(\d+)\\"\/>/.exec(JSON.stringify(m.content).replace(/^\[\{"type":"text","text":"/, ""))?.[1])] : []);
 
 const notice = (named: string, first: string) =>
-	`<compacted-cells>\nCompaction summarized your Cells ${named}. Their originals stay in the session: \`await pi.context.original("${first}")\` returns one's code and result.\n</compacted-cells>`;
+	`<compacted-cells>\nCompaction summarized your Cells ${named}. Their originals stay in the session: \`await harness.context.original("${first}")\` returns one's code and result.\n</compacted-cells>`;
 const singleNotice = (tag: string) =>
-	`<compacted-cells>\nCompaction summarized your Cell ${tag}. Its original stays in the session: \`await pi.context.original("${tag}")\` returns its code and result.\n</compacted-cells>`;
+	`<compacted-cells>\nCompaction summarized your Cell ${tag}. Its original stays in the session: \`await harness.context.original("${tag}")\` returns its code and result.\n</compacted-cells>`;
 
 test("after /compact the next request names exactly the summarized tags, with other branches' Cells as gaps, and original() reads one back", async () => {
 	h = await createHarness({ setup: config() });
@@ -69,7 +69,7 @@ test("after /compact the next request names exactly the summarized tags, with ot
 
 	// Keeps the last Cell's turn.
 	await compact(h, 10);
-	const { result, seen } = await runCellSeeing(h, "print(await pi.context.original('c5'))");
+	const { result, seen } = await runCellSeeing(h, "print(await harness.context.original('c5'))");
 	expect(seenTags(seen)).toEqual([7]);
 	expect(seen.match(/<compacted-cells>/g)).toHaveLength(1);
 	expect(noticeEntries(h)).toEqual([notice("c1-c2, c5-c6", "c1")]);
@@ -97,7 +97,7 @@ test("a long tag list names only its ends and the count", async () => {
 	const [content] = noticeEntries(h);
 	expect(content).toBe(notice("c1 … c299 (150 Cells)", "c1"));
 	expect(content!.length).toBeLessThan(500);
-	const [read] = await h.runCells("print(await pi.context.original('c151'))");
+	const [read] = await h.runCells("print(await harness.context.original('c151'))");
 	expect(untagged(read!)).toBe(originalText(151, "151", "151"));
 });
 
@@ -228,7 +228,7 @@ test("no Collapse span may cross the notice", async () => {
 	expect(noticeEntries(h)).toHaveLength(1);
 	await h.runCells("print('x' * 20000)", "print('y' * 20000)");
 	const tryCollapse = (start: string, end: string) =>
-		`try:\n    print(await pi.context.collapse("${start}", "${end}", "Printed lines."))\nexcept pi.ContextError as e:\n    print("ContextError:", e)`;
+		`try:\n    print(await harness.context.collapse("${start}", "${end}", "Printed lines."))\nexcept harness.ContextError as e:\n    print("ContextError:", e)`;
 	const [crossing] = await h.runCells(tryCollapse("c2", "c3"));
 	expect(untagged(crossing!)).toBe("ContextError: The span c2-c3 holds a Compacted-Cells notice, which a Collapse may not summarize");
 	// A committed Collapse shrinks `session.messages`: read the result from stored entries.
@@ -244,7 +244,7 @@ test("original() keeps working after collapse is turned off while the branch car
 	const saved = h.fileEntries();
 	await h.dispose();
 	h = await createHarness({ setup: config({ collapse: false }), entries: saved, sessionStartEvent: { type: "session_start", reason: "resume" } });
-	const [read] = await h.runCells("print(await pi.context.original('c1'))");
+	const [read] = await h.runCells("print(await harness.context.original('c1'))");
 	expect(resultText(read!)).toBe(originalText(1, "print('one')", "one"));
 });
 

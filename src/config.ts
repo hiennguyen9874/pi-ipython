@@ -31,10 +31,10 @@ export interface PiIpythonConfig {
 	commandLog: { maxBytes: number };
 	/**
 	 * `compact` (default off, #144) swaps the per-tool listing for names and one line per namespace; needs `list`.
-	 * `api` (default off, #136) teaches `pi.api(...)` for discovery and Call contracts instead of `pi.tools`,
-	 * `pi.search`, `pi.describe` and `pi.describe_namespace`, which stay callable.
+	 * `api` (default off, #136) teaches `harness.api(...)` for discovery and Call contracts instead of `harness.tools`,
+	 * `harness.search`, `harness.describe` and `harness.describe_namespace`, which stay callable.
 	 */
-	piTools: { list: boolean; search: boolean; compact: boolean; api: boolean };
+	harnessTools: { list: boolean; search: boolean; compact: boolean; api: boolean };
 	/** `imports` concatenates global then project entries instead of the project winning. */
 	prelude: { defaults: boolean; imports: string[]; prompt: boolean };
 	/**
@@ -43,8 +43,8 @@ export interface PiIpythonConfig {
 	 */
 	systemPrompt: { ipythonAfter: string[]; ipythonBefore: string[] };
 	/**
-	 * Model calls from Cells (`pi.ask`, `pi.classify`); `model` is `provider/id`, unset meaning the session's model at
-	 * call time. `classifier` is `provider/id`, unset meaning `pi.classify` fails.
+	 * Model calls from Cells (`harness.ask`, `harness.classify`); `model` is `provider/id`, unset meaning the session's model at
+	 * call time. `classifier` is `provider/id`, unset meaning `harness.classify` fails.
 	 */
 	modelCalls: {
 		enabled: boolean;
@@ -55,7 +55,7 @@ export interface PiIpythonConfig {
 		thinking: ModelThinkingLevel;
 	};
 	/**
-	 * Opt-in context management (ADR 0009): a Context-pressure notice and `pi.context`. `noticeThreshold` is a fraction
+	 * Opt-in context management (ADR 0009): a Context-pressure notice and `harness.context`. `noticeThreshold` is a fraction
 	 * (`0 < x < 1`) of pi's compaction trigger, or an absolute token count (an integer `>= 1`). `meter` ends each Cell
 	 * result with a usage line: always (`true`), never (`false`), or while the estimate is at or past that threshold
 	 * (`"auto"`); `list` needs `collapse`.
@@ -142,10 +142,10 @@ const FIELDS: Record<string, { valid: (v: unknown) => boolean; expected: string;
 	"output.maxBytes": { valid: isPositiveInt, expected: "a positive integer" },
 	"output.maxLines": { valid: isPositiveInt, expected: "a positive integer" },
 	"commandLog.maxBytes": { valid: isPositiveInt, expected: "a positive integer" },
-	"piTools.list": { valid: (v) => typeof v === "boolean", expected: "true or false" },
-	"piTools.search": { valid: (v) => typeof v === "boolean", expected: "true or false" },
-	"piTools.compact": { valid: (v) => typeof v === "boolean", expected: "true or false" },
-	"piTools.api": { valid: (v) => typeof v === "boolean", expected: "true or false" },
+	"harnessTools.list": { valid: (v) => typeof v === "boolean", expected: "true or false" },
+	"harnessTools.search": { valid: (v) => typeof v === "boolean", expected: "true or false" },
+	"harnessTools.compact": { valid: (v) => typeof v === "boolean", expected: "true or false" },
+	"harnessTools.api": { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	"prelude.defaults": { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	"prelude.imports": { valid: Array.isArray, expected: "an array of import statements" },
 	"prelude.prompt": { valid: (v) => typeof v === "boolean", expected: "true or false" },
@@ -170,7 +170,7 @@ const FIELDS: Record<string, { valid: (v: unknown) => boolean; expected: string;
 	"contextManagement.list": { valid: (v) => typeof v === "boolean", expected: "true or false" },
 	"contextManagement.meter": { valid: (v) => typeof v === "boolean" || v === "auto", expected: 'true, false or "auto"', warn: true },
 };
-const SECTIONS = new Set(["python", "output", "commandLog", "piTools", "prelude", "systemPrompt", "modelCalls", "contextManagement"]);
+const SECTIONS = new Set(["python", "output", "commandLog", "harnessTools", "prelude", "systemPrompt", "modelCalls", "contextManagement"]);
 const IMPORT_EXPECTED = 'one "import …" or "from … import …" statement (absolute, without "*")';
 const PACKAGE_EXPECTED = 'a uv requirement string, not empty and not starting with "-"';
 
@@ -264,7 +264,7 @@ export function loadConfig(cwd: string, agentDir = getAgentDir(), projectTrusted
 			python: { source, version: get("python.version", DEFAULT_PYTHON_VERSION), defaultPackages: get("python.defaultPackages", true), packages },
 			output: { maxBytes: get("output.maxBytes", DEFAULT_MAX_BYTES), maxLines: get("output.maxLines", DEFAULT_MAX_LINES) },
 			commandLog: { maxBytes: get("commandLog.maxBytes", DEFAULT_COMMAND_LOG_MAX_BYTES) },
-			piTools: { list: get("piTools.list", true), search: get("piTools.search", true), compact: get("piTools.compact", false), api: get("piTools.api", false) },
+			harnessTools: { list: get("harnessTools.list", true), search: get("harnessTools.search", true), compact: get("harnessTools.compact", false), api: get("harnessTools.api", false) },
 			prelude: { defaults: get("prelude.defaults", true), imports: get<string[]>("prelude.imports", []), prompt: get("prelude.prompt", true) },
 			systemPrompt: {
 				ipythonAfter: invalidPlacement ? [] : get<string[]>(PROMPT_AFTER, []),

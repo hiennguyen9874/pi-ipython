@@ -1,6 +1,6 @@
-// Host side of Bridged calls: which Pi tools a Cell may call, and how a call's outcome reaches Python
-// (`src/bridge/pi.py` sends the `pi.tool`, `pi.tools`, `pi.search`, `pi.describe`, `pi.describe_namespace`, and
-// `pi.api` host requests answered here).
+// Host side of Bridged calls: which Harness tools a Cell may call, and how a call's outcome reaches Python
+// (`src/bridge/harness.py` sends the `harness.tool`, `harness.tools`, `harness.search`, `harness.describe`, `harness.describe_namespace`, and
+// `harness.api` host requests answered here).
 
 import type { ExtensionToolContext, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { HostRequestError } from "../kernel/client.ts";
@@ -8,17 +8,17 @@ import { answerApi } from "./pi-api.ts";
 import { rankTools } from "./tool-search.ts";
 import { looselyNamed, looseToolKey } from "./tool-names.ts";
 
-export const PI_TOOL_REQUEST = "pi.tool";
-export const PI_TOOLS_REQUEST = "pi.tools";
-export const PI_SEARCH_REQUEST = "pi.search";
-export const PI_DESCRIBE_REQUEST = "pi.describe";
-export const PI_DESCRIBE_NAMESPACE_REQUEST = "pi.describe_namespace";
-export const PI_API_REQUEST = "pi.api";
+export const PI_TOOL_REQUEST = "harness.tool";
+export const PI_TOOLS_REQUEST = "harness.tools";
+export const PI_SEARCH_REQUEST = "harness.search";
+export const PI_DESCRIBE_REQUEST = "harness.describe";
+export const PI_DESCRIBE_NAMESPACE_REQUEST = "harness.describe_namespace";
+export const PI_API_REQUEST = "harness.api";
 
 type ToolOutcome = Awaited<ReturnType<ExtensionToolContext["executeTool"]>>;
 
 /**
- * Pi tools a Cell may call: every registered tool except `ipython`, `hidden` and `model-only` ones
+ * Harness tools a Cell may call: every registered tool except `ipython`, `hidden` and `model-only` ones
  * (pi never lets tools call those), tools that reach other tools (`codemode`, `tool_search`), and pi's
  * built-in file/shell tools, which Python replaces. Tools from `builtin:mcp` remain callable.
  */
@@ -34,8 +34,8 @@ export function bridgedTools(tools: readonly ToolInfo[], ipythonName: string): T
 
 /**
  * Answer one host request of a running Cell. Resolves with the value Python receives; rejects with the
- * error text `pi.ToolError` carries (and, for a failed structured tool, its `result`). `search` is whether `pi.search` is on (`piTools.search`);
- * `api` whether the prompt teaches `pi.api` (`piTools.api`), so lookup hints point at it instead of `pi.describe`.
+ * error text `harness.ToolError` carries (and, for a failed structured tool, its `result`). `search` is whether `harness.search` is on (`harnessTools.search`);
+ * `api` whether the prompt teaches `harness.api` (`harnessTools.api`), so lookup hints point at it instead of `harness.describe`.
  */
 export async function answerHostRequest(
 	data: Record<string, unknown>,
@@ -47,7 +47,7 @@ export async function answerHostRequest(
 ): Promise<unknown> {
 	if (data.type === PI_TOOLS_REQUEST) return callable.map(toolEntry);
 	if (data.type === PI_SEARCH_REQUEST) {
-		if (!search) throw new Error("pi.search is turned off (piTools.search: false)");
+		if (!search) throw new Error("harness.search is turned off (harnessTools.search: false)");
 		const { query, limit, namespace } = data;
 		if (typeof query !== "string" || query.trim() === "") throw new Error("query must be a non-empty string");
 		if (!Number.isInteger(limit) || (limit as number) <= 0) throw new Error("limit must be a positive integer");
@@ -78,7 +78,7 @@ export async function answerHostRequest(
 		};
 	}
 	if (data.type !== PI_TOOL_REQUEST && data.type !== PI_DESCRIBE_REQUEST) {
-		throw new Error(`host request ${String(data.type)} is not supported by pi-ipython`);
+		throw new Error(`host request ${String(data.type)} is not supported`);
 	}
 	const { name, args } = data;
 	if (typeof name !== "string") throw new Error(`${data.type} name must be a string`);
@@ -135,13 +135,13 @@ function quoteNames(names: readonly string[]): string {
 	return names.map((name) => `\`${name}\``).join(", ");
 }
 
-/** How to read the Call contracts of `names`: one `pi.api` call for all, else `pi.describe` per tool. */
+/** How to read the Call contracts of `names`: one `harness.api` call for all, else `harness.describe` per tool. */
 function contractHint(names: readonly string[], api: boolean): string {
 	const quoted = names.map((name) => JSON.stringify(name));
-	if (api) return `Read ${names.length === 1 ? "its Call contract" : "their Call contracts"} with await pi.api(${quoted.join(", ")}).`;
+	if (api) return `Read ${names.length === 1 ? "its Call contract" : "their Call contracts"} with await harness.api(${quoted.join(", ")}).`;
 	return names.length === 1
-		? `Read its Call contract with await pi.describe(${quoted[0]}).`
-		: `Read their Call contracts with await pi.describe("<name>").`;
+		? `Read its Call contract with await harness.describe(${quoted[0]}).`
+		: `Read their Call contracts with await harness.describe("<name>").`;
 }
 
 /** Only namespaces of callable tools, matched by name or alias as codemode's describeNamespace(). */
@@ -151,7 +151,7 @@ function findNamespace(callable: readonly ToolInfo[], name: string) {
 		.find((candidate) => candidate && (candidate.name === name || candidate.aliases?.includes(name)));
 }
 
-/** A `pi.tools()` entry: name, first description line, and namespace name or null. */
+/** A `harness.tools()` entry: name, first description line, and namespace name or null. */
 function toolEntry(tool: ToolInfo) {
 	return {
 		name: tool.name,
@@ -166,7 +166,7 @@ function outputSchema(ctx: ExtensionToolContext, name: string): unknown {
 
 /**
  * Successful calls return `structuredContent` when the tool declares an output schema and supplies it,
- * else the text; images become a marker. Errors raise `pi.ToolError` with their text and, when available
+ * else the text; images become a marker. Errors raise `harness.ToolError` with their text and, when available
  * from a tool with an output schema, a structured dict in `result`. Unlike pi codemode, we also raise
  * for failed structured calls rather than returning their structured result.
  */

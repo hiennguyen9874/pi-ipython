@@ -1,4 +1,4 @@
-// Host side of Model calls (ADR 0008): `pi.ask` and `pi.classify` in `src/bridge/pi.py` send the host requests
+// Host side of Model calls (ADR 0008): `harness.ask` and `harness.classify` in `src/bridge/harness.py` send the host requests
 // answered here.
 
 import { readFile } from "node:fs/promises";
@@ -17,8 +17,8 @@ import {
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { PiIpythonConfig } from "../config.ts";
 
-export const PI_ASK_REQUEST = "pi.ask";
-export const PI_CLASSIFY_REQUEST = "pi.classify";
+export const PI_ASK_REQUEST = "harness.ask";
+export const PI_CLASSIFY_REQUEST = "harness.classify";
 
 /** Model calls one Cell may have in flight; the rest wait for a slot. Fixed, not configurable (#71). */
 export const MAX_MODEL_CALLS_IN_FLIGHT = 8;
@@ -37,7 +37,7 @@ const ENDED_ERROR = "Model calls are only allowed while their originating Cell r
 const ABORTED_ERROR = "Model call aborted";
 
 /**
- * The chat model `pi.ask` uses: `modelCalls.model` (exact `provider/id`), else the session's current model.
+ * The chat model `harness.ask` uses: `modelCalls.model` (exact `provider/id`), else the session's current model.
  * A string is why there is none. A configured model never falls back to the session's, which may cost more.
  */
 export function resolveModelCallModel(config: ModelCallsConfig, ctx: ModelContext): Model<Api> | string {
@@ -55,7 +55,7 @@ export function resolveModelCallModel(config: ModelCallsConfig, ctx: ModelContex
 }
 
 /**
- * The classifier `pi.classify` uses: `modelCalls.classifier` (exact `provider/id`). A string is why there is none.
+ * The classifier `harness.classify` uses: `modelCalls.classifier` (exact `provider/id`). A string is why there is none.
  * There is no default: unset, no data reaches a classifier the user did not choose.
  */
 export function resolveClassifier(
@@ -123,7 +123,7 @@ export class CellModelCalls {
 		this.controller.abort();
 	}
 
-	/** Answer one `pi.ask` request with the answer text; rejects with the text `pi.ModelCallError` carries. */
+	/** Answer one `harness.ask` request with the answer text; rejects with the text `harness.ModelCallError` carries. */
 	async ask(data: Record<string, unknown>): Promise<string> {
 		const config = this.enabledConfig();
 		const { prompt, system } = data;
@@ -166,7 +166,7 @@ export class CellModelCalls {
 		return message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
 	}
 
-	/** Answer one `pi.classify` request with the answers by question ID; rejects with the text `pi.ModelCallError` carries. */
+	/** Answer one `harness.classify` request with the answers by question ID; rejects with the text `harness.ModelCallError` carries. */
 	async classify(data: Record<string, unknown>): Promise<Record<string, ClassifierAnswer>> {
 		const config = this.enabledConfig();
 		const { state, questions } = data;

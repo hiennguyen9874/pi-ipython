@@ -1,9 +1,13 @@
-"""``pi`` in every Kernel: Bridged calls from a Cell to the session's Pi tools, and Model calls.
+"""The harness, from Python: Harness tools (Bridged calls), Model calls, and your context.
 
-Owned by pi-ipython, not part of the vendored Kernel runtime; the Kernel bootstrap
-loads this file and binds it as ``pi``. Async only: a synchronous wrapper would block
-the event loop the Cell runs on, so the host's reply could never be received.
+Everything here is async: ``await harness.tool(...)``. The other Kernel builtins (``bash``, ``emit``, and ``edit`` and
+``outline`` when available) are also attributes, such as ``harness.edit``, so they stay reachable after a Cell reuses
+their names.
 """
+
+# Repo-owned, not part of the vendored Kernel runtime; the Kernel bootstrap loads this file and binds it as `harness`.
+# The docstrings are model-facing (`help(harness)`): they name no product (ADR 0011). Async only: a synchronous
+# wrapper would block the event loop the Cell runs on, so the host's reply could never be received.
 
 from __future__ import annotations
 
@@ -42,7 +46,7 @@ class ModelCallError(RuntimeError):
 
 
 class ContextError(RuntimeError):
-    """A ``pi.context`` call failed: the feature is turned off (``contextManagement.enabled: false``, or
+    """A ``harness.context`` call failed: the feature is turned off (``contextManagement.enabled: false``, or
     ``collapse: false`` for ``collapse`` and ``original``), an unknown Cell tag, a Collapse that does not qualify, or
     the call was made after its originating Cell ended."""
 
@@ -60,7 +64,7 @@ async def ask(prompt: str, *, system: str | None = None, images: list | None = N
     if system is not None and not isinstance(system, str):
         raise TypeError(f"system must be a str or None, got {type(system).__name__}")
     encoded_images = _encode_images(images)
-    return await _model_call({"type": "pi.ask", "prompt": prompt, "system": system, "images": encoded_images})
+    return await _model_call({"type": "harness.ask", "prompt": prompt, "system": system, "images": encoded_images})
 
 
 async def classify(
@@ -68,8 +72,8 @@ async def classify(
 ) -> dict[str, Any]:
     """Ask the configured classifier typed questions about ``state`` (a Model call); returns the answers by question ID.
 
-    ``questions`` maps question IDs to pi's classifier questions (``bool``, ``choice``, or ``score``); the
-    answers are pi's classifier answers, unchanged. Shares the 8-in-flight cap and the per-Cell limit with
+    ``questions`` maps question IDs to classifier questions (``bool``, ``choice``, or ``score``); the
+    answers are the classifier's, unchanged. Shares the 8-in-flight cap and the per-Cell limit with
     ``ask``. ``images`` accepts paths (relative to the Kernel cwd), bytes-like values, and Pillow
     images (encoded as PNG). PNG, JPEG, WebP, and GIF are detected by the host.
     Raises ModelCallError when the call fails.
@@ -87,7 +91,7 @@ async def classify(
     encoded_images = _encode_images(images)
     try:
         return await _model_call({
-            "type": "pi.classify", "state": state, "questions": questions, "images": encoded_images
+            "type": "harness.classify", "state": state, "questions": questions, "images": encoded_images
         })
     except (TypeError, ValueError) as e:
         raise ModelCallError(str(e)) from None
@@ -148,7 +152,7 @@ async def _model_call(data: dict[str, Any]) -> Any:
 
 
 async def tool(name: str, args: dict[str, Any] | None = None) -> Any:
-    """Call the Pi tool ``name`` with ``args``.
+    """Call the Harness tool ``name`` with ``args``.
 
     Returns structuredContent when the tool declares an output schema and supplies it,
     otherwise its text content as one str. Raises ToolError when the call fails; its
@@ -162,24 +166,24 @@ async def tool(name: str, args: dict[str, Any] | None = None) -> Any:
         raise TypeError("name must be a non-empty str")
     if args is not None and not isinstance(args, dict):
         raise TypeError(f"args must be a dict or None, got {type(args).__name__}")
-    return await _request({"type": "pi.tool", "name": name, "args": args or {}})
+    return await _request({"type": "harness.tool", "name": name, "args": args or {}})
 
 
 async def tools() -> list[dict[str, Any]]:
-    """List the Pi tools a Cell can call, read live from the session.
+    """List the Harness tools a Cell can call, read live from the session.
 
     Each entry is ``{"name", "description", "namespace"}``: the first line of the
     description, and the namespace name or None.
     """
-    return await _request({"type": "pi.tools"})
+    return await _request({"type": "harness.tools"})
 
 
 async def search(query: str, limit: int = 8, namespace: str | None = None) -> list[dict[str, Any]]:
-    """Rank the Pi tools a Cell can call against ``query`` (BM25 over names, descriptions, schemas, and namespaces).
+    """Rank the Harness tools a Cell can call against ``query`` (BM25 over names, descriptions, schemas, and namespaces).
 
     With ``namespace`` (a name or alias, as in ``describe_namespace``), only that namespace's tools
     are ranked. Returns at most ``limit`` entries shaped like ``tools()``, best match first. Raises
-    ToolError when search is turned off (``piTools.search: false``) or no callable tool is in ``namespace``.
+    ToolError when search is turned off (``harnessTools.search: false``) or no callable tool is in ``namespace``.
     """
     if not isinstance(query, str) or not query.strip():
         raise TypeError("query must be a non-empty str")
@@ -191,11 +195,11 @@ async def search(query: str, limit: int = 8, namespace: str | None = None) -> li
         raise TypeError(f"namespace must be a non-empty str or None, got {type(namespace).__name__}")
     if namespace == "":
         raise TypeError("namespace must be a non-empty str or None")
-    return await _request({"type": "pi.search", "query": query, "limit": limit, "namespace": namespace})
+    return await _request({"type": "harness.search", "query": query, "limit": limit, "namespace": namespace})
 
 
 async def describe(name: str) -> dict[str, Any]:
-    """Describe the Pi tool ``name``: ``{"name", "description", "namespace", "parameters", "guidelines", "returns"}``.
+    """Describe the Harness tool ``name``: ``{"name", "description", "namespace", "parameters", "guidelines", "returns"}``.
 
     ``description`` is the full text, ``parameters`` the arguments' JSON schema, ``guidelines``
     the tool's prompt guidelines (a list of str), and ``returns`` its output schema, or ``"str"``
@@ -204,22 +208,22 @@ async def describe(name: str) -> dict[str, Any]:
     """
     if not isinstance(name, str) or not name:
         raise TypeError("name must be a non-empty str")
-    return await _request({"type": "pi.describe", "name": name})
+    return await _request({"type": "harness.describe", "name": name})
 
 
 async def describe_namespace(name: str) -> dict[str, Any]:
-    """Describe the namespace ``name`` of callable Pi tools, such as an MCP server.
+    """Describe the namespace ``name`` of callable Harness tools, such as an MCP server.
 
     Returns ``{"name", "description", "instructions"}``; absent fields are None.
     Raises ToolError when no callable tool is in that namespace.
     """
     if not isinstance(name, str) or not name:
         raise TypeError("name must be a non-empty str")
-    return await _request({"type": "pi.describe_namespace", "name": name})
+    return await _request({"type": "harness.describe_namespace", "name": name})
 
 
 class ApiText(str):
-    """What ``pi.api()`` returns: a str whose repr is the text itself, so a Cell's last expression shows it readably."""
+    """What ``harness.api()`` returns: a str whose repr is the text itself, so a Cell's last expression shows it readably."""
 
     def __repr__(self) -> str:
         return str(self)
@@ -229,7 +233,7 @@ _API_KEYS = frozenset({"query", "namespace", "limit"})
 
 
 async def api(*items: Any) -> ApiText:
-    """Call contracts of Pi tools in one lookup, as compact Python stubs; returns printable text.
+    """Call contracts of Harness tools in one lookup, as compact Python stubs; returns printable text.
 
     Each item is one of:
 
@@ -237,14 +241,14 @@ async def api(*items: Any) -> ApiText:
     - a namespace name (or alias), such as an MCP server: its description and instructions, and its tools' stubs, or
       only their names when the namespace is large;
     - ``{"query": str, "namespace": str | None, "limit": int}``: a search (best matches first; the first two as
-      stubs). Needs ``piTools.search``; with it off a ``namespace`` is shown instead.
+      stubs). Needs ``harnessTools.search``; with it off a ``namespace`` is shown instead.
 
     Names may be written loosely (``"docs.lookup"`` for ``"mcp__docs__lookup"``); a name that matches nothing is
     searched for. With no items, every callable tool by name, grouped by namespace. Answers follow the order of
     ``items`` (a list or tuple item counts as its elements). Text cut short ends with "…".
 
     A stub reads ``async def name(param: type, opt: type = ...) -> returns``; ``= ...`` marks an optional parameter
-    without a default. Call the tool with ``await pi.tool(name, {"param": value})``.
+    without a default. Call the tool with ``await harness.tool(name, {"param": value})``.
     """
     flat: list[Any] = []
     for item in items:
@@ -268,7 +272,7 @@ async def api(*items: Any) -> ApiText:
                 raise TypeError("api() dict items need a non-empty query or namespace")
         else:
             raise TypeError(f"api() items must be str or dict, got {type(item).__name__}")
-    return ApiText(await _request({"type": "pi.api", "items": flat}))
+    return ApiText(await _request({"type": "harness.api", "items": flat}))
 
 
 async def _request(data: dict[str, Any]) -> Any:
@@ -288,7 +292,7 @@ async def _send(data: dict[str, Any], ended: Exception) -> dict[str, Any]:
 
 
 class ContextRows(list):
-    """The rows ``pi.context.list()`` returns: a list of dicts; ``omitted`` counts newer units the cap left out."""
+    """The rows ``harness.context.list()`` returns: a list of dicts; ``omitted`` counts newer units the cap left out."""
 
     def __init__(self, rows: Any = (), omitted: int = 0) -> None:
         super().__init__(rows)
@@ -308,15 +312,15 @@ class _Context:
     async def usage(self) -> dict[str, Any]:
         """The context's size now, as ``{"tokens", "context_window", "compaction_trigger", "notice_threshold"}``.
 
-        ``tokens`` is pi's estimate of the context, or None while it is unknown (for example right after
+        ``tokens`` is the harness's estimate of the context, or None while it is unknown (for example right after
         compaction); the estimate does not yet count the running Cell's own output. ``compaction_trigger`` is the
-        token count above which pi compacts automatically, or None when auto-compaction is off.
+        token count above which the harness compacts automatically, or None when auto-compaction is off.
         ``notice_threshold`` is the token count from which the one-off Context-pressure notice is due, or None while
         it is a fraction of a context window that is unknown. The notice is best-effort: it can arrive late or not at
         all (a Cell that jumps past the compaction trigger is compacted first), so check this yourself during large
         output.
         """
-        return await _context_call({"type": "pi.context.usage"})
+        return await _context_call({"type": "harness.context.usage"})
 
     async def original(self, tag: str | int) -> str:
         """The original code and result text of the Cell tagged ``tag`` (``"c12"``, ``12``, or the tag as shown, ``'<cell id="c12"/>'``), as one str.
@@ -327,7 +331,7 @@ class _Context:
         for an unknown or malformed tag, and when Collapse is turned off unless the branch carries a committed Collapse
         or a Compacted-Cells notice.
         """
-        return await _context_call({"type": "pi.context.original", "tag": _tag_arg(tag)})
+        return await _context_call({"type": "harness.context.original", "tag": _tag_arg(tag)})
 
     async def collapse(self, start_tag: str | int, end_tag: str | int, summary: str) -> str:
         """Stage a Collapse: from the next request on, the turns of the Cells ``start_tag`` through ``end_tag``
@@ -340,16 +344,16 @@ class _Context:
         The originals stay in the session; ``original(tag)`` reads one back. Python state is unaffected.
 
         A span may hold only your finished turns that call ``ipython``, their Cell results, Background-command
-        notices and earlier Collapse headers. Raises ContextError, staging nothing, for an unknown tag, a tag pi
+        notices and earlier Collapse headers. Raises ContextError, staging nothing, for an unknown tag, a tag that
         compaction already summarized, a start after the end, a span holding anything else (a user message, a
         State-loss, Python-state or Compacted-Cells notice, another tool's call, the current turn), a summary over
         about 2,000 characters, header plus summary longer than half of the span's text as now visible, a saving
-        (the span as now visible minus header plus summary, in pi's token estimate) under 4,000 tokens or under 5%
-        of pi's current context estimate when that is more, or a second Collapse staged in the same turn. The same
+        (the span as now visible minus header plus summary, in the harness's token estimate) under 4,000 tokens or
+        under 5% of the current context estimate when that is more, or a second Collapse staged in the same turn. The same
         checks run again when the turn ends; a Collapse that no longer passes is not applied, and a notice says why.
         """
         return await _context_call({
-            "type": "pi.context.collapse",
+            "type": "harness.context.collapse",
             "start": _tag_arg(start_tag),
             "end": _tag_arg(end_tag),
             "summary": summary if isinstance(summary, str) else None,
@@ -363,7 +367,7 @@ class _Context:
         User messages, notices and untagged Cells get no rows.
 
         ``start`` and ``end`` are the unit's first and last tags: candidate endpoints for ``collapse()``, which may
-        still refuse a span (see ``help(pi.context.collapse)`` for what a span may hold). ``chars`` is the text the
+        still refuse a span (see ``help(harness.context.collapse)`` for what a span may hold). ``chars`` is the text the
         unit shows you now: a span's header plus summary, or a Cell's result plus its call; other Cells and text of
         the same turn also count toward a Collapse's half-size check. ``preview`` is at most 120 characters: the
         Cell's code and result, or the span's header tag line and summary.
@@ -371,7 +375,7 @@ class _Context:
         says so. Filter the rows in Python and print only what you need.
         Raises ContextError unless ``contextManagement.list`` (which needs ``collapse``) is on.
         """
-        reply = await _context_call({"type": "pi.context.list"})
+        reply = await _context_call({"type": "harness.context.list"})
         return ContextRows(reply["rows"], reply["omitted"])
 
 
@@ -385,7 +389,7 @@ def _tag_arg(tag: Any) -> Any:
 
 
 async def _context_call(data: dict[str, Any]) -> Any:
-    reply = await _send(data, ContextError("pi.context calls are only allowed while their originating Cell runs"))
+    reply = await _send(data, ContextError("harness.context calls are only allowed while their originating Cell runs"))
     if reply.get("status") == "ok":
         return reply.get("result")
     raise ContextError(str(reply.get("error") or f"{data['type']} failed"))

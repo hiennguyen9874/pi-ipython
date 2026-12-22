@@ -307,20 +307,20 @@ export default function piIpython(pi: ExtensionAPI): void {
 				}
 				const bridged = forceExclusive();
 				const callable = new Set(ctx.tools.map((tool) => tool.name));
-				return answerHostRequest(data, bridged.filter((tool) => callable.has(tool.name)), ctx, signal, config.piTools.search, config.piTools.api);
+				return answerHostRequest(data, bridged.filter((tool) => callable.has(tool.name)), ctx, signal, config.harnessTools.search, config.harnessTools.api);
 			},
-			// The pi API: its tool calls while a Pi tool is callable and the `pi.context` hint line while context
-			// management is on, then the Listed Pi tools.
+			// The `harness` API: its tool calls while a Harness tool is callable and the `harness.context` hint line while context
+			// management is on, then the Listed Harness tools.
 			describePiTools: (loadout) => {
 				const bridged = new Set(bridgedTools(pi.getAllTools(), IPYTHON_TOOL_NAME).map((tool) => tool.name));
 				const callable = loadout.callable.some((tool) => bridged.has(tool.name));
 				const api = [
-					...(callable ? [piToolsSection(config.piTools.search, config.parallelWorkPrompt, config.piTools.api)] : []),
+					...(callable ? [piToolsSection(config.harnessTools.search, config.parallelWorkPrompt, config.harnessTools.api)] : []),
 					...(config.contextManagement.enabled ? [contextHintLine(config.contextManagement.collapse)] : []),
 				].join("\n");
 				if (api === "") return undefined;
-				const listed = callable && config.piTools.list
-					? listPiTools(loadout, bridged, { compact: config.piTools.compact, search: config.piTools.search, api: config.piTools.api })
+				const listed = callable && config.harnessTools.list
+					? listPiTools(loadout, bridged, { compact: config.harnessTools.compact, search: config.harnessTools.search, api: config.harnessTools.api })
 					: undefined;
 				return [api, ...(listed ? [listed] : [])].join("\n\n");
 			},
@@ -407,10 +407,10 @@ export default function piIpython(pi: ExtensionAPI): void {
 		for (const warning of loaded.warnings) report(`pi-ipython config: ${warning}`, "warning");
 		if (config.modelCalls.enabled) {
 			const model = resolveModelCallModel(config.modelCalls, ctx);
-			if (typeof model === "string") report(`pi-ipython config: ${model}; every pi.ask call will fail`, "warning");
+			if (typeof model === "string") report(`pi-ipython config: ${model}; every harness.ask call will fail`, "warning");
 			if (config.modelCalls.classifier !== undefined) {
 				const classifier = resolveClassifier(config.modelCalls, ctx.modelRegistry);
-				if (typeof classifier === "string") report(`pi-ipython config: ${classifier}; every pi.classify call will fail`, "warning");
+				if (typeof classifier === "string") report(`pi-ipython config: ${classifier}; every harness.classify call will fail`, "warning");
 			}
 		}
 
@@ -462,7 +462,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 		}
 		return { systemPrompt, ...(message ? { message } : {}) };
 	});
-	/** What `pi.context.usage()` reports, as pi stands now. */
+	/** What `harness.context.usage()` reports, as pi stands now. */
 	const readContextSnapshot = (ctx: ExtensionContext) =>
 		contextSnapshot(ctx.getContextUsage(), pi.getSettings(), ctx.model, config.contextManagement.noticeThreshold);
 	// Cell tags go on every finalized ipython result before pi stores it, including the errors pi makes without running
@@ -604,16 +604,9 @@ export default function piIpython(pi: ExtensionAPI): void {
 	const sendPythonStateNotice = async () => {
 		const current = kernel;
 		if (!current?.isRunning) return;
-		// `pi`, `edit` (with `editHelper` on), `outline` (when its package is installed), and the prelude's names are
-		// re-created by the bootstrap, like `bash`, which the runtime already leaves out. Otherwise a user's own `edit`
-		// or `outline` is state like any other.
-		const outlineBound = (await warmPackageLabels)?.some(isOutlinePackage) ?? false;
-		const bootstrapNames = new Set([
-			"pi",
-			...(config.editHelper ? ["edit"] : []),
-			...(outlineBound ? ["outline"] : []),
-			...preludeNames(prelude()),
-		]);
+		// The prelude's names are re-created by the bootstrap, like the Kernel builtins, which the runtime already leaves
+		// out. A builtin that is not bound (`edit` with `editHelper` off, `outline` without its package) is a name like any other.
+		const bootstrapNames = new Set(preludeNames(prelude()));
 		const listed = await current.listNames(AbortSignal.timeout(STATE_LISTING_TIMEOUT_MS));
 		const names = listed?.filter((name) => !bootstrapNames.has(name)) ?? null;
 		// A failed listing still gets a notice, unless the Kernel stopped meanwhile.

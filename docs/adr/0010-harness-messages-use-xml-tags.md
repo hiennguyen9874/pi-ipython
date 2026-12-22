@@ -18,3 +18,4 @@ The harness writes to the model in two places: whole messages and headers of its
 - Sessions written before this keep their `[c12]` tags and old notices, because the harness does not rewrite context it has sent (ADR 0006). Readers accept both forms: `original()` and Collapse take `12`, `"c12"`, `"[c12]"` or `'<cell id="c12"/>'`, and the old tag line is stripped from stored results as the new one is.
 - The State-loss notice keeps its earlier `<ipython_state_lost>` name.
 - Every Cell result carries about a dozen more characters while Collapse is on.
+- The Builtin-rebind line (ADR 0011) is an element on one line, `<builtin-rebind name="edit">…</builtin-rebind>`, although it sits with the Command-status lines: it is a message to the model about its own code, not a marker of program output, and it comes after the output, so a cut never leaves it unclosed.

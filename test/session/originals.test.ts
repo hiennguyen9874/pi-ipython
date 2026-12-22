@@ -17,7 +17,7 @@ const untagged = (result: ToolResultMessage) => resultText(result).replace(/^<ce
 
 /** Print `original(tag)`, or the ContextError it raises. */
 const printOriginal = (tag: string) =>
-	`try:\n    print(await pi.context.original(${tag}))\nexcept pi.ContextError as e:\n    print("ContextError:", e)`;
+	`try:\n    print(await harness.context.original(${tag}))\nexcept harness.ContextError as e:\n    print("ContextError:", e)`;
 
 async function original(harness: Harness, tag: string): Promise<string> {
 	const [result] = await harness.runCells(printOriginal(tag));
@@ -39,7 +39,7 @@ test("original() returns an earlier Cell's code and result as a str, by any spel
 	expect(await original(h, `'<cell id="c1"/>'`)).toContain("answer 42");
 	expect(await original(h, "1")).toContain("answer 42");
 	expect(await original(h, '"c2"')).toMatch(/^<cell id="c2" part="code">\nraise ValueError\('boom'\)\n<\/cell>\n<cell id="c2" part="result" error="true">\nTraceback[\s\S]*ValueError: boom\n<\/cell>$/);
-	const [returned] = await h.runCells(`o = await pi.context.original('c1')\ntype(o).__name__, o.startswith('<cell id="c1" part="code">')`);
+	const [returned] = await h.runCells(`o = await harness.context.original('c1')\ntype(o).__name__, o.startswith('<cell id="c1" part="code">')`);
 	expect(untagged(returned!)).toBe("('str', True)");
 });
 
@@ -142,7 +142,7 @@ test("with the feature or collapse off, original() raises; it keeps working whil
 	// A committed Collapse does.
 	h = await createHarness({ setup: config() });
 	await h.runCells("print('collapsed away ' * 1200)", "'kept'");
-	const [receipt] = await h.runCells("print(await pi.context.collapse('c1', 'c1', 'Printed a line.'))");
+	const [receipt] = await h.runCells("print(await harness.context.collapse('c1', 'c1', 'Printed a line.'))");
 	expect(untagged(receipt!)).toMatch(/^Collapse of c1 staged, saving about [\d,]+ tokens\./);
 	await resume(h.fileEntries());
 	const [read] = await h.runCells(printOriginal('"c1"'));

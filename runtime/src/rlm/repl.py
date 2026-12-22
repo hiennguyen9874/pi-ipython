@@ -70,6 +70,15 @@ _serve_task: asyncio.Task[Any] | None = None
 _user_ns: dict[str, Any] | None = None
 
 
+# Names the bootstrap bound for the model (name -> object), those bound again after a
+# cell rebinds them, and the others already reported as rebound.
+_kernel_builtins: dict[str, Any] = {}
+_always_bound: frozenset[str] = frozenset()
+_shadowed_builtins: set[str] = set()
+_BUILTIN_REBIND_MIME = "application/vnd.unharnessed.builtin-rebind+json"
+_MISSING = object()
+
+
 class _CellExecution:
     def __init__(self) -> None:
         self.finished = asyncio.Event()
@@ -134,6 +143,36 @@ def emit(data: dict[str, Any]) -> None:
         raise TypeError("emit() requires a non-empty dict keyed by MIME type strings")
     _check_payload("display", data)
     _send({"event": "display", "id": _current_cell.get(), "data": data})
+
+
+def set_kernel_builtins(builtins: dict[str, Any], always_bound: set[str]) -> None:
+    """Watch the names the bootstrap bound: after each cell, one in `always_bound`
+    that no longer refers to its object is bound again; the others keep the cell's
+    value. Either is reported to that cell. None of them counts as user state."""
+    global _always_bound
+    _kernel_builtins.clear()
+    _kernel_builtins.update(builtins)
+    _always_bound = frozenset(always_bound)
+    _shadowed_builtins.clear()
+    _ALWAYS_SKIP.update(builtins)
+
+
+def _check_kernel_builtins(ns: dict[str, Any]) -> list[dict[str, Any]]:
+    """Bind the always-bound builtins again and describe what the cell rebound.
+    Compares by identity only, so it runs no user code."""
+    rebinds: list[dict[str, Any]] = []
+    for name, builtin in _kernel_builtins.items():
+        value = ns.get(name, _MISSING)
+        if value is builtin:
+            _shadowed_builtins.discard(name)
+        elif name in _always_bound:
+            ns[name] = builtin
+            rebinds.append({"name": name, "restored": True, "deleted": value is _MISSING})
+        elif value is not _MISSING and name not in _shadowed_builtins:
+            # Reported once: from here on the name is the model's own variable.
+            _shadowed_builtins.add(name)
+            rebinds.append({"name": name, "restored": False, "deleted": False})
+    return rebinds
 
 
 def is_active() -> bool:
@@ -695,6 +734,8 @@ async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
             # Close the interrupt window before the protocol sends so a
             # handler-raised KeyboardInterrupt can never tear a frame mid-_send.
             _finish_request(cell_id)
+        for rebind in _check_kernel_builtins(ns):
+            _send({"event": "display", "id": cell_id, "data": {_BUILTIN_REBIND_MIME: rebind}})
         if result_text is not None:
             _send({"event": "result", "id": cell_id, "text": result_text})
         if error is not None:

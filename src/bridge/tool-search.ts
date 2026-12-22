@@ -1,4 +1,4 @@
-// BM25 ranking for `pi.search`: Pi tools ranked by their name, description, schema, and namespace.
+// BM25 ranking for `harness.search`: Harness tools ranked by their name, description, schema, and namespace.
 //
 // Ported from pi's tool search (packages/coding-agent/src/extensions/tool-search/tool.ts: `tokenize`,
 // `createToolSearchDocument`, `Bm25Ranker`), which the package root does not export, and `resolveSchemaRef`

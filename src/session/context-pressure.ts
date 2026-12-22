@@ -1,5 +1,5 @@
 // Context pressure (ADR 0009): the one-off notice that the context has grown past a configured token count, and
-// what `pi.context.usage()` reports. Pi's own compaction trigger is read from its effective settings, which
+// what `harness.context.usage()` reports. Pi's own compaction trigger is read from its effective settings, which
 // `getContextUsage()` does not report.
 
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
@@ -16,7 +16,7 @@ import {
 type Settings = ReturnType<ExtensionAPI["getSettings"]>;
 
 export const CONTEXT_PRESSURE_TYPE = "ipython_context_pressure";
-export const PI_CONTEXT_USAGE_REQUEST = "pi.context.usage";
+export const PI_CONTEXT_USAGE_REQUEST = "harness.context.usage";
 export const CONTEXT_OFF_ERROR = "Context management is turned off (contextManagement.enabled: false)";
 
 /** A `reserveTokens` setting as pi validates it: absent, or a non-negative safe integer. */
@@ -55,7 +55,7 @@ export interface ContextSnapshot {
 }
 
 /**
- * What `pi.context.usage()` returns. A fractional `noticeThreshold` (`0 < x < 1`) applies to the compaction trigger,
+ * What `harness.context.usage()` returns. A fractional `noticeThreshold` (`0 < x < 1`) applies to the compaction trigger,
  * or to the context window when compaction is disabled; an integer is an absolute token count.
  */
 export function contextSnapshot(
@@ -108,19 +108,19 @@ export function withMeter(message: ToolResultMessage, line: string): ToolResultM
 export function contextPressureNotice(snapshot: ContextSnapshot, collapse = false, candidates?: string): string {
 	const compaction = snapshot.compaction_trigger === null
 		? ""
-		: ` pi compacts the conversation automatically above ${snapshot.compaction_trigger} tokens, and its summary of older history is lossy.`;
+		: ` The harness compacts the conversation automatically above ${snapshot.compaction_trigger} tokens, and its summary of older history is lossy.`;
 	return element("context-pressure", {}, [
 		`The conversation context is now about ${snapshot.tokens} tokens (notice threshold ${snapshot.notice_threshold}, context window ${snapshot.context_window}).${compaction}`,
 		"From here on, keep new results in Python state and print less.",
 		...(collapse ? [...COLLAPSE_HOW_TO, ...(candidates ? [candidates] : [])] : []),
-		"This notice arrives once and can come late; during Cells that may produce large output, check `await pi.context.usage()` yourself.",
+		"This notice arrives once and can come late; during Cells that may produce large output, check `await harness.context.usage()` yourself.",
 	].join("\n"));
 }
 
 /** With Collapse on: when and how to collapse finished work (ADR 0007: the how-to lives here, not in the prompt). */
 const COLLAPSE_HOW_TO = [
-	"To retire finished work you no longer need verbatim, collapse it: `await pi.context.collapse(\"c3\", \"c9\", summary)` replaces the turns of Cells c3 through c9 with your summary from the next request on. Only your own finished `ipython` turns qualify. Each Collapse makes the provider re-read everything after the span's start without its cache, so collapse rarely: one long span of finished work, not small slices, and not just to tidy up when a task ends; a Collapse must save at least " + MIN_SAVING_TOKENS.toLocaleString("en-US") + " tokens, or " + Math.round(MIN_SAVING_SHARE * 100) +
-		"% of the context when that is more. Write the summary as dense past-tense bullets that later turns can work from alone: findings and build or test evidence with exact paths (`src/app.ts:42`), error text and values; each decision with its reason; each dead end in one line (\"tried X, failed because Y\"); for data kept in Python, the variable or helper name and what it holds, not its values. End with `Open:` and the work still unfinished, or `Open: none`. Keep the summary to about 2,000 characters, and header plus summary to at most half the span's visible text. `await pi.context.original(\"c5\")` reads a collapsed Cell back.",
+	"To retire finished work you no longer need verbatim, collapse it: `await harness.context.collapse(\"c3\", \"c9\", summary)` replaces the turns of Cells c3 through c9 with your summary from the next request on. Only your own finished `ipython` turns qualify. Each Collapse makes the provider re-read everything after the span's start without its cache, so collapse rarely: one long span of finished work, not small slices, and not just to tidy up when a task ends; a Collapse must save at least " + MIN_SAVING_TOKENS.toLocaleString("en-US") + " tokens, or " + Math.round(MIN_SAVING_SHARE * 100) +
+		"% of the context when that is more. Write the summary as dense past-tense bullets that later turns can work from alone: findings and build or test evidence with exact paths (`src/app.ts:42`), error text and values; each decision with its reason; each dead end in one line (\"tried X, failed because Y\"); for data kept in Python, the variable or helper name and what it holds, not its values. End with `Open:` and the work still unfinished, or `Open: none`. Keep the summary to about 2,000 characters, and header plus summary to at most half the span's visible text. `await harness.context.original(\"c5\")` reads a collapsed Cell back.",
 ];
 
 /** Decides when the one-off notice fires; it is armed at the start and after compaction or a known estimate below the count. */

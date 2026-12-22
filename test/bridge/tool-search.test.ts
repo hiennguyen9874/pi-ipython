@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { afterEach, expect, test } from "vitest";
-import { createHarness, extensions, type Harness, piTools, resultText } from "../harness.ts";
+import { createHarness, extensions, type Harness, harnessTools, resultText } from "../harness.ts";
 
 let h: Harness | undefined;
 afterEach(async () => {
@@ -11,19 +11,19 @@ afterEach(async () => {
 	h = undefined;
 });
 
-test("pi.search() ranks callable tools by description words and name, capped by limit; bad queries raise", async () => {
+test("harness.search() ranks callable tools by description words and name, capped by limit; bad queries raise", async () => {
 	h = await createHarness({ extensions });
 	const [r] = await h.runCells([
 		"import json",
-		"print(json.dumps(await pi.search('screenshots')))",
-		"print([t['name'] for t in await pi.search('page slug markdown')])",
-		"print([t['name'] for t in await pi.search('lookup')])",
-		"print(len(await pi.search('echo count screenshots fails blocked', limit=2)))",
-		"print(await pi.search('zzz unmatched'))",
-		"print([t['name'] for t in await pi.search('read file')])",
+		"print(json.dumps(await harness.search('screenshots')))",
+		"print([t['name'] for t in await harness.search('page slug markdown')])",
+		"print([t['name'] for t in await harness.search('lookup')])",
+		"print(len(await harness.search('echo count screenshots fails blocked', limit=2)))",
+		"print(await harness.search('zzz unmatched'))",
+		"print([t['name'] for t in await harness.search('read file')])",
 		"for args in [('',), ('   ',), (None,), (3,), ('echo', 0), ('echo', True)]:",
 		"    try:",
-		"        await pi.search(*args)",
+		"        await harness.search(*args)",
 		"        print(args, 'no error')",
 		"    except (TypeError, ValueError) as e:",
 		"        print(type(e).__name__, e)",
@@ -47,7 +47,7 @@ test("pi.search() ranks callable tools by description words and name, capped by 
 	]);
 });
 
-test("pi.search() ranks a full tool name above a higher-scoring namespace suffix, even with limit=1", async () => {
+test("harness.search() ranks a full tool name above a higher-scoring namespace suffix, even with limit=1", async () => {
 	const competingTools: ExtensionFactory = (pi) => {
 		for (const name of ["echo", "mcp__docs__echo"]) {
 			pi.registerTool({
@@ -62,15 +62,15 @@ test("pi.search() ranks a full tool name above a higher-scoring namespace suffix
 	};
 	h = await createHarness({ extensions: [competingTools] });
 	const [r] = await h.runCells([
-		"print([t['name'] for t in await pi.search('echo')])",
-		"print([t['name'] for t in await pi.search('echo', limit=1)])",
-		"print([t['name'] for t in await pi.search('mcp__docs__echo', limit=1)])",
+		"print([t['name'] for t in await harness.search('echo')])",
+		"print([t['name'] for t in await harness.search('echo', limit=1)])",
+		"print([t['name'] for t in await harness.search('mcp__docs__echo', limit=1)])",
 	].join("\n"));
 	expect(r?.isError).toBe(false);
 	expect(resultText(r!)).toBe("['echo', 'mcp__docs__echo']\n['echo']\n['mcp__docs__echo']");
 });
 
-test("pi.search(namespace=) ranks only that namespace's tools, by name or alias, then applies limit", async () => {
+test("harness.search(namespace=) ranks only that namespace's tools, by name or alias, then applies limit", async () => {
 	const twoServers: ExtensionFactory = (pi) => {
 		for (const [server, alias, tools] of [["mcp__docs", "docs", ["fetch", "fetch_page"]], ["mcp__web", "web", ["fetch", "fetch_url"]]] as const) {
 			for (const tool of tools) {
@@ -96,21 +96,21 @@ test("pi.search(namespace=) ranks only that namespace's tools, by name or alias,
 	h = await createHarness({ extensions: [twoServers] });
 	const [r] = await h.runCells([
 		"names = lambda ts: sorted(t['name'] for t in ts)",
-		"print(names(await pi.search('fetch document')))",
-		"print(names(await pi.search('fetch document', namespace='mcp__docs')))",
-		"print(names(await pi.search('fetch document', namespace='web')))",
-		"print(len(await pi.search('fetch document', limit=1, namespace='mcp__web')), (await pi.search('fetch', limit=1, namespace='web'))[0]['namespace'])",
-		"print(await pi.search('zzz', namespace='docs'))",
+		"print(names(await harness.search('fetch document')))",
+		"print(names(await harness.search('fetch document', namespace='mcp__docs')))",
+		"print(names(await harness.search('fetch document', namespace='web')))",
+		"print(len(await harness.search('fetch document', limit=1, namespace='mcp__web')), (await harness.search('fetch', limit=1, namespace='web'))[0]['namespace'])",
+		"print(await harness.search('zzz', namespace='docs'))",
 		"for ns in ['nope', 'mcp__docs__fetch', '']:",
 		"    try:",
-		"        await pi.search('fetch', namespace=ns)",
+		"        await harness.search('fetch', namespace=ns)",
 		"        print(repr(ns), 'no error')",
-		"    except pi.ToolError as e:",
+		"    except harness.ToolError as e:",
 		"        print('ToolError', e)",
 		"    except (TypeError, ValueError) as e:",
 		"        print(type(e).__name__, e)",
 		"try:",
-		"    await pi.search('fetch', namespace=3)",
+		"    await harness.search('fetch', namespace=3)",
 		"except TypeError as e:",
 		"    print('TypeError', e)",
 	].join("\n"));
@@ -128,7 +128,7 @@ test("pi.search(namespace=) ranks only that namespace's tools, by name or alias,
 	]);
 });
 
-test("pi.search(namespace=) ignores shared namespace metadata but ranks tool fields", async () => {
+test("harness.search(namespace=) ignores shared namespace metadata but ranks tool fields", async () => {
 	const server: ExtensionFactory = (pi) => {
 		for (const [name, description, parameters] of [
 			["alpha", "General operation.", Type.Object({})],
@@ -149,11 +149,11 @@ test("pi.search(namespace=) ignores shared namespace metadata but ranks tool fie
 	h = await createHarness({ extensions: [server] });
 	const [r] = await h.runCells([
 		"names = lambda ts: [t['name'] for t in ts]",
-		"print(names(await pi.search('internal', namespace='docs')))",
-		"print(names(await pi.search('confidential', namespace='mcp__docs')))",
-		"print(names(await pi.search('internal')))",
-		"print(names(await pi.search('confidential')))",
-		"print(names(await pi.search('crimson', namespace='docs')))",
+		"print(names(await harness.search('internal', namespace='docs')))",
+		"print(names(await harness.search('confidential', namespace='mcp__docs')))",
+		"print(names(await harness.search('internal')))",
+		"print(names(await harness.search('confidential')))",
+		"print(names(await harness.search('crimson', namespace='docs')))",
 	].join("\n"));
 	expect(r?.isError).toBe(false);
 	expect(resultText(r!).split("\n")).toEqual([
@@ -165,20 +165,20 @@ test("pi.search(namespace=) ignores shared namespace metadata but ranks tool fie
 	]);
 });
 
-test("pi.search() raises pi.ToolError when piTools.search is false", async () => {
+test("harness.search() raises harness.ToolError when harnessTools.search is false", async () => {
 	h = await createHarness({
 		setup: ({ cwd }) => {
 			mkdirSync(join(cwd, ".pi"), { recursive: true });
-			writeFileSync(join(cwd, ".pi", "pi-ipython.json"), JSON.stringify({ piTools: { search: false } }));
+			writeFileSync(join(cwd, ".pi", "pi-ipython.json"), JSON.stringify({ harnessTools: { search: false } }));
 		},
 		extensions,
 	});
 	const [r] = await h.runCells([
 		"try:",
-		"    await pi.search('echo')",
-		"except pi.ToolError as e:",
+		"    await harness.search('echo')",
+		"except harness.ToolError as e:",
 		"    print('ToolError:', e)",
-		"print(len(await pi.tools()) > 0)",
+		"print(len(await harness.tools()) > 0)",
 	].join("\n"));
-	expect(resultText(r!)).toBe("ToolError: pi.search is turned off (piTools.search: false)\nTrue");
+	expect(resultText(r!)).toBe("ToolError: harness.search is turned off (harnessTools.search: false)\nTrue");
 });

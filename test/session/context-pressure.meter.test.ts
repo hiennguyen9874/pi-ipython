@@ -48,7 +48,7 @@ test("with the meter on, each Cell result the provider sees ends with one usage 
 test("the meter shows the estimate usage() reads in the same Cell: it does not count the Cell's own result", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: config({ meter: true }) });
 	await h.runCells("print('warm up')");
-	const [result] = await h.runCells("print((await pi.context.usage())['tokens'])\nprint('y' * 2000)");
+	const [result] = await h.runCells("print((await harness.context.usage())['tokens'])\nprint('y' * 2000)");
 	const text = resultText(result!);
 	const [meter] = meters(text);
 	expect(meter![1]).toBe(text.split("\n")[1]);
@@ -126,7 +126,7 @@ test("a meter pi's settings cannot produce is left out, and the result keeps its
 });
 
 /** A Cell that prints pi's estimate as `usage()` reads it (the one its meter would show), then about `tokens` more. */
-const probe = (tokens = 0) => `print((await pi.context.usage())['tokens'])\n${bulky(tokens)}`;
+const probe = (tokens = 0) => `print((await harness.context.usage())['tokens'])\n${bulky(tokens)}`;
 
 /** The estimate a `probe` Cell printed. */
 const probed = (result: ToolResultMessage) => Number(resultText(result).replace(/^<cell id="c\d+"\/>\n/, "").split("\n")[0]);
@@ -153,7 +153,7 @@ test("by default (\"auto\") the meter appears once the estimate reaches the noti
 	h = await createHarness({ fauxModels: [{ id: "faux-1", contextWindow: 20_000 }], setup: config({}) });
 	expect(loadConfig(h.cwd, h.agentDir).config.contextManagement.meter).toBe("auto");
 	const turns = ["print('a')", bulky(4800), bulky(4800), bulky(4800), "print('e')",
-		`print(await pi.context.collapse("c2", "c4", "Printed bulky lines."))`, "print('f')", "print('g')"];
+		`print(await harness.context.collapse("c2", "c4", "Printed bulky lines."))`, "print('f')", "print('g')"];
 	// What each request carried, serialized when it was sent: a later in-place edit cannot hide a rewrite.
 	const sent: string[][] = [];
 	const { results, requests } = await runTurns(h, turns, (context) => sent.push(carried(context)));

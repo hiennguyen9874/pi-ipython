@@ -1,4 +1,4 @@
-// Listed Pi tools: the part of the `ipython` description that names callable `direct` and `codemode` tools.
+// Listed Harness tools: the part of the `ipython` description that names callable `direct` and `codemode` tools.
 //
 // The round-robin budget selection and namespace markers are ported from pi's codemode tool
 // (packages/coding-agent/src/extensions/codemode/tool.ts, `selectCatalog`, `createCodemodeDescription`).
@@ -9,18 +9,18 @@ import type { ToolLoadout, ToolNamespace } from "@earendil-works/pi-coding-agent
 
 /** Fixed budget for the listed tool entries, in estimated tokens. */
 export const PI_TOOL_LIST_BUDGET = 3000;
-/** Budget for the whole compact listing (`piTools.compact`), intro and omission line included, in estimated tokens. */
+/** Budget for the whole compact listing (`harnessTools.compact`), intro and omission line included, in estimated tokens. */
 export const COMPACT_PI_TOOL_LIST_BUDGET = 1000;
 /** Characters kept of a namespace's first description line in the compact listing. */
 const COMPACT_SUMMARY_CHARS = 160;
 const CHARS_PER_TOKEN = 4;
 
 export interface PiToolListOptions {
-	/** `piTools.compact`: names and one line per namespace instead of a line per tool. */
+	/** `harnessTools.compact`: names and one line per namespace instead of a line per tool. */
 	compact: boolean;
-	/** `piTools.search`: whether the compact listing's lookup hint may mention searching. */
+	/** `harnessTools.search`: whether the compact listing's lookup hint may mention searching. */
 	search: boolean;
-	/** `piTools.api`: point the listing's lookups at `pi.api` instead of `pi.tools`, `pi.search` and `pi.describe`. */
+	/** `harnessTools.api`: point the listing's lookups at `harness.api` instead of `harness.tools`, `harness.search` and `harness.describe`. */
 	api: boolean;
 }
 
@@ -39,7 +39,7 @@ interface Group {
  * The listing appended to the `ipython` description, or undefined when no callable tool has `direct` or
  * `codemode` exposure. `bridged` holds the names Cells may call; `deferred` tools are never listed, so
  * tools registering late with that exposure (MCP by default) leave the description unchanged. With `compact`
- * (`piTools.compact`, off by default) the listing is `listPiToolsCompactly` instead.
+ * (`harnessTools.compact`, off by default) the listing is `listPiToolsCompactly` instead.
  */
 export function listPiTools(
 	loadout: ToolLoadout,
@@ -70,8 +70,8 @@ export function listPiTools(
 	const shown = selectEntries(ordered, PI_TOOL_LIST_BUDGET);
 	const sections = [
 		options.api
-			? "Pi tools you can call from Python with `await pi.tool(name, args)`; `await pi.api(name)` shows a tool's Call contract. This list may be incomplete: `await pi.api()` lists every callable tool."
-			: "Pi tools you can call from Python with `await pi.tool(name, args)`; `await pi.describe(name)` shows a tool's parameters. This list may be incomplete: `await pi.tools()` lists every callable tool.",
+			? "Harness tools you can call from Python with `await harness.tool(name, args)`; `await harness.api(name)` shows a tool's Call contract. This list may be incomplete: `await harness.api()` lists every callable tool."
+			: "Harness tools you can call from Python with `await harness.tool(name, args)`; `await harness.describe(name)` shows a tool's parameters. This list may be incomplete: `await harness.tools()` lists every callable tool.",
 	];
 	for (const { namespace, entries } of ordered) {
 		const visible = entries.filter((entry) => shown.has(entry.name));
@@ -92,12 +92,12 @@ export function listPiTools(
 }
 
 /**
- * The compact listing (`piTools.compact`, #144): the names of namespace-less `direct` and `codemode` tools on one
+ * The compact listing (`harnessTools.compact`, #144): the names of namespace-less `direct` and `codemode` tools on one
  * line, then one line per namespace holding any callable tool (`deferred` ones included, such as MCP servers) with
  * its tool count and the first line of its description, and one shared hint for listing a namespace's tools. Tools
  * inside a namespace and namespace-less `deferred` tools are not named, so the intro always marks the list as
- * possibly incomplete and points at `pi.tools()`, which enumerates (`pi.search` only ranks matches), or with `api` at
- * `pi.api()` and `pi.api(namespace)`, which enumerate (a `pi.api` query only ranks matches). Everything
+ * possibly incomplete and points at `harness.tools()`, which enumerates (`harness.search` only ranks matches), or with `api` at
+ * `harness.api()` and `harness.api(namespace)`, which enumerate (a `harness.api` query only ranks matches). Everything
  * fits `COMPACT_PI_TOOL_LIST_BUDGET`; namespace lines are placed before names, and what does not fit is counted on
  * a last line. Undefined when there is nothing to list.
  */
@@ -122,12 +122,12 @@ function listPiToolsCompactly(
 
 	const name = (n: string) => `\`${n}\``;
 	const lookup = api
-		? "`await pi.api(name)` with a namespace's name shows its tools"
-			+ (search ? "; `await pi.api({\"query\": query, \"namespace\": name})` finds matching ones." : ".")
-		: "List a namespace's tools with `[t for t in await pi.tools() if t[\"namespace\"] == name]`"
-			+ (search ? "; find matching ones with `await pi.search(query, namespace=name)`." : ".");
+		? "`await harness.api(name)` with a namespace's name shows its tools"
+			+ (search ? "; `await harness.api({\"query\": query, \"namespace\": name})` finds matching ones." : ".")
+		: "List a namespace's tools with `[t for t in await harness.tools() if t[\"namespace\"] == name]`"
+			+ (search ? "; find matching ones with `await harness.search(query, namespace=name)`." : ".");
 	const intro = [
-		`Pi tools you can call from Python with \`await pi.tool(name, args)\`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: \`await ${api ? "pi.api()" : "pi.tools()"}\` lists every callable tool.`,
+		`Harness tools you can call from Python with \`await harness.tool(name, args)\`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: \`await ${api ? "harness.api()" : "harness.tools()"}\` lists every callable tool.`,
 		...(namespaces.size > 0 ? [lookup] : []),
 	].join(" ");
 	const namespaceLines = [...namespaces.values()]

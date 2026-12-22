@@ -18,7 +18,7 @@ Read this section before you install the extension.
 
 - A Cell runs as your user account. It can read, change, and delete your files. It can also start programs and use the network.
 - pi's permission checks see the `ipython` call. They don't see the file writes or shell commands inside the Cell.
-- A Bridged call, `await pi.tool(...)`, is the exception. pi runs validation, hooks, and permission checks on it like on any tool call.
+- A Bridged call, `await harness.tool(...)`, is the exception. pi runs validation, hooks, and permission checks on it like on any tool call.
 - The Kernel gets pi's environment variables, including API keys and tokens. If a Cell prints `os.environ`, the values go into the model's context.
 - `/tree` moves the conversation but never restores files. Use git to undo file changes. Give each concurrent session its own worktree.
 
@@ -48,6 +48,8 @@ To disable the extension, use `pi config`. For one project, use `pi config --loc
 - When pi compacts while a Kernel is running, pi-ipython asks pi's summarizer to say what your Python variables and helpers hold, so summaries are somewhat longer. pi still writes the summary, and `/compact <instructions>` works as usual.
 - The model edits files with `edit(path, old, new)`, a Kernel function that replaces `old` only if it occurs exactly once and returns a diff with line numbers (capped at 3,000 characters). Set `editHelper: false` to turn it off.
 - Every Kernel pre-imports `json`, `os`, `re`, `sys`, `time`, `math`, `shutil`, `itertools`, `functools`, `collections`, `textwrap`, `Path`, `datetime`, `timedelta`, `Counter`, and `defaultdict`. With the default packages, it also binds `np`, `pd`, `requests`, `httpx`, and `yaml`; those packages load on first use. Use the `prelude` settings to turn these imports off or add imports that run at Kernel start.
+
+- Every Kernel also binds `harness`, `bash`, `emit`, `edit` (unless `editHelper` is off), and `outline` (with its package). If a Cell assigns another value to `harness` or deletes it, pi-ipython binds it again after the Cell. The others keep the Cell's value and stay available as `harness.bash`, `harness.edit`, and so on. The Cell's result tells the model either way.
 
 ## Kernel packages
 
@@ -84,23 +86,23 @@ env -u UV_NO_BUILD_ISOLATION UV_NO_CONFIG=1 pi
 
 ## Call pi tools from Python
 
-Tools from other extensions, including MCP servers, are callable through the `pi` object:
+Tools from other extensions, including MCP servers, are callable through the `harness` object:
 
 ```python
-await pi.tools()                              # list callable tools
-await pi.search("screenshot", limit=8)        # find tools by keyword
-await pi.describe("tool_name")                # parameters and docs for one tool
-await pi.describe_namespace("mcp__docs")      # docs for a namespace, such as an MCP server
-await pi.tool("tool_name", {"arg": "value"})  # call a tool
-print(await pi.api("tool_name", "mcp__docs", {"query": "screenshot"}))  # Call contracts as Python stubs
+await harness.tools()                              # list callable tools
+await harness.search("screenshot", limit=8)        # find tools by keyword
+await harness.describe("tool_name")                # parameters and docs for one tool
+await harness.describe_namespace("mcp__docs")      # docs for a namespace, such as an MCP server
+await harness.tool("tool_name", {"arg": "value"})  # call a tool
+print(await harness.api("tool_name", "mcp__docs", {"query": "screenshot"}))  # Call contracts as Python stubs
 ```
 
-- `pi.tool` returns a dict when the tool declares an output schema, as every MCP tool does. Other tools return text.
-- A failed call raises `pi.ToolError`. For a tool with an output schema, `e.result` holds the structured error result.
-- The `ipython` description lists `direct` and `codemode` tools, up to about 3000 tokens. `pi.tools()` and `pi.search()` also find `deferred` tools. Nothing can call `hidden` tools.
-- With `piTools.compact` on, the description instead names tools without a namespace and gives one line per namespace, `deferred` ones included. It says the list may be incomplete and points at `pi.tools()` (filtered by `namespace`) to list a namespace's tools, and at `pi.search(query, namespace=...)` for matches when search is on.
-- `pi.api(*items)` answers several lookups in one call with printable text. A tool name gives the tool's whole Call contract as a Python stub: `async def name(param: type, opt: type = ...) -> returns` and a docstring with its description, parameter notes, guidelines, and return notes. A namespace name gives its tools' stubs, first sentences only past about 6000 characters, then only their names. `{"query": ..., "namespace": ...}` searches. A search inside a namespace small enough to show whole shows it whole, saying so, unless the search gives a `limit`. With no items it lists every callable tool by name, or, when the names do not fit, every namespace with its tool count. Names may be loosely spelled (`docs.lookup`). An answer is cut at 20000 characters: a leading line says so and points at `pi.tools()`, and the text ends with `…`.
-- With `piTools.api` on, the description teaches `pi.api` and `pi.tool` instead of `pi.tools`, `pi.search`, `pi.describe` and `pi.describe_namespace`, and the tool listing (full or compact) points at `pi.api`. The other calls keep working.
+- `harness.tool` returns a dict when the tool declares an output schema, as every MCP tool does. Other tools return text.
+- A failed call raises `harness.ToolError`. For a tool with an output schema, `e.result` holds the structured error result.
+- The `ipython` description lists `direct` and `codemode` tools, up to about 3000 tokens. `harness.tools()` and `harness.search()` also find `deferred` tools. Nothing can call `hidden` tools.
+- With `harnessTools.compact` on, the description instead names tools without a namespace and gives one line per namespace, `deferred` ones included. It says the list may be incomplete and points at `harness.tools()` (filtered by `namespace`) to list a namespace's tools, and at `harness.search(query, namespace=...)` for matches when search is on.
+- `harness.api(*items)` answers several lookups in one call with printable text. A tool name gives the tool's whole Call contract as a Python stub: `async def name(param: type, opt: type = ...) -> returns` and a docstring with its description, parameter notes, guidelines, and return notes. A namespace name gives its tools' stubs, first sentences only past about 6000 characters, then only their names. `{"query": ..., "namespace": ...}` searches. A search inside a namespace small enough to show whole shows it whole, saying so, unless the search gives a `limit`. With no items it lists every callable tool by name, or, when the names do not fit, every namespace with its tool count. Names may be loosely spelled (`docs.lookup`). An answer is cut at 20000 characters: a leading line says so and points at `harness.tools()`, and the text ends with `…`.
+- With `harnessTools.api` on, the description teaches `harness.api` and `harness.tool` instead of `harness.tools`, `harness.search`, `harness.describe` and `harness.describe_namespace`, and the tool listing (full or compact) points at `harness.api`. The other calls keep working.
 
 ### MCP
 
@@ -110,7 +112,7 @@ Load pi's built-in MCP extension next to pi-ipython. With `--no-extensions`, loa
 pi --no-extensions -e npm:pi-ipython -e builtin:mcp
 ```
 
-- To read MCP resources, call the `list_mcp_resources` and `read_mcp_resource` tools with `pi.tool`.
+- To read MCP resources, call the `list_mcp_resources` and `read_mcp_resource` tools with `harness.tool`.
 - For connection problems, run `pi mcp list`.
 - pi reads a project's `.pi/mcp.json` only in trusted projects.
 
@@ -118,8 +120,8 @@ pi --no-extensions -e npm:pi-ipython -e builtin:mcp
 
 To let Cells call a model outside the conversation, set `modelCalls.enabled: true`. Model calls spend your credentials, and pi adds their usage to the session totals.
 
-- `await pi.ask(prompt, system=None, images=None)` returns text from `modelCalls.model`, or from the session model if that key is unset.
-- `await pi.classify(state, questions)` returns bool, choice, or score answers from `modelCalls.classifier`.
+- `await harness.ask(prompt, system=None, images=None)` returns text from `modelCalls.model`, or from the session model if that key is unset.
+- `await harness.classify(state, questions)` returns bool, choice, or score answers from `modelCalls.classifier`.
 
 Each Cell can make `modelCalls.maxPerCell` calls, with at most 8 in flight. `images` accepts paths, bytes, and Pillow images in PNG, JPEG, WebP, or GIF format. The model must support images.
 
@@ -133,13 +135,13 @@ Known provider issues:
 Context management is off by default. To help the model keep its context small, set `contextManagement.enabled: true`. The model gets these features:
 
 - A Context-pressure notice when pi's token estimate passes `contextManagement.noticeThreshold`.
-- `await pi.context.usage()`, which returns the token estimate, the context window, the compaction trigger, and the notice threshold.
+- `await harness.context.usage()`, which returns the token estimate, the context window, the compaction trigger, and the notice threshold.
 - A Cell tag, such as `<cell id="c12"/>`, at the start of each result.
-- `await pi.context.collapse(start_tag, end_tag, summary)`, which replaces finished turns with the model's summary in later requests. pi's session history keeps the originals, and Python state doesn't change. Each Collapse costs one provider cache miss, so it must save at least 4,000 tokens, or 5% of pi's context estimate when that is more; the receipt reports the approximate saving. The notice also names up to three spans worth collapsing (tags and estimated savings, largest first), so the model need not search its context or turn on `list`. The notice tells the model what a good summary keeps: exact paths, errors and values, decisions with reasons, one-line dead ends, Python state by name rather than value, and a closing `Open:` line.
-- `await pi.context.original(tag)`, which returns a Cell's original code and result.
+- `await harness.context.collapse(start_tag, end_tag, summary)`, which replaces finished turns with the model's summary in later requests. pi's session history keeps the originals, and Python state doesn't change. Each Collapse costs one provider cache miss, so it must save at least 4,000 tokens, or 5% of pi's context estimate when that is more; the receipt reports the approximate saving. The notice also names up to three spans worth collapsing (tags and estimated savings, largest first), so the model need not search its context or turn on `list`. The notice tells the model what a good summary keeps: exact paths, errors and values, decisions with reasons, one-line dead ends, Python state by name rather than value, and a closing `Open:` line.
+- `await harness.context.original(tag)`, which returns a Cell's original code and result.
 - A notice after each compaction that names the Cell tags it summarized.
 
-The model reads the full rules with `help(pi.context)`. [ADR 0009](docs/adr/0009-model-may-collapse-its-own-context.md) explains the design.
+The model reads the full rules with `help(harness.context)`. [ADR 0009](docs/adr/0009-model-may-collapse-its-own-context.md) explains the design.
 
 ## Output and background commands
 
@@ -151,6 +153,10 @@ The model reads the full rules with `help(pi.context)`. [ADR 0009](docs/adr/0009
   - In RPC mode, `/kernel` returns the list as text. Print and JSON modes don't support it.
 - The footer counts Background work, such as `2 bash · 1 task · 1 thread`.
 - When a `bash()` command prints more than 2 MiB, the full output goes to a Command log of up to `commandLog.maxBytes`. pi-ipython deletes Command logs when the session ends.
+
+## Upgrade from 0.7
+
+0.8.0 renames the `pi` object in the Kernel to `harness`, with the same members, and the `piTools` config key to `harnessTools`. There is no alias. Update skills, prompts, and config files that use the old names: `pi.tool(...)` raises `NameError`, and pi-ipython ignores `piTools` with an unknown-key warning.
 
 ## Configuration
 
@@ -188,7 +194,7 @@ Defaults:
 	"python": { "source": "uv", "version": "3.13", "defaultPackages": true, "packages": [] },
 	"output": { "maxBytes": 51200, "maxLines": 2000 },
 	"commandLog": { "maxBytes": 33554432 },
-	"piTools": { "list": true, "search": true, "compact": false, "api": false },
+	"harnessTools": { "list": true, "search": true, "compact": false, "api": false },
 	"prelude": { "defaults": true, "imports": [], "prompt": true },
 	"systemPrompt": {
 		"ipythonAfter": [],
@@ -215,22 +221,22 @@ Defaults:
 | `prelude.defaults` | `true` | Runs the ready-made imports. |
 | `prelude.imports` | `[]` | Extra imports for every Kernel. Each entry is one absolute `import` or `from … import` statement, without `*`. |
 | `prelude.prompt` | `true` | Lists the pre-imported names in the system prompt. |
-| `piTools.list` | `true` | Lists callable tools in the `ipython` description. |
-| `piTools.search` | `true` | Turns on `pi.search()`. |
-| `piTools.compact` | `false` | Experimental. Lists tools compactly: names of tools without a namespace, then one line per namespace (including namespaces of `deferred` tools such as MCP servers) with its tool count and summary, within about 1000 tokens. Needs `piTools.list`. |
-| `piTools.api` | `false` | Experimental. The description teaches `pi.api()` for discovery and Call contracts instead of `pi.tools()`, `pi.search()`, `pi.describe()` and `pi.describe_namespace()`, which stay callable. Works with `piTools.compact`. |
+| `harnessTools.list` | `true` | Lists callable tools in the `ipython` description. |
+| `harnessTools.search` | `true` | Turns on `harness.search()`. |
+| `harnessTools.compact` | `false` | Experimental. Lists tools compactly: names of tools without a namespace, then one line per namespace (including namespaces of `deferred` tools such as MCP servers) with its tool count and summary, within about 1000 tokens. Needs `harnessTools.list`. |
+| `harnessTools.api` | `false` | Experimental. The description teaches `harness.api()` for discovery and Call contracts instead of `harness.tools()`, `harness.search()`, `harness.describe()` and `harness.describe_namespace()`, which stay callable. Works with `harnessTools.compact`. |
 | `systemPrompt.ipythonAfter` | `[]` | Section tags. `<ipython>` goes right after the first one present. Checked before `ipythonBefore`. |
 | `systemPrompt.ipythonBefore` | `["docs", "addendum", "project_context", "skills", "cwd"]` | Section tags. `<ipython>` goes before the first one present, or at the end if none is present. |
-| `modelCalls.enabled` | `false` | Turns on `pi.ask` and `pi.classify`. |
-| `modelCalls.model` | unset | Model for `pi.ask`, as `provider/id`. Unset means the session model. |
-| `modelCalls.classifier` | unset | Model for `pi.classify`, as `provider/id`. `pi.classify` fails while it is unset. |
+| `modelCalls.enabled` | `false` | Turns on `harness.ask` and `harness.classify`. |
+| `modelCalls.model` | unset | Model for `harness.ask`, as `provider/id`. Unset means the session model. |
+| `modelCalls.classifier` | unset | Model for `harness.classify`, as `provider/id`. `harness.classify` fails while it is unset. |
 | `modelCalls.maxPerCell` | `100` | Model calls allowed per Cell. |
-| `modelCalls.maxOutputTokens` | `4096` | Output-token cap for `pi.ask`. |
-| `modelCalls.thinking` | `"off"` | Thinking level for `pi.ask`: `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"max"`. |
+| `modelCalls.maxOutputTokens` | `4096` | Output-token cap for `harness.ask`. |
+| `modelCalls.thinking` | `"off"` | Thinking level for `harness.ask`: `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"max"`. |
 | `contextManagement.enabled` | `false` | Turns on [context management](#context-management). |
 | `contextManagement.noticeThreshold` | `0.75` | When the Context-pressure notice fires. A value between 0 and 1 is a fraction of pi's compaction trigger. An integer of 1 or more is a token count. |
-| `contextManagement.collapse` | `true` | Turns on Cell tags, `pi.context.collapse()`, `pi.context.original()`, and the notice after compaction. |
-| `contextManagement.list` | `false` | Turns on `pi.context.list()`, which lists the visible Cells and Collapsed spans. Needs `collapse`. |
+| `contextManagement.collapse` | `true` | Turns on Cell tags, `harness.context.collapse()`, `harness.context.original()`, and the notice after compaction. |
+| `contextManagement.list` | `false` | Turns on `harness.context.list()`, which lists the visible Cells and Collapsed spans. Needs `collapse`. |
 | `contextManagement.meter` | `"auto"` | Adds a token-estimate line to `ipython` results. `"auto"` adds it once the estimate passes the notice threshold. `true` adds it to every result, and `false` never adds it. |
 
 ## License

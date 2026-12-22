@@ -43,19 +43,19 @@ test.each(["direct", "codemode", "deferred"])("builtin:mcp tools with %s exposur
 			declared.push(getCurrentTools(context.messages).map((t) => t.name));
 			return fauxAssistantMessage(fauxToolCall("ipython", { code: [
 				"import json",
-				"print(json.dumps(await pi.tools(), sort_keys=True))",
-				"print((await pi.describe('mcp__docs__echo'))['parameters']['required'])",
-				"print(json.dumps(await pi.describe_namespace('mcp__docs'), sort_keys=True))",
-				"print((await pi.tool('mcp__docs__echo', {'text': 'hi'}))['content'][0]['text'])",
-				"print([t['name'] for t in await pi.search('mcp__docs__echo')][0], [t['name'] for t in await pi.search('hidden')])",
+				"print(json.dumps(await harness.tools(), sort_keys=True))",
+				"print((await harness.describe('mcp__docs__echo'))['parameters']['required'])",
+				"print(json.dumps(await harness.describe_namespace('mcp__docs'), sort_keys=True))",
+				"print((await harness.tool('mcp__docs__echo', {'text': 'hi'}))['content'][0]['text'])",
+				"print([t['name'] for t in await harness.search('mcp__docs__echo')][0], [t['name'] for t in await harness.search('hidden')])",
 				"try:",
-				"    await pi.tool('mcp__docs__echo', {'text': 'fail'})",
-				"except pi.ToolError as e:",
+				"    await harness.tool('mcp__docs__echo', {'text': 'fail'})",
+				"except harness.ToolError as e:",
 				"    print(json.dumps(e.result, sort_keys=True), e)",
 				"for name in ['mcp__docs__hidden', 'read', 'codemode', 'mcp__docs__guarded']:",
 				"    try:",
-				"        await pi.tool(name, {'text': 'no'})",
-				"    except pi.ToolError as e:",
+				"        await harness.tool(name, {'text': 'no'})",
+				"    except harness.ToolError as e:",
 				"        print(name, '->', e, e.result)",
 			].join("\n") }), { stopReason: "toolUse" });
 		},
@@ -96,7 +96,7 @@ test.each(["direct", "codemode", "deferred"])("builtin:mcp tools with %s exposur
 	});
 });
 
-test("registered direct MCP tools outside the allowlist do not enable pi discovery", async () => {
+test("registered direct MCP tools outside the allowlist do not enable harness discovery", async () => {
 	h = await createHarness({
 		tools: ["ipython"],
 		setup: ({ agentDir }) => writeConfig(agentDir, "direct"),
@@ -106,7 +106,7 @@ test("registered direct MCP tools outside the allowlist do not enable pi discove
 	h.setResponses([
 		(context) => {
 			descriptions.push(getCurrentTools(context.messages).find((t) => t.name === "ipython")!.description);
-			return fauxAssistantMessage(fauxToolCall("ipython", { code: "print(await pi.tools())" }), { stopReason: "toolUse" });
+			return fauxAssistantMessage(fauxToolCall("ipython", { code: "print(await harness.tools())" }), { stopReason: "toolUse" });
 		},
 		fauxAssistantMessage("done"),
 	]);
@@ -114,7 +114,7 @@ test("registered direct MCP tools outside the allowlist do not enable pi discove
 	expect(h.session.getAllTools().map((t) => t.name)).toContain("mcp__docs__echo");
 	expect(h.session.getCallableToolNames()).not.toContain("mcp__docs__echo");
 	expect(descriptions).toHaveLength(1);
-	expect(descriptions[0]).not.toContain("await pi.");
+	expect(descriptions[0]).not.toContain("await harness.");
 	const result = h.session.messages.find((m) => m.role === "toolResult");
 	expect(result?.isError).toBe(false);
 	expect(resultText(result!)).toBe("[]");
@@ -138,15 +138,15 @@ test("MCP resource tools are found and callable from a Cell, and do not reach hi
 			descriptions.push(getCurrentTools(context.messages).find((t) => t.name === "ipython")!.description);
 			return fauxAssistantMessage(fauxToolCall("ipython", { code: [
 				"import json",
-				"print(sorted(t['name'] for t in await pi.tools()))",
-				"print([t['name'] for t in await pi.search('read mcp resource', limit=1)])",
-				"listing = await pi.tool('list_mcp_resources', {})",
+				"print(sorted(t['name'] for t in await harness.tools()))",
+				"print([t['name'] for t in await harness.search('read mcp resource', limit=1)])",
+				"listing = await harness.tool('list_mcp_resources', {})",
 				"print(json.dumps(listing, sort_keys=True))",
-				"page = await pi.tool('read_mcp_resource', {'server': 'docs', 'uri': listing['resources'][0]['uri']})",
+				"page = await harness.tool('read_mcp_resource', {'server': 'docs', 'uri': listing['resources'][0]['uri']})",
 				"print(json.dumps(page, sort_keys=True))",
 				"try:",
-				"    await pi.tool('read_mcp_resource', {'server': 'secret', 'uri': 'docs://pages/intro'})",
-				"except pi.ToolError as e:",
+				"    await harness.tool('read_mcp_resource', {'server': 'secret', 'uri': 'docs://pages/intro'})",
+				"except harness.ToolError as e:",
 				"    print(e, e.result)",
 			].join("\n") }), { stopReason: "toolUse" });
 		},
@@ -184,10 +184,10 @@ test("MCP resource tools are absent when only a hidden server has resources", as
 	});
 	h.setResponses([
 		fauxAssistantMessage(fauxToolCall("ipython", { code: [
-			"print(sorted(t['name'] for t in await pi.tools()))",
+			"print(sorted(t['name'] for t in await harness.tools()))",
 			"try:",
-			"    await pi.tool('list_mcp_resources', {})",
-			"except pi.ToolError as e:",
+			"    await harness.tool('list_mcp_resources', {})",
+			"except harness.ToolError as e:",
 			"    print(e)",
 		].join("\n") }), { stopReason: "toolUse" }),
 		fauxAssistantMessage("done"),
@@ -201,7 +201,7 @@ test("MCP resource tools are absent when only a hidden server has resources", as
 	]);
 });
 
-test.each(["direct", "codemode", "deferred"])("the pi section follows delayed %s MCP registration and the first Cell waits for readiness", async (exposure) => {
+test.each(["direct", "codemode", "deferred"])("the harness section follows delayed %s MCP registration and the first Cell waits for readiness", async (exposure) => {
 	let gate: string;
 	let registeredBeforeCell = false;
 	const mcp: ExtensionFactory = (pi) => {
@@ -232,10 +232,10 @@ test.each(["direct", "codemode", "deferred"])("the pi section follows delayed %s
 	};
 	h.setResponses([
 		(context) => {
-			// No tools are registered yet: do not advertise the pi API.
+			// No tools are registered yet: do not advertise the harness API.
 			expect(h!.session.getAllTools().some((t) => t.name === "mcp__docs__echo")).toBe(false);
 			record(context);
-			return fauxAssistantMessage(fauxToolCall("ipython", { code: "print([t['name'] for t in await pi.tools()])" }), { stopReason: "toolUse" });
+			return fauxAssistantMessage(fauxToolCall("ipython", { code: "print([t['name'] for t in await harness.tools()])" }), { stopReason: "toolUse" });
 		},
 		(context) => {
 			record(context);
@@ -245,11 +245,11 @@ test.each(["direct", "codemode", "deferred"])("the pi section follows delayed %s
 	await h.session.prompt("discover tools");
 	const r = h.session.messages.find((m) => m.role === "toolResult");
 	expect(descriptions).toHaveLength(2);
-	expect(descriptions[0]).not.toContain("await pi.");
-	expect(descriptions[1]).toContain("await pi.tools()");
+	expect(descriptions[0]).not.toContain("await harness.");
+	expect(descriptions[1]).toContain("await harness.tools()");
 	// The prompt is fixed for the run and never mentions pi.
 	expect(prompts[1]).toBe(prompts[0]);
-	expect(prompts[0]).not.toContain("await pi.");
+	expect(prompts[0]).not.toContain("await harness.");
 	expect(registeredBeforeCell).toBe(true);
 	expect(r?.isError).toBe(false);
 	expect(resultText(r!)).toBe("['mcp__docs__echo', 'mcp__docs__guarded']");

@@ -1,5 +1,5 @@
 // Compacted-Cells notice (ADR 0009): after a pi compaction summarizes tagged Cells, tell the model which tags it
-// summarized, so `pi.context.original(tag)` can read them back even when the model never collapsed anything.
+// summarized, so `harness.context.original(tag)` can read them back even when the model never collapsed anything.
 
 import { buildSessionProjection, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { formatTags, projectedTags } from "./collapse.ts";
@@ -36,7 +36,7 @@ export function compactedCellsNotice(tags: readonly number[]): string {
 	const first = tags[0]!;
 	const listed = formatTags(tags);
 	const named = listed.length <= COMPACTED_TAGS_MAX_CHARS ? listed : `c${first} … c${tags.at(-1)} (${tags.length} Cells)`;
-	const readBack = `\`await pi.context.original("c${first}")\``;
+	const readBack = `\`await harness.context.original("c${first}")\``;
 	return element("compacted-cells", {}, tags.length === 1
 		? `Compaction summarized your Cell ${named}. Its original stays in the session: ${readBack} returns its code and result.`
 		: `Compaction summarized your Cells ${named}. Their originals stay in the session: ${readBack} returns one's code and result.`);

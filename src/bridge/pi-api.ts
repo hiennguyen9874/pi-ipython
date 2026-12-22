@@ -1,4 +1,4 @@
-// `pi.api(*items)` (#136): one lookup that answers with Call contracts, rendered as compact Python stubs.
+// `harness.api(*items)` (#136): one lookup that answers with Call contracts, rendered as compact Python stubs.
 //
 // The lookup rules (names in any spelling, a namespace shown whole or as an index of its tool names past a budget,
 // unmatched names searched for, the first search hits shown whole and the rest one line each, namespace headers once
@@ -15,7 +15,7 @@ import { rankTools, resolveSchemaRef } from "./tool-search.ts";
 type Namespace = NonNullable<ToolInfo["namespace"]>;
 
 export interface ApiOptions {
-	/** `piTools.search`: whether query items (and unmatched names) are searched. */
+	/** `harnessTools.search`: whether query items (and unmatched names) are searched. */
 	search: boolean;
 	/** The tool's output schema, or undefined for a tool that returns its text. */
 	outputSchema: (name: string) => unknown;
@@ -45,19 +45,19 @@ const MAX_REF_EXPANSIONS = 32;
 const MAX_NAME_MATCHES = 5;
 
 /**
- * Leads an answer cut at `API_RESULT_CHARS`, which then ends with "…". `pi.tools()` returns its list uncut, so a cut
+ * Leads an answer cut at `API_RESULT_CHARS`, which then ends with "…". `harness.tools()` returns its list uncut, so a cut
  * index still has a complete fallback.
  */
-export const API_CUT_LINE = `# Cut at ${API_RESULT_CHARS} characters, where "…" ends it: ask for fewer items at once; \`await pi.tools()\` returns every callable tool as data.`;
+export const API_CUT_LINE = `# Cut at ${API_RESULT_CHARS} characters, where "…" ends it: ask for fewer items at once; \`await harness.tools()\` returns every callable tool as data.`;
 
 /** Leads every answer that shows a signature: how a stub maps to a Bridged call. */
-export const API_CALL_LINE = '# Call: await pi.tool("<name>", {"<param>": value, ...}); "= ..." marks an optional parameter.';
+export const API_CALL_LINE = '# Call: await harness.tool("<name>", {"<param>": value, ...}); "= ..." marks an optional parameter.';
 
 /** How much of a tool a stub shows: everything, a search hit, or the first sentence. */
 type Detail = "full" | "hit" | "summary";
 
 /**
- * Answer `pi.api(*items)`: each item is a tool name (its whole Call contract), a namespace name (its tools' stubs, or
+ * Answer `harness.api(*items)`: each item is a tool name (its whole Call contract), a namespace name (its tools' stubs, or
  * an index of their names when large), `{ query, namespace?, limit? }` (a search), `{ namespace }` (the namespace),
  * or a string that names nothing (searched for). Without items, an index of every callable tool. Answers follow the
  * order of the items; text cut short ends with "…".
@@ -72,11 +72,11 @@ export function answerApi(callable: readonly ToolInfo[], items: readonly unknown
 			const limit = Number.isInteger(item.limit) && (item.limit as number) > 0 ? item.limit as number : undefined;
 			if (query !== "") answer.search(query, namespace, limit);
 			else if (namespace !== undefined) answer.namespace(namespace);
-			else answer.line('# pi.api() takes tool and namespace names, {"query": ..., "namespace": ...} and {"namespace": ...}');
+			else answer.line('# harness.api() takes tool and namespace names, {"query": ..., "namespace": ...} and {"namespace": ...}');
 			continue;
 		}
 		if (typeof item !== "string" || item.trim() === "") {
-			answer.line('# pi.api() takes tool and namespace names, {"query": ..., "namespace": ...} and {"namespace": ...}');
+			answer.line('# harness.api() takes tool and namespace names, {"query": ..., "namespace": ...} and {"namespace": ...}');
 			continue;
 		}
 		answer.name(item);
@@ -115,7 +115,7 @@ class Answer {
 		const tools = findTools(this.tools, name);
 		if (tools.length > 0) return this.toolStubs(tools);
 		if (!this.options.search) {
-			this.line(`# no namespace or tool named "${name}"; pi.api() lists every callable tool`);
+			this.line(`# no namespace or tool named "${name}"; harness.api() lists every callable tool`);
 			return;
 		}
 		this.search(name, undefined, undefined, `# no namespace or tool named "${name}"`);
@@ -124,15 +124,15 @@ class Answer {
 	/**
 	 * Every callable tool by name: tools without a namespace, then each namespace with its count, summary, and tool
 	 * names. When the names of namespaced tools would not fit one answer, namespaces are listed without them, so every
-	 * namespace stays visible and `pi.api(namespace)` names its tools.
+	 * namespace stays visible and `harness.api(namespace)` names its tools.
 	 */
 	index(): void {
 		const plain = this.tools.filter((tool) => !tool.namespace).map((tool) => tool.name);
 		const namespaces = [...this.namespaces].sort((a, b) => a.name.localeCompare(b.name));
 		const index = (names: boolean) => {
 			const lines = [names
-				? '# Every callable Pi tool. pi.api("<tool>") shows its Call contract; pi.api("<namespace>") a namespace\'s tools.'
-				: '# Every callable Pi tool; namespaces with their tool count, too many to name here. pi.api("<namespace>") names a namespace\'s tools; pi.api("<tool>") shows a Call contract.'];
+				? '# Every callable Harness tool. harness.api("<tool>") shows its Call contract; harness.api("<namespace>") a namespace\'s tools.'
+				: '# Every callable Harness tool; namespaces with their tool count, too many to name here. harness.api("<namespace>") names a namespace\'s tools; harness.api("<tool>") shows a Call contract.'];
 			if (plain.length > 0) lines.push(`Tools: ${plain.join(", ")}`);
 			for (const namespace of namespaces) {
 				const tools = this.toolsOf(namespace);
@@ -159,11 +159,11 @@ class Answer {
 		const tools = this.toolsOf(namespace);
 		const examples = tools.slice(0, 2).map((tool) => JSON.stringify(tool.name)).join(", ");
 		const search = this.options.search
-			? `; search: pi.api({"query": "what you want to do", "namespace": ${JSON.stringify(namespace.name)}})`
+			? `; search: harness.api({"query": "what you want to do", "namespace": ${JSON.stringify(namespace.name)}})`
 			: "";
 		this.blocks.push([
 			this.header(namespace.name, true),
-			`# ${count(tools.length, "tool")}; Call contracts of several at once: pi.api(${examples})${search}`,
+			`# ${count(tools.length, "tool")}; Call contracts of several at once: harness.api(${examples})${search}`,
 			tools.map((tool) => tool.name).join(", "),
 		].filter(Boolean).join("\n"));
 	}
@@ -208,10 +208,10 @@ class Answer {
 		}
 		if (!this.options.search) {
 			if (within === undefined) {
-				this.line("# search is turned off (piTools.search: false); pi.api() lists every callable tool");
+				this.line("# search is turned off (harnessTools.search: false); harness.api() lists every callable tool");
 				return;
 			}
-			this.line(`# search is turned off (piTools.search: false); showing namespace "${namespace}"`);
+			this.line(`# search is turned off (harnessTools.search: false); showing namespace "${namespace}"`);
 			for (const candidate of within) this.namespaceView(candidate);
 			return;
 		}
@@ -238,7 +238,7 @@ class Answer {
 			return [this.header(tool.namespace?.name, false), this.stub(tool, "hit")].filter(Boolean).join("\n");
 		});
 		const rest = found.slice(FULL_SEARCH_HITS).map(brief);
-		if (rest.length > 0) hits.push([...rest, '# whole Call contracts: pi.api("<name>", ...)'].join("\n"));
+		if (rest.length > 0) hits.push([...rest, '# whole Call contracts: harness.api("<name>", ...)'].join("\n"));
 		const title = unnamed ? `${unnamed}; best matches for it` : `# best matches for "${query}"${where}`;
 		this.blocks.push(`${title}\n${hits.join("\n\n")}`);
 	}
@@ -262,7 +262,7 @@ class Answer {
 		if (instructions && whole) lines.push(...instructions.split("\n").map((line) => `# ${line}`.trimEnd()));
 		else if (instructions) {
 			const text = oneLine(instructions);
-			lines.push(text.length <= INSTRUCTIONS_CHARS ? `# ${text}` : `# ${clip(text, INSTRUCTIONS_CHARS)} (whole: pi.api(${JSON.stringify(name)}))`);
+			lines.push(text.length <= INSTRUCTIONS_CHARS ? `# ${text}` : `# ${clip(text, INSTRUCTIONS_CHARS)} (whole: harness.api(${JSON.stringify(name)}))`);
 		}
 		return lines.join("\n");
 	}
@@ -317,7 +317,7 @@ export function stub(tool: ToolInfo, detail: Detail, outputSchema: unknown, type
 	if (guidelines.length > 0) doc.push("", "Guidelines:", ...guidelines.map((g) => `- ${g}`));
 	const name = PY_IDENTIFIER.test(tool.name) && !PY_KEYWORDS.has(tool.name) ? tool.name : undefined;
 	const def = `async def ${name ?? pyIdentifier(tool.name)}(${input}) -> ${returns}:`;
-	return [...(name ? [] : [`# pi.tool name: ${JSON.stringify(tool.name)}`]), def, docstring(doc)].join("\n");
+	return [...(name ? [] : [`# harness.tool name: ${JSON.stringify(tool.name)}`]), def, docstring(doc)].join("\n");
 }
 
 /** A search hit past the first few: `name(a, b=...)  # summary`. */
@@ -377,7 +377,7 @@ function pyIdentifier(name: string): string {
 /**
  * The parameter list of a stub: the arguments object's properties as Python parameters, required ones first, each
  * optional one with its default or `= ...`. Arguments that are not an object of identifier-named properties are one
- * `args` parameter with their type, since `pi.tool` takes them as one dict.
+ * `args` parameter with their type, since `harness.tool` takes them as one dict.
  */
 function parameters(schema: unknown, context: RenderContext): string {
 	context.root = schema;
@@ -696,7 +696,7 @@ function findTools(tools: readonly ToolInfo[], name: string): ToolInfo[] {
 	const wanted = looseName(name);
 	const named = tools.filter((tool) => looseName(tool.name) === wanted);
 	if (named.length > 0) return named;
-	// The spellings `pi.tool` accepts (#135), such as `Docs_Lookup` for `mcp__docs__lookup`.
+	// The spellings `harness.tool` accepts (#135), such as `Docs_Lookup` for `mcp__docs__lookup`.
 	const loose = looselyNamed(tools, name);
 	if (loose.length > 0) return loose.slice(0, MAX_NAME_MATCHES);
 	const prefixed = tools.filter((tool) =>

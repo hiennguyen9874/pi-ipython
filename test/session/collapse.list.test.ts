@@ -20,10 +20,10 @@ const untagged = (result: ToolResultMessage) => resultText(result).replace(/^<ce
 const bulky = (label: string) => `print(${JSON.stringify(label)} * 20000)`;
 
 const collapse = (start: string, end: string, summary: string) =>
-	`print(await pi.context.collapse(${JSON.stringify(start)}, ${JSON.stringify(end)}, ${JSON.stringify(summary)}))`;
+	`print(await harness.context.collapse(${JSON.stringify(start)}, ${JSON.stringify(end)}, ${JSON.stringify(summary)}))`;
 
-const LIST = "import json\nrows = await pi.context.list()\nprint(json.dumps({'rows': rows, 'omitted': rows.omitted}))";
-const tryList = "try:\n    await pi.context.list()\nexcept pi.ContextError as e:\n    print('ContextError:', e)";
+const LIST = "import json\nrows = await harness.context.list()\nprint(json.dumps({'rows': rows, 'omitted': rows.omitted}))";
+const tryList = "try:\n    await harness.context.list()\nexcept harness.ContextError as e:\n    print('ContextError:', e)";
 
 interface Row { tag: string; start: string; end: string; collapsed: boolean; chars: number; preview: string }
 
@@ -104,7 +104,7 @@ test("the list and each preview stay bounded on a long session of parallel Cells
 	expect(listed.sort((x, y) => x - y)).toEqual(Array.from({ length: 199 }, (_, i) => i + 1));
 	for (const row of rows) expect(row.preview.length).toBeLessThanOrEqual(120);
 
-	const [shown] = (await run(h, "print(repr(await pi.context.list())[-40:])")).results;
+	const [shown] = (await run(h, "print(repr(await harness.context.list())[-40:])")).results;
 	expect(untagged(shown!)).toMatch(/\]  # 21 newer units not listed\n?$/);
 });
 
@@ -143,11 +143,11 @@ test("list on with collapse off is reported as a config warning and list() raise
 test("list is off by default", async () => {
 	h = await harness({ setup: (dirs) => writeConfigs(dirs, { contextManagement: { enabled: true } }) });
 	const [result] = await h.runCells(tryList);
-	expect(untagged(result!)).toBe("ContextError: pi.context.list() is turned off (contextManagement.list: false)");
+	expect(untagged(result!)).toBe("ContextError: harness.context.list() is turned off (contextManagement.list: false)");
 });
 
 test("calling list() without printing its rows leaves requests unchanged", async () => {
-	const called = "rows = await pi.context.list()";
+	const called = "rows = await harness.context.list()";
 	const capture = async (code: string) => {
 		h = await harness();
 		const { requests } = await run(h, "a = 1", bulky("x"), code, "print(a)");
@@ -176,7 +176,7 @@ test("with list off, list() raises, and the switch leaves requests unchanged", a
 	expect(off).toEqual(on);
 
 	const [result] = await h!.runCells(tryList);
-	expect(untagged(result!)).toBe("ContextError: pi.context.list() is turned off (contextManagement.list: false)");
+	expect(untagged(result!)).toBe("ContextError: harness.context.list() is turned off (contextManagement.list: false)");
 
 	await h!.dispose();
 	h = await harness({ setup: config({ enabled: false }) });

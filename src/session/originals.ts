@@ -1,4 +1,4 @@
-// Originals (ADR 0009): `pi.context.original(tag)` reads a Cell's code and result back from pi's raw session history on
+// Originals (ADR 0009): `harness.context.original(tag)` reads a Cell's code and result back from pi's raw session history on
 // the active branch, ancestors pi compaction has summarized included. It is read-only: the context is unchanged and no
 // entry is appended beyond the Cell's own history. Collapse headers and Compacted-Cells notices point the model here,
 // so it keeps working after the feature is turned off while the branch carries either.
@@ -7,7 +7,7 @@ import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { cellTagOf } from "./cell-tags.ts";
 import { element, LEADING_CELL_TAG } from "./harness-markup.ts";
 
-export const PI_CONTEXT_ORIGINAL_REQUEST = "pi.context.original";
+export const PI_CONTEXT_ORIGINAL_REQUEST = "harness.context.original";
 export const COLLAPSE_OFF_ERROR = "Collapse is turned off (contextManagement.collapse: false)";
 
 /**

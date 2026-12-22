@@ -14,9 +14,9 @@ afterEach(async () => {
 	h = undefined;
 });
 
-test("a Cell calls direct and codemode-exposure Pi tools, getting text and structured results", async () => {
+test("a Cell calls direct and codemode-exposure Harness tools, getting text and structured results", async () => {
 	h = await createHarness({ extensions });
-	const [r] = await h.runCells("(await pi.tool('echo', {'text': 'hi'}), await pi.tool('stats'), await pi.tool('stats', {}))");
+	const [r] = await h.runCells("(await harness.tool('echo', {'text': 'hi'}), await harness.tool('stats'), await harness.tool('stats', {}))");
 	expect(r?.isError).toBe(false);
 	expect(resultText(r!)).toBe("('echo: hi', {'count': 2, 'names': ['a', 'b']}, {'count': 2, 'names': ['a', 'b']})");
 });
@@ -28,7 +28,7 @@ test("the provider request declares only ipython, while bridged direct tools sta
 	h.setResponses([
 		(context: Context) => {
 			seeTools(context);
-			return fauxAssistantMessage(fauxToolCall("ipython", { code: "await pi.tool('echo', {'text': 'x'})" }), { stopReason: "toolUse" });
+			return fauxAssistantMessage(fauxToolCall("ipython", { code: "await harness.tool('echo', {'text': 'x'})" }), { stopReason: "toolUse" });
 		},
 		(context: Context) => {
 			seeTools(context);
@@ -41,14 +41,14 @@ test("the provider request declares only ipython, while bridged direct tools sta
 	expect(result && resultText(result)).toBe("'echo: x'");
 });
 
-test("blocked, unknown, invalid, excluded, and throwing calls raise pi.ToolError", async () => {
+test("blocked, unknown, invalid, excluded, and throwing calls raise harness.ToolError", async () => {
 	h = await createHarness({ extensions });
 	const [r] = await h.runCells(
 		[
 			"async def err(name, args=None):",
 			"    try:",
-			"        await pi.tool(name, args)",
-			"    except pi.ToolError as e:",
+			"        await harness.tool(name, args)",
+			"    except harness.ToolError as e:",
 			"        return f'{type(e).__module__}.{type(e).__name__} {isinstance(e, RuntimeError)}: {e}'",
 			"    return 'no error'",
 			"for name, args in [('guarded', {}), ('nope', {}), ('echo', {}), ('read', {'path': 'x'}), ('codemode', {'code': '1'}), ('ipython', {'code': '1'}), ('explode', {})]:",
@@ -56,14 +56,14 @@ test("blocked, unknown, invalid, excluded, and throwing calls raise pi.ToolError
 		].join("\n"),
 	);
 	const lines = resultText(r!).split("\n");
-	expect(lines[0]).toBe("guarded -> pi.ToolError True: guarded is blocked by policy");
-	expect(lines[1]).toBe("nope -> pi.ToolError True: Tool nope not found");
-	expect(lines[2]).toMatch(/^echo -> pi\.ToolError True: Validation failed for tool "echo"/);
+	expect(lines[0]).toBe("guarded -> harness.ToolError True: guarded is blocked by policy");
+	expect(lines[1]).toBe("nope -> harness.ToolError True: Tool nope not found");
+	expect(lines[2]).toMatch(/^echo -> harness\.ToolError True: Validation failed for tool "echo"/);
 	expect(lines.slice(-4)).toEqual([
-		"read -> pi.ToolError True: Tool read not found",
-		"codemode -> pi.ToolError True: Tool codemode not found",
-		"ipython -> pi.ToolError True: Tool ipython not found",
-		"explode -> pi.ToolError True: kaboom",
+		"read -> harness.ToolError True: Tool read not found",
+		"codemode -> harness.ToolError True: Tool codemode not found",
+		"ipython -> harness.ToolError True: Tool ipython not found",
+		"explode -> harness.ToolError True: kaboom",
 	]);
 });
 
@@ -84,29 +84,29 @@ const tryLines = (calls: string) => [
 	"async def attempt(call):",
 	"    try:",
 	"        return await call",
-	"    except pi.ToolError as e:",
+	"    except harness.ToolError as e:",
 	"        return f'ToolError: {e}'",
 	`for label, call in [${calls}]:`,
 	"    print(label, '->', await attempt(call))",
 ].join("\n");
 
-test("pi.tool and pi.describe match names loosely: exact first, one loose match under its real name, never excluded or ambiguous tools", async () => {
+test("harness.tool and harness.describe match names loosely: exact first, one loose match under its real name, never excluded or ambiguous tools", async () => {
 	h = await createHarness({ extensions: [...extensions, twins] });
 	const [r] = await h.runCells(tryLines([
-		"('Echo', pi.tool('Echo', {'text': 'hi'}))",
-		"('docs.lookup', pi.tool('docs.lookup', {'slug': 'intro'}))",
-		"('describe', pi.describe('MCP__Docs__Lookup'))",
-		"('Guarded', pi.tool('Guarded'))",
-		"('MyTool', pi.tool('MyTool'))",
-		"('my_tool', pi.tool('my_tool'))",
-		"('my-tool', pi.tool('my-tool'))",
-		"('Read', pi.tool('Read', {'path': 'x'}))",
-		"('Code_Mode', pi.tool('Code_Mode', {'code': '1'}))",
-		"('IPython', pi.describe('IPython'))",
-		"('nope', pi.tool('nope'))",
-		"('ech', pi.tool('ech', {'text': 'x'}))",
-		"('docs_lookups', pi.describe('docs_lookups'))",
-		"('helper', pi.tool('helper'))",
+		"('Echo', harness.tool('Echo', {'text': 'hi'}))",
+		"('docs.lookup', harness.tool('docs.lookup', {'slug': 'intro'}))",
+		"('describe', harness.describe('MCP__Docs__Lookup'))",
+		"('Guarded', harness.tool('Guarded'))",
+		"('MyTool', harness.tool('MyTool'))",
+		"('my_tool', harness.tool('my_tool'))",
+		"('my-tool', harness.tool('my-tool'))",
+		"('Read', harness.tool('Read', {'path': 'x'}))",
+		"('Code_Mode', harness.tool('Code_Mode', {'code': '1'}))",
+		"('IPython', harness.describe('IPython'))",
+		"('nope', harness.tool('nope'))",
+		"('ech', harness.tool('ech', {'text': 'x'}))",
+		"('docs_lookups', harness.describe('docs_lookups'))",
+		"('helper', harness.tool('helper'))",
 	].join(", ")));
 	expect(r?.isError).toBe(false);
 	const lines = resultText(r!).split("\n");
@@ -118,28 +118,28 @@ test("pi.tool and pi.describe match names loosely: exact first, one loose match 
 		"Guarded -> ToolError: guarded is blocked by policy",
 		"MyTool -> MyTool ran",
 		"my_tool -> my_tool ran",
-		'my-tool -> ToolError: Tool my-tool matches several tools: `my_tool`, `MyTool`; call one by its exact name. Read their Call contracts with await pi.describe("<name>").',
+		'my-tool -> ToolError: Tool my-tool matches several tools: `my_tool`, `MyTool`; call one by its exact name. Read their Call contracts with await harness.describe("<name>").',
 		"Read -> ToolError: Tool Read not found",
 		"Code_Mode -> ToolError: Tool Code_Mode not found",
 		"IPython -> ToolError: Tool IPython not found",
 		"nope -> ToolError: Tool nope not found",
-		'ech -> ToolError: Tool ech not found; did you mean `echo`? Read its Call contract with await pi.describe("echo").',
-		'docs_lookups -> ToolError: Tool docs_lookups not found; did you mean `mcp__docs__lookup`? Read its Call contract with await pi.describe("mcp__docs__lookup").',
+		'ech -> ToolError: Tool ech not found; did you mean `echo`? Read its Call contract with await harness.describe("echo").',
+		'docs_lookups -> ToolError: Tool docs_lookups not found; did you mean `mcp__docs__lookup`? Read its Call contract with await harness.describe("mcp__docs__lookup").',
 		// Only MCP's `mcp__` is dropped, so `mcp_helper` is not `helper` spelled loosely.
-		'helper -> ToolError: Tool helper not found; did you mean `mcp_helper`? Read its Call contract with await pi.describe("mcp_helper").',
+		'helper -> ToolError: Tool helper not found; did you mean `mcp_helper`? Read its Call contract with await harness.describe("mcp_helper").',
 	]);
 });
 
-test("with piTools.api, lookup hints point at pi.api", async () => {
-	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { piTools: { api: true } }), extensions: [...extensions, twins] });
-	const [r] = await h.runCells(tryLines("('my-tool', pi.tool('my-tool')), ('ech', pi.describe('ech'))"));
+test("with harnessTools.api, lookup hints point at harness.api", async () => {
+	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { harnessTools: { api: true } }), extensions: [...extensions, twins] });
+	const [r] = await h.runCells(tryLines("('my-tool', harness.tool('my-tool')), ('ech', harness.describe('ech'))"));
 	expect(resultText(r!).split("\n")).toEqual([
-		'my-tool -> ToolError: Tool my-tool matches several tools: `my_tool`, `MyTool`; call one by its exact name. Read their Call contracts with await pi.api("my_tool", "MyTool").',
-		'ech -> ToolError: Tool ech not found; did you mean `echo`? Read its Call contract with await pi.api("echo").',
+		'my-tool -> ToolError: Tool my-tool matches several tools: `my_tool`, `MyTool`; call one by its exact name. Read their Call contracts with await harness.api("my_tool", "MyTool").',
+		'ech -> ToolError: Tool ech not found; did you mean `echo`? Read its Call contract with await harness.api("echo").',
 	]);
 });
 
-test("a failed call carries structuredContent as pi.ToolError.result only for tools with an output schema", async () => {
+test("a failed call carries structuredContent as harness.ToolError.result only for tools with an output schema", async () => {
 	const failure = { code: 404, missing: ["a"] };
 	const failingTools: ExtensionFactory = (pi) => {
 		for (const name of ["reject", "loose_reject"]) {
@@ -164,11 +164,11 @@ test("a failed call carries structuredContent as pi.ToolError.result only for to
 		"import json",
 		"for name, args in [('reject', {'text': 'x'}), ('loose_reject', {'text': 'x'}), ('reject', {'text': 'block'}), ('reject', {}), ('nope', {})]:",
 		"    try:",
-		"        await pi.tool(name, args)",
+		"        await harness.tool(name, args)",
 		"        print(name, 'no error')",
-		"    except pi.ToolError as e:",
+		"    except harness.ToolError as e:",
 		"        print(name, json.dumps(e.result), str(e).split(chr(10))[0])",
-		"print(await pi.tool('stats'))",
+		"print(await harness.tool('stats'))",
 	].join("\n"));
 	expect(r?.isError).toBe(false);
 	const lines = resultText(r!).split("\n");
@@ -200,10 +200,10 @@ test("structured successes preserve JSON values and failed calls carry only dict
 	});
 	const [r] = await h.runCells([
 		"for value in [None, False, 0, '', [], {}]:",
-		"    print('ok', repr(await pi.tool('structured', {'value': value, 'fail': False})))",
+		"    print('ok', repr(await harness.tool('structured', {'value': value, 'fail': False})))",
 		"    try:",
-		"        await pi.tool('structured', {'value': value, 'fail': True})",
-		"    except pi.ToolError as e:",
+		"        await harness.tool('structured', {'value': value, 'fail': True})",
+		"    except harness.ToolError as e:",
 		"        print('error', repr(e.result), str(e))",
 	].join("\n"));
 	expect(r?.isError).toBe(false);
@@ -232,13 +232,13 @@ test.each(["finished", "missing"])("a background call with a %s originating Cell
 			"async def late():",
 			"    await gate.wait()",
 			"    try:",
-			"        return await pi.tool('echo', {'text': 'stale'})",
-			"    except pi.ToolError as e:",
+			"        return await harness.tool('echo', {'text': 'stale'})",
+			"    except harness.ToolError as e:",
 			"        return f'ToolError {e.result}: {e}'",
 			`background = asyncio.create_task(late()${origin === "missing" ? ", context=contextvars.Context()" : ""})`,
 		].join("\n"),
 		"gate.set()\nprint(await background)",
-		"print(await asyncio.gather(pi.tool('echo', {'text': 'one'}), pi.tool('echo', {'text': 'two'})))",
+		"print(await asyncio.gather(harness.tool('echo', {'text': 'one'}), harness.tool('echo', {'text': 'two'})))",
 	);
 	expect(stale?.isError).toBe(false);
 	expect(resultText(stale!)).toBe("ToolError None: Bridged calls are only allowed while their originating Cell runs");
@@ -247,10 +247,10 @@ test.each(["finished", "missing"])("a background call with a %s originating Cell
 	expect(called).toEqual(["echo", "echo"]);
 });
 
-test("pi.tools() lists the callable set live, with first description lines and namespaces", async () => {
+test("harness.tools() lists the callable set live, with first description lines and namespaces", async () => {
 	let api: ExtensionAPI | undefined;
 	h = await createHarness({ extensions: [...extensions, (pi) => void (api = pi)] });
-	const listing = "print(sorted((t['name'], t['description'], t['namespace']) for t in await pi.tools()))";
+	const listing = "print(sorted((t['name'], t['description'], t['namespace']) for t in await harness.tools()))";
 	const [before] = await h.runCells(listing);
 	expect(resultText(before!)).toBe(
 		"[('echo', 'Echo text back.', None), ('explode', 'Always fails.', None), ('guarded', 'Blocked by a hook.', None), "
@@ -264,7 +264,7 @@ test("pi.tools() lists the callable set live, with first description lines and n
 		parameters: Type.Object({}),
 		execute: async () => ({ content: [{ type: "text", text: "late ran" }], details: {} }),
 	});
-	const [after, called] = await h.runCells("print([t['name'] for t in await pi.tools() if t['name'] == 'late'])", "await pi.tool('late')");
+	const [after, called] = await h.runCells("print([t['name'] for t in await harness.tools() if t['name'] == 'late'])", "await harness.tool('late')");
 	expect(resultText(after!)).toBe("['late']");
 	expect(resultText(called!)).toBe("'late ran'");
 });
@@ -296,10 +296,10 @@ test("a direct tool registered during a Cell is discoverable and callable immedi
 	h.setResponses([
 		fauxAssistantMessage(fauxToolCall("ipython", {
 			code: [
-				"await pi.tool('register_late')",
-				"print([t['name'] for t in await pi.tools() if t['name'] == 'late_direct'])",
-				"print((await pi.describe('late_direct'))['description'])",
-				"print(await pi.tool('late_direct'))",
+				"await harness.tool('register_late')",
+				"print([t['name'] for t in await harness.tools() if t['name'] == 'late_direct'])",
+				"print((await harness.describe('late_direct'))['description'])",
+				"print(await harness.tool('late_direct'))",
 			].join("\n"),
 		}), { stopReason: "toolUse" }),
 		(context: Context) => {
@@ -313,16 +313,16 @@ test("a direct tool registered during a Cell is discoverable and callable immedi
 	expect(declared).toEqual([["ipython"]]);
 });
 
-test("pi.describe() returns the full description and schema; unknown and excluded names raise pi.ToolError", async () => {
+test("harness.describe() returns the full description and schema; unknown and excluded names raise harness.ToolError", async () => {
 	h = await createHarness({ extensions });
 	const [described, errors] = await h.runCells(
-		"import json\nd = await pi.describe('mcp__docs__lookup')\nprint(json.dumps(d, sort_keys=True))",
+		"import json\nd = await harness.describe('mcp__docs__lookup')\nprint(json.dumps(d, sort_keys=True))",
 		[
 			"for name in ['nope', 'read', 'codemode', 'ipython']:",
 			"    try:",
-			"        await pi.describe(name)",
+			"        await harness.describe(name)",
 			"        print(name, 'no error')",
-			"    except pi.ToolError as e:",
+			"    except harness.ToolError as e:",
 			"        print(name, '->', e)",
 		].join("\n"),
 	);
@@ -346,9 +346,9 @@ test("pi.describe() returns the full description and schema; unknown and exclude
 	]);
 });
 
-test("pi.describe() returns a tool's guidelines and output schema", async () => {
+test("harness.describe() returns a tool's guidelines and output schema", async () => {
 	h = await createHarness({ extensions });
-	const [r] = await h.runCells("import json\nd = await pi.describe('stats')\nprint(json.dumps([d['guidelines'], d['returns']]))");
+	const [r] = await h.runCells("import json\nd = await harness.describe('stats')\nprint(json.dumps([d['guidelines'], d['returns']]))");
 	const [guidelines, returns] = JSON.parse(resultText(r!));
 	expect(guidelines).toEqual(["Call stats before listing items."]);
 	expect(returns).toMatchObject({
@@ -358,23 +358,23 @@ test("pi.describe() returns a tool's guidelines and output schema", async () => 
 	});
 });
 
-test("the description's batched pi.describe example runs as written", async () => {
+test("the description's batched harness.describe example runs as written", async () => {
 	h = await createHarness({ extensions });
-	const [r] = await h.runCells("names = ['echo', 'stats']\nimport asyncio; ds = await asyncio.gather(*(pi.describe(n) for n in names))\nprint([d['description'] for d in ds])");
+	const [r] = await h.runCells("names = ['echo', 'stats']\nimport asyncio; ds = await asyncio.gather(*(harness.describe(n) for n in names))\nprint([d['description'] for d in ds])");
 	expect(resultText(r!)).toBe("['Echo text back.', 'Count items.']");
 });
 
-test("pi.describe_namespace() describes a callable tool's namespace by name or alias; unknown names raise pi.ToolError", async () => {
+test("harness.describe_namespace() describes a callable tool's namespace by name or alias; unknown names raise harness.ToolError", async () => {
 	h = await createHarness({ extensions });
 	const [r] = await h.runCells([
 		"import json",
-		"print(json.dumps(await pi.describe_namespace('mcp__docs'), sort_keys=True))",
-		"print((await pi.describe_namespace('docs'))['name'])",
+		"print(json.dumps(await harness.describe_namespace('mcp__docs'), sort_keys=True))",
+		"print((await harness.describe_namespace('docs'))['name'])",
 		"for name in ['nope', 'mcp__docs__lookup']:",
 		"    try:",
-		"        await pi.describe_namespace(name)",
+		"        await harness.describe_namespace(name)",
 		"        print(name, 'no error')",
-		"    except pi.ToolError as e:",
+		"    except harness.ToolError as e:",
 		"        print(name, '->', e)",
 	].join("\n"));
 	const lines = resultText(r!).split("\n");
@@ -388,17 +388,17 @@ test("pi.describe_namespace() describes a callable tool's namespace by name or a
 
 test("a result with images returns its text plus the omitted-images marker", async () => {
 	h = await createHarness({ extensions });
-	const [r] = await h.runCells("print(await pi.tool('snapshot'))");
+	const [r] = await h.runCells("print(await harness.tool('snapshot'))");
 	expect(resultText(r!)).toBe("two frames\n[2 image(s) omitted]");
 	expect(r?.content.some((block) => block.type === "image")).toBe(false);
 });
 
-test("pi exists in a new Kernel and after a Kernel replacement", async () => {
+test("harness exists in a new Kernel and after a Kernel replacement", async () => {
 	h = await createHarness({ extensions });
 	const [first, crashed, next] = await h.runCells(
-		"await pi.tool('echo', {'text': 'one'})",
+		"await harness.tool('echo', {'text': 'one'})",
 		"import os\nos._exit(3)",
-		"await pi.tool('echo', {'text': 'two'})",
+		"await harness.tool('echo', {'text': 'two'})",
 	);
 	expect(resultText(first!)).toBe("'echo: one'");
 	expect(crashed?.isError).toBe(true);
@@ -406,7 +406,7 @@ test("pi exists in a new Kernel and after a Kernel replacement", async () => {
 });
 
 // A shell script stands in for the project venv's Python, running the test Kernel venv's.
-test.skipIf(process.platform === "win32")("pi exists with python.source: project", async () => {
+test.skipIf(process.platform === "win32")("harness exists with python.source: project", async () => {
 	h = await createHarness({
 		extensions,
 		setup: ({ cwd }) => {
@@ -417,11 +417,11 @@ test.skipIf(process.platform === "win32")("pi exists with python.source: project
 			writeFileSync(join(cwd, ".pi", "pi-ipython.json"), JSON.stringify({ python: { source: "project" } }));
 		},
 	});
-	const [r] = await h.runCells("await pi.tool('echo', {'text': 'project'})");
+	const [r] = await h.runCells("await harness.tool('echo', {'text': 'project'})");
 	expect(resultText(r!)).toBe("'echo: project'");
 });
 
-test("pi is left out of the Python-state notice", async () => {
+test("harness is left out of the Python-state notice", async () => {
 	h = await createHarness({ extensions });
 	await h.runCells("a = 1");
 	h.session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
@@ -438,7 +438,7 @@ test("pi is left out of the Python-state notice", async () => {
 	expect(seen).toContain("These names are still defined: a.");
 });
 
-/** A Pi tool that waits `ms` (or until aborted) and records each run: started, then how it ended. */
+/** A Harness tool that waits `ms` (or until aborted) and records each run: started, then how it ended. */
 function slowTool() {
 	const runs: { text: string; ended?: "done" | "aborted" }[] = [];
 	let notifyStarted: () => void = () => undefined;
@@ -467,12 +467,12 @@ function slowTool() {
 	return { runs, started, factory };
 }
 
-test("aborting a Cell blocked on a slow Pi tool aborts the tool, and the Kernel keeps Python state", async () => {
+test("aborting a Cell blocked on a slow Harness tool aborts the tool, and the Kernel keeps Python state", async () => {
 	const slow = slowTool();
 	h = await createHarness({ extensions: [...extensions, slow.factory] });
 	await h.runCells("x = 41");
 	h.setResponses([
-		fauxAssistantMessage(fauxToolCall("ipython", { code: "await pi.tool('slow', {'text': 'never', 'ms': 3600000})" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage(fauxToolCall("ipython", { code: "await harness.tool('slow', {'text': 'never', 'ms': 3600000})" }), { stopReason: "toolUse" }),
 		fauxAssistantMessage("done"),
 	]);
 	const before = h.session.messages.length;
@@ -490,7 +490,7 @@ test("aborting a Cell blocked on a slow Pi tool aborts the tool, and the Kernel 
 	expect(resultText(next!)).toBe("42");
 });
 
-test("a background task calling pi.tool after its Cell returned gets pi.ToolError and the tool never runs", async () => {
+test("a background task calling harness.tool after its Cell returned gets harness.ToolError and the tool never runs", async () => {
 	const slow = slowTool();
 	h = await createHarness({ extensions: [...extensions, slow.factory] });
 	const [first] = await h.runCells(
@@ -498,8 +498,8 @@ test("a background task calling pi.tool after its Cell returned gets pi.ToolErro
 			"async def late():",
 			"    await asyncio.sleep(0.2)",
 			"    try:",
-			"        return await pi.tool('slow', {'text': 'late', 'ms': 0})",
-			"    except pi.ToolError as e:",
+			"        return await harness.tool('slow', {'text': 'late', 'ms': 0})",
+			"    except harness.ToolError as e:",
 			"        return f'ToolError: {e}'",
 			"background = asyncio.create_task(late())",
 		].join("\n"),
@@ -516,7 +516,7 @@ test("concurrent Bridged calls in one Cell each return their own result, even wh
 	const slow = slowTool();
 	h = await createHarness({ extensions: [...extensions, slow.factory] });
 	const [r] = await h.runCells(
-		"print(await asyncio.gather(pi.tool('slow', {'text': 'first', 'ms': 300}), pi.tool('slow', {'text': 'second', 'ms': 0}), pi.tool('echo', {'text': 'third'})))",
+		"print(await asyncio.gather(harness.tool('slow', {'text': 'first', 'ms': 300}), harness.tool('slow', {'text': 'second', 'ms': 0}), harness.tool('echo', {'text': 'third'})))",
 	);
 	expect(r?.isError).toBe(false);
 	expect(resultText(r!)).toBe("['slow: first', 'slow: second', 'echo: third']");
@@ -539,7 +539,7 @@ test("with confirmEachCell on, a Cell making Bridged calls asks once, not per ca
 			writeFileSync(join(cwd, ".pi", "pi-ipython.json"), JSON.stringify({ confirmEachCell: true }));
 		},
 	});
-	const code = "(await pi.tool('echo', {'text': 'a'}), await pi.tool('stats'), await asyncio.gather(pi.tool('echo', {'text': 'b'}), pi.tool('echo', {'text': 'c'})))";
+	const code = "(await harness.tool('echo', {'text': 'a'}), await harness.tool('stats'), await asyncio.gather(harness.tool('echo', {'text': 'b'}), harness.tool('echo', {'text': 'c'})))";
 	const [r] = await h.runCells(code);
 	expect(resultText(r!)).toBe("('echo: a', {'count': 2, 'names': ['a', 'b']}, ['echo: b', 'echo: c'])");
 	expect(prompts).toEqual([code]);

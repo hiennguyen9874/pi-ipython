@@ -63,6 +63,16 @@ function createProjectVenv(cwd: string): string {
 	return venv;
 }
 
+test("the old piTools key is an unknown key without effect", async () => {
+	const notices: string[] = [];
+	h = await createHarness({
+		ui: { notify: (m) => notices.push(m) },
+		setup: ({ agentDir }) => writeGlobalConfig(agentDir, { piTools: { search: false }, harnessTools: { list: false } }),
+	});
+	expect(notices).toEqual([expect.stringMatching(/pi-ipython\.json: unknown key "piTools"$/)]);
+	expect(loadConfig(h.cwd, h.agentDir).config.harnessTools).toEqual({ list: false, search: true, compact: false, api: false });
+});
+
 test("with no config files, the Kernel runs Python 3.13 in the managed uv venv and nothing is reported", async () => {
 	const notices: string[] = [];
 	h = await createHarness({ ui: { notify: (m) => notices.push(m) } });

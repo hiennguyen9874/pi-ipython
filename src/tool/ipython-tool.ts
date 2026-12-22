@@ -27,6 +27,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { type CellModelCalls, type ModelCallsSummary, PI_ASK_REQUEST, PI_CLASSIFY_REQUEST } from "../bridge/model-calls.ts";
+import { formatBuiltinRebind } from "../kernel/builtin-rebind.ts";
 import { type CellOutput, type CellResult, disposeCellOutput, type KernelClient, KernelBusyError } from "../kernel/client.ts";
 import { formatCommandStatus } from "../kernel/command-status.ts";
 import { countNewlines, OutputBuffer, writeAll } from "../kernel/output-buffer.ts";
@@ -35,8 +36,8 @@ import { renderCellCall, renderCellResult } from "../render/cell-renderer.ts";
 
 export const IPYTHON_TOOL_NAME = "ipython";
 
-/** The repo-owned `pi` module (Bridged calls), loaded from its file so the vendored runtime stays unchanged. */
-const PI_MODULE_PATH = fileURLToPath(new URL("../bridge/pi.py", import.meta.url));
+/** The repo-owned `harness` module (Bridged calls, Model calls, context), loaded from its file so the vendored runtime stays unchanged. */
+const HARNESS_MODULE_PATH = fileURLToPath(new URL("../bridge/harness.py", import.meta.url));
 
 /** The repo-owned Outline module; `outline` is bound only when its optional Kernel package imports. */
 const OUTLINE_MODULE_PATH = fileURLToPath(new URL("../kernel/outline.py", import.meta.url));
@@ -45,22 +46,30 @@ const OUTLINE_MODULE_PATH = fileURLToPath(new URL("../kernel/outline.py", import
 const EDIT_MODULE_PATH = fileURLToPath(new URL("../kernel/edit.py", import.meta.url));
 
 /**
- * Run once in every new Kernel: binds `bash`, `asyncio`, `pi`, `edit` (with `editHelper` on), `outline` (when its
- * package imports), and the prelude's names into the namespace.
+ * Run once in every new Kernel: binds `asyncio`, the Kernel builtins (`harness`, `bash`, `emit`, `edit` with
+ * `editHelper` on, `outline` when its package imports), and the prelude's names into the namespace. The runtime
+ * watches the Kernel builtins from then on, and leaves them out of Python state.
  */
 export function kernelBootstrapCode(
 	prelude: readonly string[] = [],
 	configuredImports: readonly string[] = [],
 	editHelper = true,
 ): string {
-	return [KERNEL_BOOTSTRAP_CODE, editHelper ? EDIT_BOOTSTRAP_CODE : "", preludeCode(prelude, configuredImports)].filter(Boolean).join("\n\n");
+	return [KERNEL_BOOTSTRAP_CODE, editHelper ? EDIT_BOOTSTRAP_CODE : "", BUILTINS_BOOTSTRAP_CODE, preludeCode(prelude, configuredImports)].filter(Boolean).join("\n\n");
 }
 
 const EDIT_BOOTSTRAP_CODE = `
-_pi_ipython_spec = _pi_ipython_importlib_util.spec_from_file_location("_pi_ipython_edit", ${JSON.stringify(EDIT_MODULE_PATH)})
+_pi_ipython_spec = _pi_ipython_importlib_util.spec_from_file_location("_harness_edit", ${JSON.stringify(EDIT_MODULE_PATH)})
 _pi_ipython_edit = _pi_ipython_importlib_util.module_from_spec(_pi_ipython_spec)
 _pi_ipython_spec.loader.exec_module(_pi_ipython_edit)
 edit = _pi_ipython_edit.edit
+`.trim();
+
+/** After every builtin is bound: the others become attributes of `harness`, and the runtime watches them all (ADR 0011). */
+const BUILTINS_BOOTSTRAP_CODE = `
+_pi_ipython_builtins = {_pi_ipython_name: globals()[_pi_ipython_name] for _pi_ipython_name in ("bash", "emit", "edit", "outline") if _pi_ipython_name in globals()}
+vars(harness).update(_pi_ipython_builtins)
+_pi_ipython_repl.set_kernel_builtins({"harness": harness, **_pi_ipython_builtins}, {"harness"})
 `.trim();
 
 const KERNEL_BOOTSTRAP_CODE = `
@@ -72,11 +81,13 @@ _pi_ipython_os.environ["NO_COLOR"] = "1"
 
 import rlm as _pi_ipython_rlm
 bash = _pi_ipython_rlm.bash
+from rlm import repl as _pi_ipython_repl
+emit = _pi_ipython_repl.emit
 
 import importlib.util as _pi_ipython_importlib_util
-_pi_ipython_spec = _pi_ipython_importlib_util.spec_from_file_location("pi", ${JSON.stringify(PI_MODULE_PATH)})
-pi = _pi_ipython_importlib_util.module_from_spec(_pi_ipython_spec)
-_pi_ipython_spec.loader.exec_module(pi)
+_pi_ipython_spec = _pi_ipython_importlib_util.spec_from_file_location("harness", ${JSON.stringify(HARNESS_MODULE_PATH)})
+harness = _pi_ipython_importlib_util.module_from_spec(_pi_ipython_spec)
+_pi_ipython_spec.loader.exec_module(harness)
 
 try:
     import tree_sitter_language_pack as _pi_ipython_tslp
@@ -84,7 +95,7 @@ except Exception:
     pass
 else:
     del _pi_ipython_tslp
-    _pi_ipython_spec = _pi_ipython_importlib_util.spec_from_file_location("_pi_ipython_outline", ${JSON.stringify(OUTLINE_MODULE_PATH)})
+    _pi_ipython_spec = _pi_ipython_importlib_util.spec_from_file_location("_harness_outline", ${JSON.stringify(OUTLINE_MODULE_PATH)})
     _pi_ipython_outline = _pi_ipython_importlib_util.module_from_spec(_pi_ipython_spec)
     _pi_ipython_spec.loader.exec_module(_pi_ipython_outline)
     outline = _pi_ipython_outline.outline
@@ -161,7 +172,7 @@ export interface IpythonToolOptions {
 		signal: AbortSignal | undefined,
 		toolCallId: string,
 	) => Promise<unknown>;
-	/** Text appended to the model-facing description (the `pi` API and Listed Pi tools), or undefined to leave it unchanged. */
+	/** Text appended to the model-facing description (the `harness` API and Listed Harness tools), or undefined to leave it unchanged. */
 	describePiTools?: (loadout: ToolLoadout) => string | undefined;
 	/**
 	 * Starts one Cell's Model calls, which answer its requests and sum their usage into the result.
@@ -213,8 +224,8 @@ function cellSections(r: CellResult): { own: Segment[]; background?: OutputBuffe
 	}
 	if (r.status === "aborted") parts.push(["[Cell aborted]"]);
 	const background = o.background.totalBytes > 0 ? o.background : undefined;
-	// A Command-status line is output enough.
-	if (!parts.length && !background && !r.commandStatuses?.length) parts.push(["(no output)"]);
+	// A Command-status or Builtin-rebind line is output enough.
+	if (!parts.length && !background && !r.commandStatuses?.length && !r.builtinRebinds?.length) parts.push(["(no output)"]);
 	return { own: parts.flatMap((part, i) => (i === 0 ? part : ["\n", ...part])), background };
 }
 
@@ -487,7 +498,7 @@ export function createIpythonTool({
 	describeModelCalls,
 }: IpythonToolOptions): ToolDefinition<typeof ipythonSchema, IpythonToolDetails> {
 	const description =
-		"Run Python code in a persistent Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end; the result names the Spill file holding the full text when one is saved. Images emitted with `from rlm.repl import emit; emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result." +
+		"Run Python code in a persistent Kernel. The output contains stdout, stderr, the repr of the trailing expression, and errors with tracebacks. Long output keeps its start and end; the result names the Spill file holding the full text when one is saved. Images emitted with `emit({'image/png': base64_str})` are returned as images. Output from background threads, tasks, and subprocesses is reported under [background output] in the next result." +
 		// Both transports include the description, but only JSON includes the code schema.
 		`\n\n${CELL_CODE_GUIDANCE}`;
 	return {
@@ -499,11 +510,11 @@ export function createIpythonTool({
 		constrainedSampling: { type: "grammar", variants: { openai_lark: CELL_CODE_GRAMMAR } },
 		// One Kernel runs one Cell at a time.
 		executionMode: "sequential",
-		// Cells can discover/call any Pi tool: let MCP finish registration before Python runs.
+		// Cells can discover/call any Harness tool: let MCP finish registration before Python runs.
 		reachesTools: () => "all",
 		// Other active tools are there only for Bridged calls: the model sees only ipython.
 		prepareLoadout: (loadout) => {
-			// The Model-call paragraph does not depend on callable Pi tools.
+			// The Model-call paragraph does not depend on callable Harness tools.
 			const guidance = [describeModelCalls?.(), describePiTools?.(loadout)].filter((text) => text !== undefined);
 			return {
 				...(guidance.length === 0 ? {} : { descriptions: { [IPYTHON_TOOL_NAME]: [description, ...guidance].join("\n\n") } }),
@@ -533,7 +544,7 @@ export function createIpythonTool({
 				? (data: Record<string, unknown>) => {
 					if (modelCalls && data.type === PI_ASK_REQUEST) return modelCalls.ask(data);
 					if (modelCalls && data.type === PI_CLASSIFY_REQUEST) return modelCalls.classify(data);
-					if (!answerHostRequest) throw new Error(`host request ${String(data.type)} is not supported by pi-ipython`);
+					if (!answerHostRequest) throw new Error(`host request ${String(data.type)} is not supported`);
 					return answerHostRequest(data, ctx, signal, toolCallId);
 				}
 				: undefined;
@@ -582,8 +593,12 @@ export function createIpythonTool({
 				disposeCellOutput(r.output);
 			}
 			const { output: _output, ...result } = r;
-			// Command-status lines and image notices stay visible whatever the output limits cut.
-			const notices = [...(r.commandStatuses ?? []).map(formatCommandStatus), ...(r.imageNotice ? [r.imageNotice] : [])];
+			// Command-status lines, Builtin-rebind lines and image notices stay visible whatever the output limits cut.
+			const notices = [
+				...(r.commandStatuses ?? []).map(formatCommandStatus),
+				...(r.builtinRebinds ?? []).map(formatBuiltinRebind),
+				...(r.imageNotice ? [r.imageNotice] : []),
+			];
 			const text = [composed.text, notices.join("\n")].filter(Boolean).join("\n\n");
 			const images: ImageContent[] = r.images.map((i) => ({ type: "image", ...i }));
 			const content: (TextContent | ImageContent)[] = [{ type: "text", text }, ...images];

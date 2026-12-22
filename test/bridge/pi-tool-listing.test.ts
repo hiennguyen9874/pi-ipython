@@ -14,10 +14,10 @@ afterEach(async () => {
 	h = undefined;
 });
 
-const LIST_INTRO = "Pi tools you can call from Python";
-/** Where the `pi` API section starts, right after the registered description. */
-const PI_SECTION = "\n\n- `pi`: the session's other tools";
-const GATHER_LINE = "\n  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(pi.tool(a, x), pi.tool(b, y))`.\n  - Before first using a tool";
+const LIST_INTRO = "Harness tools you can call from Python";
+/** Where the `harness` API section starts, right after the registered description. */
+const PI_SECTION = "\n\n- `harness`: the session's other tools";
+const GATHER_LINE = "\n  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(harness.tool(a, x), harness.tool(b, y))`.\n  - Before first using a tool";
 
 function tool(name: string, description: string, extra: Record<string, unknown> = {}) {
 	return {
@@ -30,7 +30,7 @@ function tool(name: string, description: string, extra: Record<string, unknown> 
 	};
 }
 
-/** A direct, a codemode, and a deferred Pi tool. */
+/** A direct, a codemode, and a deferred Harness tool. */
 const exposures: ExtensionFactory = (pi) => {
 	pi.registerTool(tool("echo", "Echo text back.\nSecond line stays out of the list."));
 	pi.registerTool(tool("stats", "Count items.", {
@@ -83,7 +83,7 @@ function baseDescription(harness: Harness): string {
 	return harness.session.getAllTools().find((t) => t.name === "ipython")!.description;
 }
 
-test("direct and codemode tools are listed by namespace after the pi section; deferred and default MCP tools are not, and MCP registration leaves it unchanged", async () => {
+test("direct and codemode tools are listed by namespace after the harness section; deferred and default MCP tools are not, and MCP registration leaves it unchanged", async () => {
 	let gate = "";
 	h = await createHarness({
 		setup: ({ agentDir }) => {
@@ -92,10 +92,10 @@ test("direct and codemode tools are listed by namespace after the pi section; de
 		},
 		extensions: [exposures, { name: "mcp", builtin: true, factory: gatedMcp(() => gate) }],
 	});
-	const [before, after] = await descriptionsSeen(h, "print(sorted(t['name'] for t in await pi.tools()))");
+	const [before, after] = await descriptionsSeen(h, "print(sorted(t['name'] for t in await harness.tools()))");
 	expect(before.startsWith(`${baseDescription(h)}${PI_SECTION}`)).toBe(true);
 	expect(before.endsWith([
-		"Pi tools you can call from Python with `await pi.tool(name, args)`; `await pi.describe(name)` shows a tool's parameters. This list may be incomplete: `await pi.tools()` lists every callable tool.",
+		"Harness tools you can call from Python with `await harness.tool(name, args)`; `await harness.describe(name)` shows a tool's parameters. This list may be incomplete: `await harness.tools()` lists every callable tool.",
 		"- `echo`: Echo text back.",
 		"## data\nData helpers.\n- `stats`: Count items.",
 	].join("\n\n"))).toBe(true);
@@ -105,12 +105,12 @@ test("direct and codemode tools are listed by namespace after the pi section; de
 	expect(resultText(result!)).toBe("['archive', 'echo', 'mcp__docs__echo', 'mcp__docs__guarded', 'mcp__docs__hidden', 'stats']");
 });
 
-test.each(["codemode", "deferred"])("MCP tools with %s exposure (deferred Pi tools) get the pi section but are not listed", async (exposure) => {
+test.each(["codemode", "deferred"])("MCP tools with %s exposure (deferred Harness tools) get the harness section but are not listed", async (exposure) => {
 	h = await createHarness({
 		setup: ({ agentDir }) => writeMcpConfig(agentDir, undefined, exposure),
 		extensions: [{ name: "mcp", builtin: true, factory: createMcpExtension() }],
 	});
-	const seen = await descriptionsSeen(h, "print(len(await pi.tools()))");
+	const seen = await descriptionsSeen(h, "print(len(await harness.tools()))");
 	expect(seen[1]!.startsWith(`${baseDescription(h)}${PI_SECTION}`)).toBe(true);
 	for (const description of seen) {
 		expect(description).not.toContain(LIST_INTRO);
@@ -161,11 +161,11 @@ test("tools over the 3000-token budget are dropped round-robin and their namespa
 	expect(lines.reduce((sum, line) => sum + Math.ceil(line.length / 4), 0)).toBeLessThanOrEqual(3000);
 });
 
-test("piTools.list false leaves the list out and keeps the pi section", async () => {
+test("harnessTools.list false leaves the list out and keeps the harness section", async () => {
 	h = await createHarness({
 		setup: ({ cwd }) => {
 			mkdirSync(join(cwd, ".pi"), { recursive: true });
-			writeFileSync(join(cwd, ".pi", "pi-ipython.json"), JSON.stringify({ piTools: { list: false } }));
+			writeFileSync(join(cwd, ".pi", "pi-ipython.json"), JSON.stringify({ harnessTools: { list: false } }));
 		},
 		extensions: [exposures],
 	});
@@ -175,26 +175,26 @@ test("piTools.list false leaves the list out and keeps the pi section", async ()
 	expect(description).not.toContain(LIST_INTRO);
 });
 
-test("an invalid piTools.list is reported and the list stays on", async () => {
+test("an invalid harnessTools.list is reported and the list stays on", async () => {
 	const notices: string[] = [];
 	let file = "";
 	h = await createHarness({
 		ui: { notify: (m) => notices.push(m) },
 		setup: ({ agentDir }) => {
 			file = join(agentDir, "pi-ipython.json");
-			writeFileSync(file, JSON.stringify({ piTools: { list: "no", other: 1 } }));
+			writeFileSync(file, JSON.stringify({ harnessTools: { list: "no", other: 1 } }));
 		},
 		extensions: [exposures],
 	});
 	expect(notices).toEqual([
-		`pi-ipython config: ${file}: "piTools.list" must be true or false, got "no"`,
-		`pi-ipython config: ${file}: unknown key "piTools.other"`,
+		`pi-ipython config: ${file}: "harnessTools.list" must be true or false, got "no"`,
+		`pi-ipython config: ${file}: unknown key "harnessTools.other"`,
 	]);
 	const [description] = await descriptionsSeen(h);
 	expect(description).toContain("- `echo`: Echo text back.");
 });
 
-test.each([false, true])("parallelWorkPrompt %s controls the concurrency hint in the pi description", async (enabled) => {
+test.each([false, true])("parallelWorkPrompt %s controls the concurrency hint in the harness description", async (enabled) => {
 	h = await createHarness({
 		setup: (dirs) => writeConfigs(dirs, { parallelWorkPrompt: !enabled }, { parallelWorkPrompt: enabled }),
 		extensions: [exposures],
@@ -205,7 +205,7 @@ test.each([false, true])("parallelWorkPrompt %s controls the concurrency hint in
 	expect(description).toContain("Before first using a tool");
 });
 
-test("with no callable Pi tools the description has no list", async () => {
+test("with no callable Harness tools the description has no list", async () => {
 	h = await createHarness();
 	const seen = await descriptionsSeen(h);
 	expect(seen).toEqual([baseDescription(h), baseDescription(h)]);
@@ -213,7 +213,7 @@ test("with no callable Pi tools the description has no list", async () => {
 	expect(seen[0]).not.toContain("asyncio");
 });
 
-test("with only deferred MCP tools the description gains the pi section once they register, and no list", async () => {
+test("with only deferred MCP tools the description gains the harness section once they register, and no list", async () => {
 	let gate = "";
 	h = await createHarness({
 		setup: ({ agentDir }) => {
@@ -222,7 +222,7 @@ test("with only deferred MCP tools the description gains the pi section once the
 		},
 		extensions: [{ name: "mcp", builtin: true, factory: gatedMcp(() => gate) }],
 	});
-	const seen = await descriptionsSeen(h, "print(len(await pi.tools()))");
+	const seen = await descriptionsSeen(h, "print(len(await harness.tools()))");
 	expect(seen[0]).toBe(baseDescription(h));
 	expect(seen[1]!.startsWith(`${baseDescription(h)}${PI_SECTION}`)).toBe(true);
 	expect(seen[1]).not.toContain(LIST_INTRO);
@@ -230,23 +230,23 @@ test("with only deferred MCP tools the description gains the pi section once the
 });
 
 
-// Compact listing (piTools.compact, #144).
+// Compact listing (harnessTools.compact, #144).
 
-const COMPACT_INTRO = "Pi tools you can call from Python with `await pi.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await pi.tools()` lists every callable tool.";
-const NAMESPACE_HINT = "List a namespace's tools with `[t for t in await pi.tools() if t[\"namespace\"] == name]`";
-const SEARCH_HINT = `${NAMESPACE_HINT}; find matching ones with \`await pi.search(query, namespace=name)\`.`;
+const COMPACT_INTRO = "Harness tools you can call from Python with `await harness.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await harness.tools()` lists every callable tool.";
+const NAMESPACE_HINT = "List a namespace's tools with `[t for t in await harness.tools() if t[\"namespace\"] == name]`";
+const SEARCH_HINT = `${NAMESPACE_HINT}; find matching ones with \`await harness.search(query, namespace=name)\`.`;
 const TOOLS_HINT = `${NAMESPACE_HINT}.`;
 /** Only in the full (per-tool) listing. */
-const FULL_LIST_HINT = "`await pi.describe(name)` shows a tool's parameters";
+const FULL_LIST_HINT = "`await harness.describe(name)` shows a tool's parameters";
 const DOCS_LINE = "- `mcp__docs` (3 tools): Docs server.";
 
 /** Describes and calls a direct, a codemode, a deferred, and a deferred MCP tool. */
 const CONTRACT_CELL = [
 	"import json",
 	"for n in ['echo', 'stats', 'archive', 'mcp__docs__echo']:",
-	"    print(json.dumps(await pi.describe(n), sort_keys=True))",
-	"print(await pi.tool('echo'), await pi.tool('stats'), await pi.tool('archive'))",
-	"print(json.dumps(await pi.tool('mcp__docs__echo', {'text': 'hi'}), sort_keys=True))",
+	"    print(json.dumps(await harness.describe(n), sort_keys=True))",
+	"print(await harness.tool('echo'), await harness.tool('stats'), await harness.tool('archive'))",
+	"print(json.dumps(await harness.tool('mcp__docs__echo', {'text': 'hi'}), sort_keys=True))",
 ].join("\n");
 
 test("compact listing: mixed tools get names and namespace lines, deferred MCP namespaces included, with the same calls and Call contracts", async () => {
@@ -257,7 +257,7 @@ test("compact listing: mixed tools get names and namespace lines, deferred MCP n
 			setup: (dirs) => {
 				gate = join(dirs.agentDir, "mcp-ready");
 				writeMcpConfig(dirs.agentDir, gate);
-				writeConfigs(dirs, { piTools: { compact } });
+				writeConfigs(dirs, { harnessTools: { compact } });
 			},
 			extensions: [exposures, { name: "mcp", builtin: true, factory: gatedMcp(() => gate) }],
 		});
@@ -277,7 +277,7 @@ test("compact listing: mixed tools get names and namespace lines, deferred MCP n
 
 	const [before, after] = compact.seen;
 	expect(before).toContain(PI_SECTION);
-	expect(before).toContain("Before first using a tool, call `await pi.describe(name)`");
+	expect(before).toContain("Before first using a tool, call `await harness.describe(name)`");
 	expect(before!.endsWith([
 		`${COMPACT_INTRO} ${SEARCH_HINT}`,
 		"- Tools: `echo`\n- `data` (1 tool): Data helpers.",
@@ -298,11 +298,11 @@ test("compact listing: only deferred MCP tools get their namespace line once the
 		setup: (dirs) => {
 			gate = join(dirs.agentDir, "mcp-ready");
 			writeMcpConfig(dirs.agentDir, gate);
-			writeConfigs(dirs, { piTools: { compact: true } });
+			writeConfigs(dirs, { harnessTools: { compact: true } });
 		},
 		extensions: [{ name: "mcp", builtin: true, factory: gatedMcp(() => gate) }],
 	});
-	const seen = await descriptionsSeen(h, "print(await pi.tool('mcp__docs__echo', {'text': 'hi'}))");
+	const seen = await descriptionsSeen(h, "print(await harness.tool('mcp__docs__echo', {'text': 'hi'}))");
 	expect(seen[0]).toBe(baseDescription(h));
 	expect(seen[1]!.startsWith(`${baseDescription(h)}${PI_SECTION}`)).toBe(true);
 	expect(seen[1]!.endsWith(`${COMPACT_INTRO} ${SEARCH_HINT}\n\n${DOCS_LINE}`)).toBe(true);
@@ -324,15 +324,15 @@ test.each([true, false])("compact listing: entries over the budget are counted, 
 		pi.registerTool(tool("hidden_tool", "Hidden.", { exposure: "hidden", namespace: { name: "secret" } }));
 	};
 	h = await createHarness({
-		setup: (dirs) => writeConfigs(dirs, { piTools: { compact: true, search } }),
+		setup: (dirs) => writeConfigs(dirs, { harnessTools: { compact: true, search } }),
 		extensions: [many],
 	});
 	// Discover an omitted namespace's tools through the advertised lookups, get their Call contracts, then call them.
 	const cell = [
-		"ns = sorted(t['name'] for t in await pi.tools() if t['namespace'] == 'server_59')",
-		search ? "found = sorted(t['name'] for t in await pi.search('deferred tool', namespace='server_59'))" : "found = ns",
-		"d, p = await pi.describe(found[-1]), await pi.describe('plain_299')",
-		"print(len(await pi.tools()), ns, found, d['name'], await pi.tool(d['name']), p['name'], await pi.tool(p['name']))",
+		"ns = sorted(t['name'] for t in await harness.tools() if t['namespace'] == 'server_59')",
+		search ? "found = sorted(t['name'] for t in await harness.search('deferred tool', namespace='server_59'))" : "found = ns",
+		"d, p = await harness.describe(found[-1]), await harness.describe('plain_299')",
+		"print(len(await harness.tools()), ns, found, d['name'], await harness.tool(d['name']), p['name'], await harness.tool(p['name']))",
 	].join("\n");
 	const [description] = await descriptionsSeen(h, cell);
 	const section = description!.slice(description!.indexOf(COMPACT_INTRO));
@@ -349,21 +349,21 @@ test.each([true, false])("compact listing: entries over the budget are counted, 
 	expect(section).not.toContain("secret");
 	expect(section).not.toContain("server_59");
 	expect(section).not.toContain("plain_299");
-	if (!search) expect(description).not.toContain("pi.search");
+	if (!search) expect(description).not.toContain("harness.search");
 	expect(resultText(h.session.messages.find((m) => m.role === "toolResult")!)).toBe(
 		"420 ['server_59_a', 'server_59_b'] ['server_59_a', 'server_59_b'] server_59_b server_59_b ran plain_299 plain_299 ran",
 	);
 });
 
-test("compact listing: piTools.list false still leaves the list out", async () => {
+test("compact listing: harnessTools.list false still leaves the list out", async () => {
 	h = await createHarness({
 		setup: (dirs) => {
 			writeMcpConfig(dirs.agentDir);
-			writeConfigs(dirs, { piTools: { compact: true } }, { piTools: { list: false } });
+			writeConfigs(dirs, { harnessTools: { compact: true } }, { harnessTools: { list: false } });
 		},
 		extensions: [exposures, { name: "mcp", builtin: true, factory: createMcpExtension() }],
 	});
-	const seen = await descriptionsSeen(h, "print(await pi.tool('echo'), await pi.tool('mcp__docs__echo', {'text': 'hi'}))");
+	const seen = await descriptionsSeen(h, "print(await harness.tool('echo'), await harness.tool('mcp__docs__echo', {'text': 'hi'}))");
 	for (const description of seen) {
 		expect(description).toContain(PI_SECTION);
 		expect(description).not.toContain(LIST_INTRO);
@@ -372,42 +372,42 @@ test("compact listing: piTools.list false still leaves the list out", async () =
 	expect(resultText(h.session.messages.find((m) => m.role === "toolResult")!)).toContain("echo ran");
 });
 
-test("an invalid piTools.compact is reported and the full list stays on", async () => {
+test("an invalid harnessTools.compact is reported and the full list stays on", async () => {
 	const notices: string[] = [];
 	let file = "";
 	h = await createHarness({
 		ui: { notify: (m) => notices.push(m) },
 		setup: ({ agentDir }) => {
 			file = join(agentDir, "pi-ipython.json");
-			writeFileSync(file, JSON.stringify({ piTools: { compact: "yes" } }));
+			writeFileSync(file, JSON.stringify({ harnessTools: { compact: "yes" } }));
 		},
 		extensions: [exposures],
 	});
-	expect(notices).toEqual([`pi-ipython config: ${file}: "piTools.compact" must be true or false, got "yes"`]);
+	expect(notices).toEqual([`pi-ipython config: ${file}: "harnessTools.compact" must be true or false, got "yes"`]);
 	const [description] = await descriptionsSeen(h);
 	expect(description).toContain("- `echo`: Echo text back.");
 	expect(description).not.toContain(COMPACT_INTRO);
 });
 
 
-// pi.api in the prompt (piTools.api, #136), alone and with the compact listing (#144).
+// harness.api in the prompt (harnessTools.api, #136), alone and with the compact listing (#144).
 
 const API_SECTION = (search: boolean) => [
-	"- `pi`: the session's other tools (extension tools such as subagents or MCP servers), callable from Python",
-	`  - \`print(await pi.api(*items))\`: Call contracts as Python stubs. An item is a tool name (its whole contract), a namespace such as an MCP server (its tools' signatures, or only their names when it is large)${search ? ", or \`{\"query\": \"what you want to do\", \"namespace\": name}\` to search (\`namespace\` optional)" : ""}; no items lists every callable tool. Ask for everything you need in one call; "…" marks text cut short.`,
-	"  - `await pi.tool(name, args: dict | None = None)`: call a tool with its parameters as `args`; returns a dict for tools with an output schema, otherwise text, and raises `pi.ToolError` on failure",
-	"  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(pi.tool(a, x), pi.tool(b, y))`.",
-	"  - Before first using a tool, read its Call contract with `print(await pi.api(name))`; batch every name you need in that call.",
+	"- `harness`: the session's other tools (extension tools such as subagents or MCP servers), callable from Python",
+	`  - \`print(await harness.api(*items))\`: Call contracts as Python stubs. An item is a tool name (its whole contract), a namespace such as an MCP server (its tools' signatures, or only their names when it is large)${search ? ", or \`{\"query\": \"what you want to do\", \"namespace\": name}\` to search (\`namespace\` optional)" : ""}; no items lists every callable tool. Ask for everything you need in one call; "…" marks text cut short.`,
+	"  - `await harness.tool(name, args: dict | None = None)`: call a tool with its parameters as `args`; returns a dict for tools with an output schema, otherwise text, and raises `harness.ToolError` on failure",
+	"  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(harness.tool(a, x), harness.tool(b, y))`.",
+	"  - Before first using a tool, read its Call contract with `print(await harness.api(name))`; batch every name you need in that call.",
 ].join("\n");
-const API_LIST_INTRO = "Pi tools you can call from Python with `await pi.tool(name, args)`; `await pi.api(name)` shows a tool's Call contract. This list may be incomplete: `await pi.api()` lists every callable tool.";
-const API_COMPACT_INTRO = "Pi tools you can call from Python with `await pi.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await pi.api()` lists every callable tool.";
-const API_NAMESPACE_HINT = (search: boolean) => "`await pi.api(name)` with a namespace's name shows its tools"
-	+ (search ? "; `await pi.api({\"query\": query, \"namespace\": name})` finds matching ones." : ".");
-/** The discovery calls piTools.api replaces in the prompt; they stay callable. */
-const LEGACY_CALLS = ["pi.tools(", "pi.search(", "pi.describe(", "pi.describe_namespace("];
+const API_LIST_INTRO = "Harness tools you can call from Python with `await harness.tool(name, args)`; `await harness.api(name)` shows a tool's Call contract. This list may be incomplete: `await harness.api()` lists every callable tool.";
+const API_COMPACT_INTRO = "Harness tools you can call from Python with `await harness.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await harness.api()` lists every callable tool.";
+const API_NAMESPACE_HINT = (search: boolean) => "`await harness.api(name)` with a namespace's name shows its tools"
+	+ (search ? "; `await harness.api({\"query\": query, \"namespace\": name})` finds matching ones." : ".");
+/** The discovery calls harnessTools.api replaces in the prompt; they stay callable. */
+const LEGACY_CALLS = ["harness.tools(", "harness.search(", "harness.describe(", "harness.describe_namespace("];
 
-test.each([true, false])("piTools.api teaches pi.api in place of the separate discovery calls, with the full listing (search %s)", async (search) => {
-	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { piTools: { api: true, search } }), extensions: [exposures] });
+test.each([true, false])("harnessTools.api teaches harness.api in place of the separate discovery calls, with the full listing (search %s)", async (search) => {
+	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { harnessTools: { api: true, search } }), extensions: [exposures] });
 	const [description] = await descriptionsSeen(h);
 	expect(description).toBe([
 		baseDescription(h),
@@ -419,24 +419,24 @@ test.each([true, false])("piTools.api teaches pi.api in place of the separate di
 	for (const call of LEGACY_CALLS) expect(description).not.toContain(call);
 });
 
-/** Gets Call contracts and makes calls through pi.api and the legacy calls alike, for every listing configuration. */
+/** Gets Call contracts and makes calls through harness.api and the legacy calls alike, for every listing configuration. */
 const API_CELL = [
 	"import json",
-	"print(await pi.api('echo', 'stats', 'archive', 'mcp__docs'))",
+	"print(await harness.api('echo', 'stats', 'archive', 'mcp__docs'))",
 	"for n in ['echo', 'stats', 'archive', 'mcp__docs__echo']:",
-	"    print(json.dumps(await pi.describe(n), sort_keys=True))",
-	"print(await pi.tool('echo'), await pi.tool('stats'), await pi.tool('archive'))",
-	"print(json.dumps(await pi.tool('mcp__docs__echo', {'text': 'hi'}), sort_keys=True))",
+	"    print(json.dumps(await harness.describe(n), sort_keys=True))",
+	"print(await harness.tool('echo'), await harness.tool('stats'), await harness.tool('archive'))",
+	"print(json.dumps(await harness.tool('mcp__docs__echo', {'text': 'hi'}), sort_keys=True))",
 ].join("\n");
 
-test("piTools.api with piTools.compact: the compact listing points at pi.api; contracts and calls match every other configuration", async () => {
-	const run = async (piTools: { compact: boolean; api: boolean }) => {
+test("harnessTools.api with harnessTools.compact: the compact listing points at harness.api; contracts and calls match every other configuration", async () => {
+	const run = async (harnessTools: { compact: boolean; api: boolean }) => {
 		let gate = "";
 		const harness = await createHarness({
 			setup: (dirs) => {
 				gate = join(dirs.agentDir, "mcp-ready");
 				writeMcpConfig(dirs.agentDir, gate);
-				writeConfigs(dirs, { piTools });
+				writeConfigs(dirs, { harnessTools });
 			},
 			extensions: [exposures, { name: "mcp", builtin: true, factory: gatedMcp(() => gate) }],
 		});
@@ -470,7 +470,7 @@ test("piTools.api with piTools.compact: the compact listing points at pi.api; co
 	}
 });
 
-test.each([true, false])("piTools.api with piTools.compact: an omitted namespace is found and described through pi.api (search %s)", async (search) => {
+test.each([true, false])("harnessTools.api with harnessTools.compact: an omitted namespace is found and described through harness.api (search %s)", async (search) => {
 	const many: ExtensionFactory = (pi) => {
 		for (let i = 0; i < 60; i++) {
 			const name = `server_${String(i).padStart(2, "0")}`;
@@ -482,15 +482,15 @@ test.each([true, false])("piTools.api with piTools.compact: an omitted namespace
 		}
 		for (let i = 0; i < 300; i++) pi.registerTool(tool(`plain_${String(i).padStart(3, "0")}`, "Plain."));
 	};
-	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { piTools: { compact: true, api: true, search } }), extensions: [many] });
+	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { harnessTools: { compact: true, api: true, search } }), extensions: [many] });
 	const cell = [
-		"index = await pi.api()",
+		"index = await harness.api()",
 		"print('server_59_b' in index, 'plain_299' in index, 'Cut at' in index)",
 		search
-			? "found = await pi.api({'query': 'deferred tool', 'namespace': 'server_59'})"
-			: "found = await pi.api('server_59')",
+			? "found = await harness.api({'query': 'deferred tool', 'namespace': 'server_59'})"
+			: "found = await harness.api('server_59')",
 		"print('async def server_59_a() -> str:' in found, 'async def server_59_b() -> str:' in found)",
-		"print(await pi.tool('server_59_b'), await pi.tool('plain_299'))",
+		"print(await harness.tool('server_59_b'), await harness.tool('plain_299'))",
 	].join("\n");
 	const [description] = await descriptionsSeen(h, cell);
 	const section = description!.slice(description!.indexOf(API_COMPACT_INTRO));

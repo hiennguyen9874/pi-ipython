@@ -174,6 +174,15 @@ exit 0), `middleDropped: true` when its output dropped the middle, and `logPath`
 `logRotated` when a Command log holds that output.
 At most one per handle per cell; it never fails the cell.
 
+The bootstrap may register the names it bound for the model with
+`set_kernel_builtins(builtins, always_bound)`. After each cell, whatever its
+status, the runtime compares them by identity and sends that cell one `display`
+event per rebound name, carrying `application/vnd.unharnessed.builtin-rebind+json`:
+`{name, restored, deleted}`. A name in `always_bound` is bound again (`restored`),
+also when the cell deleted it (`deleted`). Any other name keeps the cell's value
+and is reported once, until it refers to the builtin again; deleting it is not
+reported. Registered names are left out of snapshots, `list_names` and `variables`.
+
 ## Task activity
 
 `task_activity` `list` answers with `tasks`, `threads` (at most 50 rows each),

@@ -1,5 +1,5 @@
 // Collapse (ADR 0009): the model replaces a Collapsed span, a contiguous run of its own completed turns and their Cell
-// results, with a summary it wrote. A Cell only stages it (`pi.context.collapse`); pi checks it again at `turn_end` and
+// results, with a summary it wrote. A Cell only stages it (`harness.context.collapse`); pi checks it again at `turn_end` and
 // commits it as per-entry `context_edit` entries: the span's first assistant entry gets a host header plus the summary,
 // every other entry is omitted. Raw session entries are never modified, so `original()` still reads them.
 
@@ -28,7 +28,7 @@ export const NOTICE_LABELS: Readonly<Record<string, string>> = {
 type AgentMessage = ProjectedSessionEntry["messages"][number];
 type AssistantContent = AssistantMessage["content"][number] | { type: "image" };
 
-export const PI_CONTEXT_COLLAPSE_REQUEST = "pi.context.collapse";
+export const PI_CONTEXT_COLLAPSE_REQUEST = "harness.context.collapse";
 /** About 2,000 characters, counted as JavaScript string length. */
 export const SUMMARY_MAX_CHARS = 2_000;
 /** Header plus summary may take at most this share of the span's text as currently visible. */
@@ -99,7 +99,7 @@ export function collapseText(tags: readonly number[], summary: string): string {
 
 /** The line under a Collapse's tag: which Cells the summary replaced, and how to read one back. */
 function collapseHowTo(tags: readonly number[]): string {
-	return `You collapsed ${tags.length === 1 ? "Cell" : "Cells"} ${formatTags(tags)} into the summary below. Their originals stay in the session: \`await pi.context.original("c${tags[0]}")\` returns one.`;
+	return `You collapsed ${tags.length === 1 ? "Cell" : "Cells"} ${formatTags(tags)} into the summary below. Their originals stay in the session: \`await harness.context.original("c${tags[0]}")\` returns one.`;
 }
 
 /**
@@ -269,7 +269,7 @@ export function checkCollapse(
 			cellTagOf(e.message) === n);
 		if (!raw) throw new CollapseError(`Unknown Cell tag c${n}: no Cell on the current branch has it`);
 		if (!visible.has(raw.id)) {
-			throw new CollapseError(`Cell c${n} was already summarized by pi compaction, so it cannot start or end a Collapse; original("c${n}") still reads it`);
+			throw new CollapseError(`Cell c${n} was already summarized by compaction, so it cannot start or end a Collapse; original("c${n}") still reads it`);
 		}
 		throw new CollapseError(`Cell c${n} is not in the visible context, so it cannot start or end a Collapse`);
 	};
@@ -427,8 +427,8 @@ function visibleChars(message: AgentMessage): number {
 		: 0), 0);
 }
 
-export const PI_CONTEXT_LIST_REQUEST = "pi.context.list";
-export const LIST_OFF_ERROR = "pi.context.list() is turned off (contextManagement.list: false)";
+export const PI_CONTEXT_LIST_REQUEST = "harness.context.list";
+export const LIST_OFF_ERROR = "harness.context.list() is turned off (contextManagement.list: false)";
 /**
  * At most this many rows, the oldest visible units first: those are the likeliest to be collapsed, and newer ones are
  * the end of the model's context anyway. The reply says how many were left out.
@@ -438,7 +438,7 @@ export const LIST_MAX_ROWS = 200;
 export const LIST_PREVIEW_CHARS = 120;
 const CODE_PREVIEW_CHARS = 60;
 
-/** One visible unit of the projection, as `pi.context.list()` returns it. */
+/** One visible unit of the projection, as `harness.context.list()` returns it. */
 export interface ListRow {
 	/** `c12` for a Cell; the span's tags with runs folded (`c3-c5`, or `c3-c4, c7` across gaps) for a Collapsed span. */
 	tag: string;
@@ -457,7 +457,7 @@ export interface ListRow {
 	preview: string;
 }
 
-/** What `pi.context.list()` replies: the rows, and how many newer units the row cap left out. */
+/** What `harness.context.list()` replies: the rows, and how many newer units the row cap left out. */
 export interface ListReply {
 	rows: ListRow[];
 	omitted: number;
@@ -567,7 +567,7 @@ export interface StagedCollapse {
 	fingerprint: string;
 }
 
-/** Parses a `pi.context.collapse` request's tags; throws CollapseError. */
+/** Parses a `harness.context.collapse` request's tags; throws CollapseError. */
 export function parseCollapseTags(data: Record<string, unknown>): { start: number; end: number; summary: string } {
 	const start = parseCellTag(data.start);
 	if (start === undefined) throw new CollapseError(`Invalid Cell tag ${JSON.stringify(data.start)}: expected a tag such as "c12"`);

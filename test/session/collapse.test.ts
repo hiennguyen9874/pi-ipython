@@ -35,7 +35,7 @@ const bulky = (label: string) => `print(${JSON.stringify(label)} * 20000)`;
 
 /** Code that stages a Collapse and prints its receipt, or the ContextError it raises. */
 const tryCollapse = (start: string, end: string, summary = "Printed the bulky lines; nothing else matters.") =>
-	`try:\n    print(await pi.context.collapse(${start}, ${end}, ${JSON.stringify(summary)}))\nexcept pi.ContextError as e:\n    print("ContextError:", e)`;
+	`try:\n    print(await harness.context.collapse(${start}, ${end}, ${JSON.stringify(summary)}))\nexcept harness.ContextError as e:\n    print("ContextError:", e)`;
 
 const entries = (harness: Harness): SessionEntry[] => harness.session.sessionManager.getEntries();
 
@@ -101,7 +101,7 @@ test("after a Collapse the next request carries header plus summary in place of 
 	expect(visibleTags(next)).toEqual([3, 4]);
 	const [header] = headers(next);
 	expect(header).toBe(
-		"<collapsed cells=\"c1-c2\">\nYou collapsed Cells c1-c2 into the summary below. Their originals stay in the session: `await pi.context.original(\"c1\")` returns one.\n\n" +
+		"<collapsed cells=\"c1-c2\">\nYou collapsed Cells c1-c2 into the summary below. Their originals stay in the session: `await harness.context.original(\"c1\")` returns one.\n\n" +
 		`${summary}\n</collapsed>`,
 	);
 	// The header replaced the first assistant entry, so its tool call is gone with the replaced content.
@@ -123,7 +123,7 @@ test("after a Collapse the next request carries header plus summary in place of 
 	expect(untagged(after.results[0]!)).toBe("1 2");
 	expect(headers(after.next)).toEqual([header]);
 	expectValidPairing(after.next);
-	const [original] = (await run(h, "print(await pi.context.original('c2'))")).results;
+	const [original] = (await run(h, "print(await harness.context.original('c2'))")).results;
 	expect(untagged(original!)).toContain("y".repeat(2000));
 });
 
@@ -177,7 +177,7 @@ test("invalid inputs raise in the Cell and append no edit", async () => {
 	// c3 printed only "1": header plus summary are not clearly shorter than that span.
 	await expectRejected(h, tryCollapse('"c3"', '"c3"', "One Cell that printed 1."), /must be at most half of the span c3 as currently visible/);
 	await expectRejected(h, tryCollapse('"x1"', '"c2"'), 'Invalid Cell tag "x1"');
-	await expectRejected(h, "try:\n    await pi.context.collapse('c1', 'c2', 42)\nexcept pi.ContextError as e:\n    print('ContextError:', e)", "The summary must be a str");
+	await expectRejected(h, "try:\n    await harness.context.collapse('c1', 'c2', 42)\nexcept harness.ContextError as e:\n    print('ContextError:', e)", "The summary must be a str");
 	expect(commits(h)).toEqual([]);
 });
 
@@ -212,7 +212,7 @@ test("with a large context, a span that saves less than 5% of pi's estimate is r
 	// c1 saves about 4,950 tokens, under 5% of about 121,000; c1-c2 saves about 9,900.
 	await run(h, bulky("x"), bulky("y"));
 	const before = edits(h).length;
-	const { results } = await run(h, "print((await pi.context.usage())['tokens'])", tryCollapse('"c1"', '"c1"'));
+	const { results } = await run(h, "print((await harness.context.usage())['tokens'])", tryCollapse('"c1"', '"c1"'));
 	const tokens = Number(untagged(results[0]!));
 	expect(tokens).toBeGreaterThan(120_000);
 	const [, , saving, minimum, share] = SAVING_ERROR.exec(untagged(results[1]!))!;
@@ -232,7 +232,7 @@ test("while pi's estimate is unknown, only the 4,000-token floor applies", async
 	h.session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
 	h.setResponses([fauxAssistantMessage("S".repeat(480_000)), fauxAssistantMessage("Prefix.")]);
 	await h.session.compact();
-	const { results, next } = await run(h, bulky("x"), "print((await pi.context.usage())['tokens'])", tryCollapse('"c2"', '"c2"'));
+	const { results, next } = await run(h, bulky("x"), "print((await harness.context.usage())['tokens'])", tryCollapse('"c2"', '"c2"'));
 	expect(untagged(results[1]!)).toBe("None");
 	// About 4,950 tokens: over the floor, though under 5% of the context as it would be known.
 	expect(untagged(results[2]!)).toMatch(/^Collapse of c2 staged, saving about 4,9\d\d tokens\./);
@@ -262,15 +262,15 @@ test("the size check is against the span as currently visible, not its originals
 	const threeQuarters = [
 		"import re",
 		"try:",
-		"    await pi.context.collapse('c1', 'c4', 'z' * 1500)",
-		"except pi.ContextError as e:",
+		"    await harness.context.collapse('c1', 'c4', 'z' * 1500)",
+		"except harness.ContextError as e:",
 		"    print('ContextError:', e)",
 		"    m = re.search(r'\\((\\d+) characters\\).*\\((\\d+) characters of text\\)', str(e))",
 		"    header, span = int(m[1]) - 1500, int(m[2])",
 		"size = span * 3 // 4",
 		"try:",
-		"    await pi.context.collapse('c1', 'c4', 'z' * (size - header))",
-		"except pi.ContextError as e:",
+		"    await harness.context.collapse('c1', 'c4', 'z' * (size - header))",
+		"except harness.ContextError as e:",
 		"    print(f'{size} of {span}:', e)",
 	].join("\n");
 	const { results, next } = await run(h, bulky("x"), bulky("y"), tryCollapse('"c1"', '"c2"', "short"), "1", threeQuarters);
@@ -339,7 +339,7 @@ test("a span holding a Python-state notice is rejected, and a compacted tag cann
 	expect(branch.some((e) => e.type === "custom_message" && e.customType === "ipython_state")).toBe(true);
 	await run(h, bulky("z"));
 	await expectRejected(h, tryCollapse('"c2"', '"c3"'), "holds a Python-state notice");
-	await expectRejected(h, tryCollapse('"c1"', '"c3"'), 'Cell c1 was already summarized by pi compaction, so it cannot start or end a Collapse; original("c1") still reads it');
+	await expectRejected(h, tryCollapse('"c1"', '"c3"'), 'Cell c1 was already summarized by compaction, so it cannot start or end a Collapse; original("c1") still reads it');
 });
 
 test("a second Collapse in the same turn is rejected, including from a parallel Cell", async () => {
@@ -357,7 +357,7 @@ test("a second Collapse in the same turn is rejected, including from a parallel 
 test("a Collapse staged by a Cell that then fails still holds the turn's one slot", async () => {
 	h = await harness();
 	const { results, next } = await run(h, bulky("a"), bulky("b"),
-		["await pi.context.collapse('c1', 'c1', 'summary')\nraise ValueError('changed my mind')", tryCollapse('"c2"', '"c2"')]);
+		["await harness.context.collapse('c1', 'c1', 'summary')\nraise ValueError('changed my mind')", tryCollapse('"c2"', '"c2"')]);
 	expect(results[2]!.isError).toBe(true);
 	expect(untagged(results[3]!)).toBe("ContextError: A Collapse of c1-c1 is already staged in this turn; stage at most one per turn");
 	expect(edits(h)).toEqual([]);
@@ -391,7 +391,7 @@ test.each([
 	const rewriter: HarnessOptions["extensionsBefore"] = [(pi) => {
 		pi.on("turn_end", (event, ctx) => {
 			const calls = event.message.role === "assistant" ? event.message.content : [];
-			if (!JSON.stringify(calls).includes("pi.context.collapse")) return;
+			if (!JSON.stringify(calls).includes("harness.context.collapse")) return;
 			const first = ctx.sessionManager.getBranch().find((e) => e.type === "message" && e.message.role === "toolResult")!;
 			return { entries: [...event.entries, { type: "context_edit", targetId: first.id, replacement }] };
 		});
@@ -419,7 +419,7 @@ async function stageThenLoop(harness: Harness, ...before: string[]): Promise<{ p
 	harness.setResponses([
 		...before.map((code) => fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" })),
 		fauxAssistantMessage(fauxToolCall("ipython", {
-			code: `print(await pi.context.collapse('c1', 'c2', 'summary'))\nopen(${JSON.stringify(started)}, "w").close()\nwhile True:\n    pass`,
+			code: `print(await harness.context.collapse('c1', 'c2', 'summary'))\nopen(${JSON.stringify(started)}, "w").close()\nwhile True:\n    pass`,
 		}), { stopReason: "toolUse" }),
 		fauxAssistantMessage("done"),
 	]);
@@ -453,7 +453,7 @@ test.skipIf(process.platform === "win32")("a staged Collapse does not survive in
 test("a Cell that raises after staging leaves no edit", async () => {
 	h = await harness();
 	const { results, next } = await run(h, bulky("x"), bulky("y"),
-		"await pi.context.collapse('c1', 'c2', 'summary')\nraise ValueError('changed my mind')");
+		"await harness.context.collapse('c1', 'c2', 'summary')\nraise ValueError('changed my mind')");
 	expect(results[2]!.isError).toBe(true);
 	expect(edits(h)).toEqual([]);
 	expect(headers(next)).toEqual([]);
@@ -512,10 +512,10 @@ test("resuming with the feature off keeps committed Collapses, adds no tags or e
 	const added = () => h!.fileEntries().slice(saved.length);
 	// Resume announces State loss; anything else besides messages would be a new edit, notice or bookkeeping entry.
 	const unexpectedEntry = (e: FileEntry) => e.type !== "message" && !(e.type === "custom_message" && e.customType === "ipython_state_lost");
-	const tryCall = (call: string) => `try:\n    print(await pi.context.${call})\nexcept pi.ContextError as e:\n    print("ContextError:", e)`;
+	const tryCall = (call: string) => `try:\n    print(await harness.context.${call})\nexcept harness.ContextError as e:\n    print("ContextError:", e)`;
 	const { results, next } = await run(h,
-		"print(await pi.context.original('c1'))",
-		"print(await pi.context.original('c2'))",
+		"print(await harness.context.original('c1'))",
+		"print(await harness.context.original('c2'))",
 		tryCall("usage()"),
 		tryCall("collapse('c1', 'c2', 'again')"),
 		bulky("z"));
@@ -534,7 +534,7 @@ test("resuming with the feature off keeps committed Collapses, adds no tags or e
 		expect((result.details as { cellTag?: number } | undefined)?.cellTag).toBeUndefined();
 	}
 
-	// original() still reads collapsed tags back; every other pi.context call says the feature is off.
+	// original() still reads collapsed tags back; every other harness.context call says the feature is off.
 	expect(resultText(results[0]!)).toBe(originalText(1, bulky("x"), "x".repeat(20000)));
 	expect(resultText(results[1]!)).toContain("y".repeat(2000));
 	const off = "ContextError: Context management is turned off (contextManagement.enabled: false)";
@@ -568,7 +568,7 @@ test("after a Collapse brings a known estimate below the count, the Context-pres
 	const { results } = await run(h, tryCollapse('"c1"', `"c${lastTag}"`, "Printed x lines."), "a = 1");
 	expect(untagged(results[0]!)).toMatch(new RegExp(`^Collapse of c1-c${lastTag} staged, saving about [\\d,]+ tokens\\.`));
 	expect(notices()).toHaveLength(1);
-	const [usage] = (await run(h, "print((await pi.context.usage())['tokens'] < 9500)")).results;
+	const [usage] = (await run(h, "print((await harness.context.usage())['tokens'] < 9500)")).results;
 	expect(untagged(usage!)).toBe("True");
 	await run(h, big, big, big, big, big);
 	expect(notices()).toHaveLength(2);
@@ -740,7 +740,7 @@ test("a Collapse over an earlier Collapse inside its span flattens into one head
 
 	// One header covers the union of both spans; the earlier header and summary are gone with the rest.
 	expect(headers(next)).toEqual([
-		"<collapsed cells=\"c1-c5\">\nYou collapsed Cells c1-c5 into the summary below. Their originals stay in the session: `await pi.context.original(\"c1\")` returns one.\n\n" +
+		"<collapsed cells=\"c1-c5\">\nYou collapsed Cells c1-c5 into the summary below. Their originals stay in the session: `await harness.context.original(\"c1\")` returns one.\n\n" +
 		"Printed a, b, c and e lines.\n</collapsed>",
 	]);
 	const text = JSON.stringify(next);
@@ -751,7 +751,7 @@ test("a Collapse over an earlier Collapse inside its span flattens into one head
 
 	// Later requests keep the one header, and every tag in it reads back its exact original.
 	const tags = [1, 2, 3, 4, 5];
-	const after = await run(h, ...tags.map((tag) => `print(await pi.context.original("c${tag}"))`));
+	const after = await run(h, ...tags.map((tag) => `print(await harness.context.original("c${tag}"))`));
 	expect(after.results.map(untagged)).toEqual(tags.map((tag) =>
 		originalText(tag, code[tag - 1]!, untagged(results[tag - 1]!))));
 	expect(headers(after.next)).toHaveLength(1);
@@ -765,7 +765,7 @@ test("original() reads tags inside a nested Collapse that pi compaction has sinc
 	h.session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
 	h.setResponses([fauxAssistantMessage("Summary of the conversation so far."), fauxAssistantMessage("Turn prefix summary.")]);
 	await h.session.compact();
-	const { results, next } = await run(h, ...["c1", "c2", "c3"].map((tag) => `print(await pi.context.original(${JSON.stringify(tag)}))`));
+	const { results, next } = await run(h, ...["c1", "c2", "c3"].map((tag) => `print(await harness.context.original(${JSON.stringify(tag)}))`));
 	// The header is summarized away, and so are the originals; original() still reads them from the branch.
 	expect(headers(next)).toEqual([]);
 	expect(JSON.stringify(next)).not.toContain("<collapsed ");
@@ -818,7 +818,7 @@ test("committed Collapses survive resume and Kernel replacement", async () => {
 	expect(headers(replaced.next)).toEqual([header]);
 	expect(JSON.stringify(replaced.next)).not.toContain("x".repeat(100));
 	expectValidPairing(replaced.next);
-	const [original] = (await run(h, "print(await pi.context.original('c1'))")).results;
+	const [original] = (await run(h, "print(await harness.context.original('c1'))")).results;
 	expect(untagged(original!)).toContain("x".repeat(2000));
 	expect(headers((await run(h, "1")).next)).toEqual([header]);
 });

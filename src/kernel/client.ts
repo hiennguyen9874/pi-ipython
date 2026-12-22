@@ -14,6 +14,7 @@ import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateTail } from "@earendil-works/pi-coding-agent";
 import { type KernelActivity, parseActivity } from "./activity.ts";
+import { type BuiltinRebind, builtinRebindFromDisplay } from "./builtin-rebind.ts";
 import { type CommandStatus, commandStatusFromDisplay } from "./command-status.ts";
 import { type CellImage, ImageCollector } from "./images.ts";
 import { ORPHAN_JOURNAL_ENV, reapKernel, recordProcess } from "./orphans.ts";
@@ -85,6 +86,8 @@ export interface CellResult {
 	imageNotice?: string;
 	/** Each `bash()` result this Cell awaited that exited nonzero, timed out or dropped the middle of its output, in order; absent when none. */
 	commandStatuses?: CommandStatus[];
+	/** Each Kernel builtin this Cell rebound; absent when none. */
+	builtinRebinds?: BuiltinRebind[];
 	/** The tail of Background output (stdout/stderr with no owning Cell) since the last Cell. */
 	backgroundOutput: string;
 	/** The full text of each stream, absent from results no Kernel produced. Dispose it after use. */
@@ -147,6 +150,7 @@ interface ActiveCell {
 	error?: CellError;
 	names?: string[];
 	commandStatuses: CommandStatus[];
+	builtinRebinds: BuiltinRebind[];
 	/** Its tool call already returned (aborted); the Cell stays active until its `done`. */
 	settled: boolean;
 	/** Resolves when the Cell is no longer active. */
@@ -452,6 +456,8 @@ export class KernelClient {
 		else if (type === "display" && cell.requestType === "execute") {
 			const status = commandStatusFromDisplay(event.data);
 			if (status) cell.commandStatuses.push(status);
+			const rebind = builtinRebindFromDisplay(event.data);
+			if (rebind) cell.builtinRebinds.push(rebind);
 			for (const image of imagesFromDisplay(event.data)) this.images.push(image);
 		} else if (type === "error") {
 			cell.error = {
@@ -515,6 +521,7 @@ export class KernelClient {
 			error: cell.error,
 			names: cell.names,
 			...(cell.commandStatuses.length ? { commandStatuses: cell.commandStatuses } : {}),
+			...(cell.builtinRebinds.length ? { builtinRebinds: cell.builtinRebinds } : {}),
 			status: cell.signal?.aborted ? "aborted" : status,
 			durationMs: Date.now() - cell.started,
 		};
@@ -600,6 +607,7 @@ export class KernelClient {
 				stdout: this.newBuffer(),
 				stderr: this.newBuffer(),
 				commandStatuses: [],
+				builtinRebinds: [],
 				settled: false,
 				finished,
 				markFinished,

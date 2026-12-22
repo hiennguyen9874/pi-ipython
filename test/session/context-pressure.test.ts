@@ -80,7 +80,7 @@ function expectDeliveredBeforeCompaction(harness: Harness, requests: Request[]):
 	}
 }
 
-test("with the feature off, requests are unchanged and pi.context raises a feature-off error", async () => {
+test("with the feature off, requests are unchanged and harness.context raises a feature-off error", async () => {
 	const session = ["a = 1", bulky(900), bulky(900), bulky(900)];
 	h = await createHarness({ fauxModels: SMALL_WINDOW });
 	const baseline = play(h, session);
@@ -96,17 +96,17 @@ test("with the feature off, requests are unchanged and pi.context raises a featu
 	await h.session.prompt("go");
 	expect(digest(off)).toEqual(digest(baseline));
 	expect(JSON.stringify(off)).not.toContain(NOTICE);
-	expect(JSON.stringify(off)).not.toContain("pi.context");
+	expect(JSON.stringify(off)).not.toContain("harness.context");
 	expect(notices(h)).toEqual([]);
 
-	const [result] = await h.runCells("try:\n    await pi.context.usage()\nexcept pi.ContextError as e:\n    print(type(e).__name__, e)");
+	const [result] = await h.runCells("try:\n    await harness.context.usage()\nexcept harness.ContextError as e:\n    print(type(e).__name__, e)");
 	expect(resultText(result!)).toContain("ContextError");
 	expect(resultText(result!)).toContain("turned off");
 });
 
 test("usage() returns the estimate, the window, pi's compaction trigger and the notice threshold", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
-	const usage = "import json; print(json.dumps(await pi.context.usage()))";
+	const usage = "import json; print(json.dumps(await harness.context.usage()))";
 	// The harness disables compaction: no trigger.
 	const [first] = await h.runCells(usage);
 	expect(JSON.parse(untagged(first!))).toEqual({
@@ -131,7 +131,7 @@ test("usage() reports unknown tokens right after compaction", async () => {
 	h.session.settingsManager.applyOverrides({ compaction: { enabled: false, keepRecentTokens: 1 } });
 	h.setResponses([fauxAssistantMessage("Summary."), fauxAssistantMessage("Prefix.")]);
 	await h.session.compact();
-	const [result] = await h.runCells("print((await pi.context.usage())['tokens'])");
+	const [result] = await h.runCells("print((await harness.context.usage())['tokens'])");
 	expect(untagged(result!)).toBe("None");
 });
 
@@ -154,7 +154,7 @@ test("in a growing session the notice reaches the provider once, before auto-com
 	const text = (notice[0] as { content: string }).content;
 	expect(text).toContain("keep new results in Python state and print less");
 	// Collapse is on by default: the notice carries its how-to.
-	expect(text).toContain("`await pi.context.collapse(\"c3\", \"c9\", summary)`");
+	expect(text).toContain("`await harness.context.collapse(\"c3\", \"c9\", summary)`");
 	// With the cost of a Collapse and the least it must save, so small ones are not worth staging.
 	expect(text).toContain(CACHE_COST);
 	expect(text).toContain("a Collapse must save at least 4,000 tokens, or 5% of the context when that is more.");
@@ -177,7 +177,7 @@ test("by default the notice fires at 0.75 of the compaction trigger on a small w
 	expect(tokens).toBeGreaterThanOrEqual(22_500);
 	expect(tokens).toBeLessThan(22_500 + 3000);
 	expectDeliveredBeforeCompaction(h, requests);
-	const [result] = await h.runCells("print((await pi.context.usage())['notice_threshold'])");
+	const [result] = await h.runCells("print((await harness.context.usage())['notice_threshold'])");
 	expect(untagged(result!)).toBe("22500");
 	await h.dispose();
 
@@ -192,7 +192,7 @@ test("by default the notice fires at 0.75 of the compaction trigger on a small w
 test("a fractional threshold follows the compaction trigger, per-model reserveTokens included, or the window without compaction", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 0.5 }) });
 	const threshold = async () => {
-		const [result] = await h!.runCells("print((await pi.context.usage())['notice_threshold'])");
+		const [result] = await h!.runCells("print((await harness.context.usage())['notice_threshold'])");
 		return untagged(result!);
 	};
 	// The harness disables compaction: a fraction of the window.
@@ -320,7 +320,7 @@ test("a known estimate below the count seen by usage() re-arms the notice", asyn
 	// Back to the start, then one Cell that reads a small estimate and jumps past the count before its turn ends.
 	const start = h.session.sessionManager.getEntries().find((e) => e.type === "message" && e.message.role === "user")!;
 	await h.session.navigateTree(start.id);
-	play(h, [`assert (await pi.context.usage())["tokens"] < 2000\n${bulky(1500)}`]);
+	play(h, [`assert (await harness.context.usage())["tokens"] < 2000\n${bulky(1500)}`]);
 	await h.session.prompt("second");
 	expect(notices(h)).toHaveLength(1);
 });
@@ -371,27 +371,27 @@ test("the tool description gets one hint line only when the feature is on, and i
 	expect(new Set(on.map((r) => r.description)).size).toBe(1);
 	expect(new Set(on.map((r) => r.system)).size).toBe(1);
 	expect(on[0]!.description.split(CONTEXT_COLLAPSE_HINT_LINE)).toHaveLength(2);
-	expect(on[0]!.description.split("pi.context")).toHaveLength(5); // the hint line names it four times
+	expect(on[0]!.description.split("harness.context")).toHaveLength(5); // the hint line names it four times
 	// The how-to for Collapse lives in the Context-pressure notice, not in the prompt.
 	expect(on[0]!.system).not.toMatch(/collapse/i);
 	expect(on[0]!.description).not.toContain(CACHE_COST);
-	expect(on[0]!.description).toContain("help(pi.context)");
+	expect(on[0]!.description).toContain("help(harness.context)");
 	expect(on[0]!.description).not.toContain('collapse("c3"');
-	expect(on[0]!.system).not.toContain("pi.context");
+	expect(on[0]!.system).not.toContain("harness.context");
 	await h.dispose();
 
 	h = await createHarness({ fauxModels: SMALL_WINDOW });
 	const off = play(h, ["a = 1"]);
 	await h.session.prompt("go");
-	expect(off[0]!.description).not.toContain("pi.context");
+	expect(off[0]!.description).not.toContain("harness.context");
 	expect(off[0]!.system).toBe(on[0]!.system);
 });
 
-test("with a Pi tool callable, the hint line is part of the pi API section", async () => {
+test("with a Harness tool callable, the hint line is part of the harness API section", async () => {
 	const codemodeTool: ExtensionFactory = (pi) => pi.registerTool({
 		name: "late",
 		label: "late",
-		description: "A Pi tool.",
+		description: "A Harness tool.",
 		exposure: "codemode",
 		parameters: Type.Object({}),
 		execute: async () => ({ content: [], details: {} }),
@@ -400,7 +400,7 @@ test("with a Pi tool callable, the hint line is part of the pi API section", asy
 	const requests = play(h, ["a = 1"]);
 	await h.session.prompt("go");
 	const { description } = requests[0]!;
-	const start = description.indexOf("- `pi`:");
+	const start = description.indexOf("- `harness`:");
 	expect(start).toBeGreaterThan(0);
 	const end = description.indexOf("\n\n", start);
 	expect(description.slice(start, end < 0 ? undefined : end)).toContain(CONTEXT_COLLAPSE_HINT_LINE);
@@ -459,7 +459,7 @@ test("noticeThreshold takes a fraction or a positive integer; anything else is a
 				{ contextManagement: { enabled: true, noticeThreshold: global } },
 				...(project === undefined ? [] : [{ contextManagement: { noticeThreshold: project } }])),
 		});
-		const [result] = await h.runCells("print((await pi.context.usage())['notice_threshold'])");
+		const [result] = await h.runCells("print((await harness.context.usage())['notice_threshold'])");
 		expect(untagged(result!)).toBe(String(threshold));
 		expect(reported).toEqual(warned
 			? [{ message: expect.stringMatching(/"contextManagement\.noticeThreshold" must be .*; using the default$/), type: "warning" }]

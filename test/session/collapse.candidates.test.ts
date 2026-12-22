@@ -21,7 +21,7 @@ const untagged = (result: ToolResultMessage) => resultText(result).replace(/^<ce
 const printing = (label: string, thousands: number) => `print(${JSON.stringify(label)} * ${thousands * 4000})`;
 
 const tryCollapse = (start: string, end: string) =>
-	`try:\n    print(await pi.context.collapse("${start}", "${end}", "Short summary."))\nexcept pi.ContextError as e:\n    print("ContextError:", e)`;
+	`try:\n    print(await harness.context.collapse("${start}", "${end}", "Short summary."))\nexcept harness.ContextError as e:\n    print("ContextError:", e)`;
 
 const notices = (harness: Harness) => (harness.session.sessionManager.getEntries() as SessionEntry[]).flatMap((e) =>
 	e.type === "custom_message" && e.customType === "ipython_context_pressure" ? [String(e.content)] : []);
@@ -49,7 +49,7 @@ test("the notice names spans separated by a user message as separate runs, large
 	expect(c2).toBeGreaterThan(c1!);
 	expect(c1).toBeGreaterThan(4000);
 	// The line is part of the how-to, before the closing sentence.
-	expect(notice!.indexOf(line)).toBeGreaterThan(notice!.indexOf("pi.context.collapse"));
+	expect(notice!.indexOf(line)).toBeGreaterThan(notice!.indexOf("harness.context.collapse"));
 	expect(notice!.indexOf(line)).toBeLessThan(notice!.indexOf("This notice arrives once"));
 	// Every listed span is accepted as listed, without widening.
 	const [first] = await eachInOwnPrompt(h, tryCollapse("c2", "c2"));
@@ -70,7 +70,7 @@ test("with no span above the minimum saving the line is absent", async () => {
 	await eachInOwnPrompt(h, printing("a", 3), printing("b", 3), printing("c", 3));
 	const [notice] = notices(h);
 	expect(notice).toContain("<context-pressure>");
-	expect(notice).toContain("pi.context.collapse");
+	expect(notice).toContain("harness.context.collapse");
 	expect(notice).not.toContain(LINE);
 });
 
@@ -80,7 +80,7 @@ test("with collapse off the notice has no candidate line", async () => {
 	const [notice] = notices(h);
 	expect(notice).toContain("<context-pressure>");
 	expect(notice).not.toContain(LINE);
-	expect(notice).not.toContain("pi.context.collapse");
+	expect(notice).not.toContain("harness.context.collapse");
 });
 
 test("a Collapse committed in the same turn_end is reflected as a collapsed unit", async () => {

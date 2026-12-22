@@ -1651,6 +1651,24 @@ class ReplTest(unittest.TestCase):
         self.assertNotIn("rlm", done["names"])
         self.assertEqual(done["names"], sorted(done["names"]))
 
+    def test_kernel_builtins_are_watched_and_are_not_user_state(self):
+        mime = "application/vnd.unharnessed.builtin-rebind+json"
+
+        def rebinds(rid: str, code: str) -> list[dict]:
+            return [e["data"][mime] for e in self.repl.execute(rid, code) if e["event"] == "display"]
+
+        setup = "from rlm import repl as _r\nkeep = object()\nfree = object()\n_free = free\n_r.set_kernel_builtins({'keep': keep, 'free': free}, {'keep'})"
+        self.assertEqual(rebinds("kb0", setup), [])
+        self.assertEqual(rebinds("kb1", "keep = 1"), [{"name": "keep", "restored": True, "deleted": False}])
+        self.assertEqual(rebinds("kb2", "assert keep != 1\ndel keep\n1 / 0"), [{"name": "keep", "restored": True, "deleted": True}])
+        self.assertEqual(rebinds("kb3", "keep\nfree = 1"), [{"name": "free", "restored": False, "deleted": False}])
+        # Reported once, then again only after it referred to the builtin.
+        self.assertEqual(rebinds("kb4", "assert free == 1\nfree = 2"), [])
+        self.assertEqual(rebinds("kb5", "free = _free"), [])
+        self.assertEqual(rebinds("kb6", "free = 3\nmine = 4"), [{"name": "free", "restored": False, "deleted": False}])
+        self.repl.send({"type": "list_names", "id": "kb7"})
+        self.assertEqual(one(self.repl.until_done("kb7"), "done")["names"], ["mine"])
+
     def test_mcp_status_without_servers(self):
         self.repl.send({"type": "mcp_status", "id": "ms1", "servers": []})
         done = one(self.repl.until_done("ms1"), "done")

@@ -53,7 +53,7 @@ export interface HarnessOptions {
 	sessionStartEvent?: { type: "session_start"; reason: "startup" | "reload" | "new" | "resume" | "fork" };
 	/** SDK tool allowlist, equivalent to --tools. */
 	tools?: string[];
-	/** Other extensions loaded after pi-ipython, e.g. ones registering Pi tools. */
+	/** Other extensions loaded after pi-ipython, e.g. ones registering Harness tools. */
 	extensions?: InlineExtension[];
 	/** Other extensions loaded before pi-ipython. */
 	extensionsBefore?: InlineExtension[];
@@ -97,7 +97,7 @@ export function resultText(message: ToolResultMessage): string {
 	return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
 }
 
-/** What `pi.context.original("c<n>")` returns for a Cell with this code and result text. */
+/** What `harness.context.original("c<n>")` returns for a Cell with this code and result text. */
 export function originalText(n: number, code: string, result: string, error = false): string {
 	return `<cell id="c${n}" part="code">\n${code}\n</cell>\n<cell id="c${n}" part="result"${error ? ' error="true"' : ""}>\n${result}\n</cell>`;
 }
@@ -364,12 +364,12 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 	};
 }
 
-// Pi tools that Bridged-call tests call (bridge/pi-tools.test.ts, bridge/tool-search.test.ts).
+// Harness tools that Bridged-call tests call (bridge/pi-tools.test.ts, bridge/tool-search.test.ts).
 
 export const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
-/** Pi tools for Cells to call: direct and codemode exposure, structured, image, throwing, and hook-blocked ones. */
-export const piTools: ExtensionFactory = (pi) => {
+/** Harness tools for Cells to call: direct and codemode exposure, structured, image, throwing, and hook-blocked ones. */
+export const harnessTools: ExtensionFactory = (pi) => {
 	pi.registerTool({
 		name: "echo",
 		label: "echo",
@@ -434,7 +434,7 @@ export const piTools: ExtensionFactory = (pi) => {
 	pi.on("tool_call", (event) => (event.toolName === "guarded" ? { block: true, reason: "guarded is blocked by policy" } : undefined));
 };
 
-export const extensions = [piTools, createCodemodeExtension()];
+export const extensions = [harnessTools, createCodemodeExtension()];
 
 // Kernel processes and their children (index.lifecycle.test.ts, kernel/orphans.test.ts).
 

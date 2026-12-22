@@ -49,9 +49,9 @@ async function providerRequest(harness: Harness): Promise<ProviderRequest> {
 	return request!;
 }
 
-/** The `pi` section of the `ipython` description, or undefined without one. */
+/** The `harness` section of the `ipython` description, or undefined without one. */
 function piSection(description: string): string | undefined {
-	const start = description.indexOf("- `pi`:");
+	const start = description.indexOf("- `harness`:");
 	if (start < 0) return undefined;
 	const end = description.indexOf("\n\n", start);
 	return description.slice(start, end < 0 ? undefined : end);
@@ -102,8 +102,8 @@ test("the prompt names no tool other than ipython and warns against magics and !
 	}
 	expect(prompt).toContain("%magic");
 	expect(prompt).toContain("!cmd");
-	expect(prompt).not.toContain("`pi`");
-	expect(prompt).not.toContain("await pi.");
+	expect(prompt).not.toContain("`harness`");
+	expect(prompt).not.toContain("await harness.");
 	// pi's own tool list and rules know only ipython; the rules for read/bash/edit/write are gone.
 	expect(section(prompt, "tools")).toBe("- ipython: ipython - persistent Python Kernel for code, data, and state\n\nAdditional tools may be available.");
 	expect(section(prompt, "rules")).not.toContain("Use bash");
@@ -404,7 +404,7 @@ test("complete sections in an earlier forced prompt are recognized without dupli
 	expect(prompt.indexOf("</skills>")).toBeLessThan(prompt.indexOf(cwd));
 });
 
-test.each(["direct", "codemode", "deferred"] as const)("the ipython description explains pi discovery for %s tools; the prompt never mentions pi", async (exposure) => {
+test.each(["direct", "codemode", "deferred"] as const)("the ipython description explains harness discovery for %s tools; the prompt never mentions harness", async (exposure) => {
 	h = await createHarness({
 		extensions: [
 			(pi) => pi.registerTool({
@@ -419,19 +419,19 @@ test.each(["direct", "codemode", "deferred"] as const)("the ipython description 
 	});
 	const { prompt, description } = await providerRequest(h);
 
-	expect(prompt).not.toContain("pi.");
+	expect(prompt).not.toMatch(/await harness\.|`harness/);
 	expect(prompt).not.toContain("frobnicate");
 	const section = piSection(description)!;
-	expect(section).toContain("await pi.tool(");
-	expect(section).toContain("await pi.tools()");
-	expect(section.endsWith("Before first using a tool, call `await pi.describe(name)` to read its schema, guidelines, and returns; for several tools, `import asyncio; ds = await asyncio.gather(*(pi.describe(n) for n in names))`.")).toBe(true);
-	expect(section).toContain("await pi.describe_namespace(name)");
+	expect(section).toContain("await harness.tool(");
+	expect(section).toContain("await harness.tools()");
+	expect(section.endsWith("Before first using a tool, call `await harness.describe(name)` to read its schema, guidelines, and returns; for several tools, `import asyncio; ds = await asyncio.gather(*(harness.describe(n) for n in names))`.")).toBe(true);
+	expect(section).toContain("await harness.describe_namespace(name)");
 	expect(description.split("describe_namespace")).toHaveLength(2);
-	expect(section).toContain("await pi.search(query: str, limit: int = 8, namespace: str | None = None)");
-	expect(description.split("pi.search")).toHaveLength(2);
+	expect(section).toContain("await harness.search(query: str, limit: int = 8, namespace: str | None = None)");
+	expect(description.split("harness.search")).toHaveLength(2);
 });
 
-test("piTools.search false leaves pi.search out of the description and keeps the rest of the pi section", async () => {
+test("harnessTools.search false leaves harness.search out of the description and keeps the rest of the harness section", async () => {
 	const frobnicate = (pi: ExtensionAPI) => pi.registerTool({
 		name: "frobnicate",
 		label: "frobnicate",
@@ -445,18 +445,18 @@ test("piTools.search false leaves pi.search out of the description and keeps the
 	h = await createHarness({
 		setup: ({ cwd }) => {
 			mkdirSync(join(cwd, ".pi"), { recursive: true });
-			writeFileSync(join(cwd, ".pi", "pi-ipython.json"), JSON.stringify({ piTools: { search: false } }));
+			writeFileSync(join(cwd, ".pi", "pi-ipython.json"), JSON.stringify({ harnessTools: { search: false } }));
 		},
 		extensions: [frobnicate],
 	});
 	const off = (await providerRequest(h)).description;
-	expect(off).not.toContain("pi.search(");
-	expect(off).toContain("await pi.tools()");
-	const searchLine = on.split("\n").find((line) => line.includes("pi.search"))!;
+	expect(off).not.toContain("harness.search(");
+	expect(off).toContain("await harness.tools()");
+	const searchLine = on.split("\n").find((line) => line.includes("harness.search"))!;
 	expect(on.replace(`${searchLine}\n`, "")).toBe(off);
 });
 
-test("excluded tools do not enable the pi section", async () => {
+test("excluded tools do not enable the harness section", async () => {
 	h = await createHarness({
 		extensions: [(pi) => {
 			for (const exposure of ["hidden", "model-only"] as const) {
@@ -481,11 +481,11 @@ test("excluded tools do not enable the pi section", async () => {
 	});
 	expect(h.session.getAllTools().some((tool) => tool.sourceInfo.source === "builtin")).toBe(true);
 	const { prompt, description } = await providerRequest(h);
-	expect(prompt).not.toContain("await pi.");
-	expect(description).not.toContain("await pi.");
+	expect(prompt).not.toContain("await harness.");
+	expect(description).not.toContain("await harness.");
 });
 
-test("the pi section follows tools added and hidden between runs", async () => {
+test("the harness section follows tools added and hidden between runs", async () => {
 	let api!: ExtensionAPI;
 	h = await createHarness({ extensions: [(pi) => { api = pi; }] });
 	const register = (exposure: ToolExposure) => api.registerTool({
@@ -498,7 +498,7 @@ test("the pi section follows tools added and hidden between runs", async () => {
 	});
 	expect(piSection((await providerRequest(h)).description)).toBeUndefined();
 	register("codemode");
-	expect(piSection((await providerRequest(h)).description)).toContain("await pi.tools()");
+	expect(piSection((await providerRequest(h)).description)).toContain("await harness.tools()");
 	register("hidden");
 	expect(piSection((await providerRequest(h)).description)).toBeUndefined();
 });
@@ -519,15 +519,15 @@ test("tools registered by a later before_agent_start handler appear in the first
 			});
 		}],
 	});
-	expect(piSection((await providerRequest(h)).description)).toContain("await pi.tools()");
+	expect(piSection((await providerRequest(h)).description)).toContain("await harness.tools()");
 });
 
-test("the pi section follows the live callable set within one run", async () => {
+test("the harness section follows the live callable set within one run", async () => {
 	let api!: ExtensionAPI;
 	const register = (exposure: ToolExposure) => api.registerTool({
 		name: "toggle",
 		label: "toggle",
-		description: "Hide this Pi tool.",
+		description: "Hide this Harness tool.",
 		exposure,
 		parameters: Type.Object({}),
 		execute: async () => {
@@ -545,7 +545,7 @@ test("the pi section follows the live callable set within one run", async () => 
 	h.setResponses([
 		(context) => {
 			requests.push(seen(context));
-			return fauxAssistantMessage(fauxToolCall("ipython", { code: "await pi.tool('toggle')" }), { stopReason: "toolUse" });
+			return fauxAssistantMessage(fauxToolCall("ipython", { code: "await harness.tool('toggle')" }), { stopReason: "toolUse" });
 		},
 		(context) => {
 			requests.push(seen(context));
@@ -554,7 +554,7 @@ test("the pi section follows the live callable set within one run", async () => 
 	]);
 	await h.session.prompt("hide the tool");
 	expect(requests).toHaveLength(2);
-	expect(piSection(requests[0]!.description)).toContain("await pi.tools()");
+	expect(piSection(requests[0]!.description)).toContain("await harness.tools()");
 	expect(piSection(requests[1]!.description)).toBeUndefined();
 	// The prompt is fixed for the run.
 	expect(requests[1]!.prompt).toBe(requests[0]!.prompt);
