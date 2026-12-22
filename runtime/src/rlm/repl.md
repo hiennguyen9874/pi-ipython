@@ -178,7 +178,8 @@ At most one per handle per cell; it never fails the cell.
 
 `task_activity` `list` answers with `tasks`, `threads` (at most 50 rows each),
 `omitted` (rows left out), and `backgroundTasks`, `backgroundThreads` (exact
-counts). It never runs user code.
+counts). It never runs user code, even through a `Thread` or `Task` subclass,
+beyond the `get_loop()`, `done()` and `__hash__` that `asyncio.all_tasks()` calls.
 
 - A task row has an opaque `id`, `name`, `function`, `scope`, and `cancelling`
   (a cancel was requested and it still runs), plus `location` and `line`, the

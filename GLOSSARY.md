@@ -33,7 +33,7 @@ The message telling the model that a Background command finished, which can star
 _Avoid_: bash-done message, wake-up, completion event
 
 **User-stop notice**:
-The message telling the model that the user, not a failure, stopped a piece of Background work; it never starts a turn.
+The message telling the model that the user stopped work from `/kernel`: killed a command no running Cell awaits, or asked a task to cancel; it never starts a turn.
 _Avoid_: kill notice, cancel message, Background-command notice (that is for a command that finished on its own)
 
 **Running-command notice**:
@@ -57,7 +57,7 @@ The file holding a `bash()` command's full output, named when its in-memory outp
 _Avoid_: bash log, Spill file (that is a Cell's)
 
 **Command-status line**:
-The line in a Cell result for each `bash()` command the Cell awaited that failed, timed out, or dropped the middle of its output, naming the command, how it ended and its Command log if any; it does not fail the Cell.
+The line in a Cell result for each `bash()` command the Cell awaited that failed, timed out, was stopped by the user, or dropped the middle of its output, naming the command, how it ended (the user, when they stopped it) and its Command log if any; it does not fail the Cell.
 _Avoid_: exit line, error marker, Background-command notice (that is for unawaited commands)
 
 **Kernel replacement**:

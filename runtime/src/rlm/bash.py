@@ -95,8 +95,10 @@ def _executing_cell_id() -> str | None:
     try:
         from . import repl
 
-        if repl.is_active() and repl._executing is not None:
-            return repl._executing[0]
+        # Read once: the loop clears it at the end of a cell, also between two reads.
+        executing = repl._executing
+        if repl.is_active() and executing is not None:
+            return executing[0]
     except (ImportError, RuntimeError):
         pass
     return None

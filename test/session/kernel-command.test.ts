@@ -80,7 +80,7 @@ const BACKGROUND = [
 	"def work(): stop.wait()",
 	"async def f(): await asyncio.sleep(100)",
 	"_ = bash('echo hello; sleep 100')",
-	"_ = asyncio.create_task(f())",
+	"asyncio.create_task(f())",
 	"_ = await asyncio.to_thread(int)",
 	"threading.Thread(target=work, name='my-thread', daemon=True).start()",
 	"await asyncio.sleep(0.1)",
@@ -174,7 +174,7 @@ test("one key press stops nothing; killing while idle starts no turn and tells t
 	await sleep(500);
 	expect(h.session.isIdle).toBe(true);
 	expect(h.session.messages.length).toBe(before + 1);
-	expect(stops(h)[0]!.content).toMatch(/^\[user-stop pid:\d+\]\n\nCommand: "trap .*"\n\nThe user stopped this command; it did not fail\./);
+	expect(stops(h)[0]!.content).toMatch(/^\[user-stop pid:\d+\]\n\nCommand: "trap .*"\n\nThe user stopped this command from \/kernel, so its exit code does not mean it failed\. If you kept its handle/);
 
 	let request = "";
 	h.setResponses([(context) => {
@@ -211,7 +211,11 @@ test("stopping Background work during a run tells that run's next request", asyn
 	await until(() => group("Recently finished").includes("stopped by you"));
 	select("task  Task-");
 	view!.handleInput!("c");
-	expect(group("Background work")).toContain("task  Task-");
+	expect(screen()).toContain("Press c again");
+	// Past the next refresh, the task still runs.
+	await sleep(1_500);
+	expect(group("Background work")).toMatch(/task  Task-\S+  f  at/);
+	expect(group("Background work")).not.toContain("cancel requested");
 	view!.handleInput!("c");
 	await until(() => !group("Background work").includes("task  Task-"));
 	expect(group("Background work")).toContain("my-thread");
@@ -241,6 +245,22 @@ test("a finished command's notice does not wait for a command the user stopped",
 	await h.session.waitForIdle();
 	expect(custom(h, "ipython_bash_done")[0]!.content).not.toContain("sleep 100");
 	expect(stops(h)).toHaveLength(1);
+});
+
+test("Recently finished puts the command that ended last first, whatever the launch order", async () => {
+	h = await harness();
+	h.setResponses([fauxAssistantMessage("noted"), fauxAssistantMessage("noted")]);
+	await h.runCells("a = bash('while [ ! -f release ]; do sleep 0.02; done')\nb = bash('sleep 0.3; echo quick')");
+	// The quick one ends first.
+	await sleep(1_000);
+	writeFileSync(join(h.cwd, "release"), "");
+	await until(() => custom(h!, "ipython_bash_done").length > 0);
+	await h.session.waitForIdle();
+	await open(h);
+	const lines = group("Recently finished").split("\n").slice(1);
+	expect(lines).toHaveLength(2);
+	expect(lines[0]).toContain("release");
+	expect(lines[1]).toContain("echo quick");
 });
 
 test("without a Kernel /kernel says so and starts none", async () => {

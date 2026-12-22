@@ -214,6 +214,42 @@ class ReplTest(unittest.TestCase):
         self.assertEqual((listed["backgroundTasks"], listed["backgroundThreads"]), (1, 3))
         self.repl.execute("d", "stop.set(); h.kill()")
 
+    def test_task_activity_runs_no_user_code(self):
+        self.repl.execute("c", "\n".join([
+            "import asyncio, threading",
+            "calls, watch = [], [False]",
+            "def foreign(): return watch[0] and threading.current_thread() is not threading.main_thread()",
+            "class Sneaky(threading.Thread):",
+            "    def __getattribute__(self, name):",
+            "        if foreign() and threading.current_thread() is not self: calls.append(name)",
+            "        return super().__getattribute__(name)",
+            "stop = threading.Event()",
+            "def work(): stop.wait()",
+            "Sneaky(target=work, name='sneaky', daemon=True).start()",
+            "watch[0] = True",
+            "class SneakyTask(asyncio.Task):",
+            "    def get_name(self):",
+            "        if foreign(): calls.append('get_name')",
+            "        return super().get_name()",
+            "    def get_coro(self):",
+            "        if foreign(): calls.append('get_coro')",
+            "        return super().get_coro()",
+            "    def cancelling(self):",
+            "        if foreign(): calls.append('cancelling')",
+            "        return super().cancelling()",
+            "async def f(): await asyncio.sleep(60)",
+            "loop = asyncio.get_running_loop()",
+            "loop.set_task_factory(lambda loop, coro, **kw: SneakyTask(coro, loop=loop, **kw))",
+            "t = asyncio.create_task(f(), name='sneaky-task')",
+            "loop.set_task_factory(None)",
+        ]))
+        listed = self.activity()
+        self.assertEqual([row["name"] for row in listed["threads"]], ["sneaky"])
+        self.assertEqual([(row["name"], row["function"]) for row in listed["tasks"]], [("sneaky-task", "f")])
+        self.assertTrue(self.activity(action="cancel", taskId=listed["tasks"][0]["id"])["cancelled"])
+        events = self.repl.execute("d", "stop.set(); print(calls)")
+        self.assertEqual(stream_text(events, "stdout"), "[]\n")
+
     def test_task_activity_during_a_cell(self):
         self.repl.execute("before", "\n".join([
             "import asyncio, threading, time",

@@ -12,6 +12,8 @@ export interface CommandActivity {
 	pid: number;
 	durationMs: number;
 	running: boolean;
+	/** When it ended, in ms since the epoch; for ordering the finished ones. */
+	finishedAt?: number;
 	exitCode?: number;
 	scope: WorkScope;
 	/** The user stopped it from `/kernel`. */
@@ -58,6 +60,7 @@ export function parseActivity(bash: Frame, work: Frame): KernelActivity {
 			pid: count(row.pid),
 			durationMs: count(row.durationMs),
 			running: row.status === "running",
+			...(row.status === "running" ? {} : finishedAt(row)),
 			...(typeof row.exitCode === "number" ? { exitCode: row.exitCode } : {}),
 			scope: scope(row.scope),
 			stoppedByUser: row.stoppedByUser === true,
@@ -91,4 +94,10 @@ function count(value: unknown): number {
 
 function scope(value: unknown): WorkScope {
 	return value === "cell" || value === "settling" || value === "done" ? value : "background";
+}
+
+/** Its start plus its duration; nothing when the start does not parse. */
+function finishedAt(row: Frame): { finishedAt?: number } {
+	const started = typeof row.startedAt === "string" ? Date.parse(row.startedAt) : Number.NaN;
+	return Number.isFinite(started) ? { finishedAt: started + count(row.durationMs) } : {};
 }

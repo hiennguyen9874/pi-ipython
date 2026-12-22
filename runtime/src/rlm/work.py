@@ -2,7 +2,10 @@
 `task_activity` request, and cancelling one of those tasks.
 
 Runs on the request-reader thread beside a running cell, so nothing here may
-call user code: only interpreter objects and types are inspected.
+call user code: only interpreter objects and types are inspected. A subclass of
+`Thread` or `Task` may override any attribute or method, so their state is read
+through the base classes, never through the instance. Only `asyncio.all_tasks()`
+itself hashes each task and calls its `get_loop()` and `done()`.
 """
 
 from __future__ import annotations
@@ -30,6 +33,14 @@ CANCEL_MESSAGE = "Cancelled by the user"
 # Opaque ids: a task is only ever resolved among the listed ones.
 _task_ids: weakref.WeakKeyDictionary[asyncio.Task[Any], str] = weakref.WeakKeyDictionary()
 
+# The instance dict through the base class, past any override of `__dict__` or `__getattribute__`.
+_thread_dict = threading.Thread.__dict__["__dict__"].__get__
+_type_qualname = type.__dict__["__qualname__"].__get__
+# Base classes whose methods read a task's state: C and pure-Python tasks.
+_TASK_BASES = tuple(dict.fromkeys(
+    base for base in (asyncio.Task, getattr(asyncio.tasks, "_PyTask", asyncio.Task)) if isinstance(base, type)
+))
+
 # Objects alive when a cell started, by id: whatever is not in it started during the cell.
 Snapshot = dict[int, "weakref.ref[Any]"]
 
@@ -56,24 +67,31 @@ def _unwrap(fn: Any) -> tuple[str, Any, str | None]:
 
     cell: str | None = None
     while True:
-        if isinstance(fn, functools.partial):
-            owner = getattr(fn.func, "__self__", None) if isinstance(fn.func, types.BuiltinMethodType) else None
-            if isinstance(owner, contextvars.Context) and fn.args:
+        # type(), never isinstance(): isinstance() falls back to a `__class__` an object may define.
+        kind = type(fn)
+        if issubclass(kind, functools.partial):
+            func = functools.partial.func.__get__(fn)
+            owner = func.__self__ if type(func) is types.BuiltinMethodType else None
+            args = functools.partial.args.__get__(fn)
+            if type(owner) is contextvars.Context and args:
                 # asyncio.to_thread: partial(context.run, function, ...)
                 cell = owner.get(repl._current_cell)
-                fn = fn.args[0]
+                fn = args[0]
             else:
-                fn = fn.func
-        elif isinstance(fn, types.MethodType):
+                fn = func
+        elif kind is types.MethodType:
             fn = fn.__func__
         else:
             break
-    if isinstance(fn, types.FunctionType):
+    kind = type(fn)
+    if kind is types.FunctionType:
         return fn.__qualname__, fn.__code__, cell
-    if isinstance(fn, (types.BuiltinFunctionType, type)):
+    if kind is types.BuiltinFunctionType:
         return fn.__qualname__, None, cell
-    call = inspect.getattr_static(type(fn), "__call__", None)
-    return type(fn).__qualname__, getattr(call, "__code__", None) if isinstance(call, types.FunctionType) else None, cell
+    if issubclass(kind, type):
+        return _type_qualname(fn), None, cell
+    call = inspect.getattr_static(kind, "__call__", None)
+    return _type_qualname(kind), call.__code__ if type(call) is types.FunctionType else None, cell
 
 
 def _running_work_item(frame: types.FrameType | None) -> Any:
@@ -94,32 +112,35 @@ def _user_threads() -> Iterator[tuple[Any, str, str, str | None]]:
 
     frames: dict[int, types.FrameType] | None = None
     for thread in threading.enumerate():
-        if isinstance(thread, (threading._MainThread, threading._DummyThread)):
+        kind = type(thread)
+        if issubclass(kind, (threading._MainThread, threading._DummyThread)):
             continue
+        state = _thread_dict(thread)
         work: Any = thread
-        fn = getattr(thread, "_target", None)
+        fn = state.get("_target")
         if fn is _executor._worker:
             frames = sys._current_frames() if frames is None else frames
-            work = _running_work_item(frames.get(thread.ident or -1))
+            work = _running_work_item(frames.get(state.get("_ident") or -1))
             if work is None:
                 continue
             # 3.14 keeps (fn, args, kwargs) in `task`.
             fn = work.fn if hasattr(work, "fn") else work.task[0]
         elif fn is None:
-            run = type(thread).run
+            run = inspect.getattr_static(kind, "run")
             if run is threading.Thread.run:
                 continue  # Finishing, or it had nothing to run.
-            fn = thread.function if run is threading.Timer.run else run
+            fn = state.get("function") if run is threading.Timer.run else run
         name, code, cell = _unwrap(fn)
+        thread_name = state.get("_name")
         if code is None or repl._foreign_code(code):
-            yield work, thread.name, name, cell
+            yield work, thread_name if type(thread_name) is str else "?", name, cell
 
 
 def _coroutine_frame(coro: Any) -> tuple[Any, Any, Any]:
     """(code, frame, what it awaits) of a coroutine or generator."""
-    if isinstance(coro, types.CoroutineType):
+    if type(coro) is types.CoroutineType:
         return coro.cr_code, coro.cr_frame, coro.cr_await
-    if isinstance(coro, types.GeneratorType):
+    if type(coro) is types.GeneratorType:
         return coro.gi_code, coro.gi_frame, coro.gi_yieldfrom
     return None, None, None
 
@@ -140,15 +161,26 @@ def _waiting_at(coro: Any) -> tuple[str, str] | None:
     return f"{found[0]}:{found[1]}", linecache.getline(*found).strip()
 
 
-def _user_tasks() -> Iterator[tuple[asyncio.Task[Any], Any]]:
+def _user_tasks() -> Iterator[tuple[asyncio.Task[Any], Any, type]]:
+    """(task, coroutine, the base class to read it through) of each pending task
+    running code which is not the runtime's own."""
     from . import repl
 
     if repl._loop is None:
         return
     for task in asyncio.all_tasks(repl._loop):
-        coro = task.get_coro()
-        if not task.done() and repl._foreign_code(_coroutine_frame(coro)[0]):
-            yield task, coro
+        base = next((base for base in _TASK_BASES if issubclass(type(task), base)), None)
+        if base is None:
+            continue  # Not a Task: nothing to read it through.
+        coro = base.get_coro(task)
+        if not base.done(task) and repl._foreign_code(_coroutine_frame(coro)[0]):
+            yield task, coro, base
+
+
+def _coroutine_name(coro: Any) -> str:
+    if type(coro) in (types.CoroutineType, types.GeneratorType):
+        return coro.__qualname__
+    return _type_qualname(type(coro))
 
 
 def _scope(work: Any, cell: str | None, executing: tuple[str, Snapshot] | None) -> str:
@@ -163,22 +195,23 @@ def _list() -> dict[str, Any]:
 
     executing = repl._executing
     tasks: list[dict[str, Any]] = []
-    for task, coro in _user_tasks():
-        get_context = getattr(task, "get_context", None)
+    for task, coro, base in _user_tasks():
+        get_context = getattr(base, "get_context", None)
         if get_context is None:
             scope = _scope(task, None, executing)
         else:
-            cell = get_context().get(repl._current_cell)
+            cell = get_context(task).get(repl._current_cell)
             scope = "cell" if executing is not None and cell == executing[0] else "background"
         at = _waiting_at(coro)
+        name = base.get_name(task)
         tasks.append(
             {
                 "id": _task_ids.setdefault(task, secrets.token_hex(16)),
-                "name": task.get_name()[:_MAX_TEXT],
-                "function": (getattr(coro, "__qualname__", None) or type(coro).__qualname__)[:_MAX_TEXT],
+                "name": (name if type(name) is str else "?")[:_MAX_TEXT],
+                "function": _coroutine_name(coro)[:_MAX_TEXT],
                 **({"location": at[0][:_MAX_TEXT], "line": at[1][:_MAX_TEXT]} if at else {}),
                 "scope": scope,
-                "cancelling": task.cancelling() > 0,
+                "cancelling": base.cancelling(task) > 0,
             }
         )
     threads = [
@@ -206,7 +239,7 @@ def task_activity(action: str, task_id: str | None = None) -> dict[str, Any]:
         return _list()
     if action != "cancel":
         raise ValueError("Unknown task activity action")
-    for task, _ in _user_tasks():
+    for task, _, _ in _user_tasks():
         if _task_ids.get(task) == task_id:
             assert repl._loop is not None
             repl._loop.call_soon_threadsafe(task.cancel, CANCEL_MESSAGE)

@@ -51,16 +51,22 @@ function groupActivity({ commands, tasks, threads }: KernelActivity): Group[] {
 		threadCounts.set(label, n + 1);
 		return { kind: "thread", key: `thread:${label}:${n}`, item };
 	});
+	const commandRow = (item: CommandActivity): Row => ({ kind: "command", key: item.id, item });
 	const running: Row[] = [
-		...commands.filter((c) => c.running && c.scope !== "settling").map((item): Row => ({ kind: "command", key: item.id, item })),
+		...commands.filter((c) => c.running && c.scope !== "settling").map(commandRow),
 		...tasks.map((item): Row => ({ kind: "task", key: item.id, item })),
 		...threadRows,
 	];
-	const finished = commands.filter((c) => !c.running && c.scope === "background").slice(-MAX_FINISHED).reverse();
+	// Newest end first; equal ends keep the newer launch first.
+	const finished = commands
+		.filter((c) => !c.running && c.scope === "background")
+		.reverse()
+		.sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))
+		.slice(0, MAX_FINISHED);
 	return [
 		{ title: "Current Cell", rows: running.filter((row) => row.item.scope === "cell") },
 		{ title: "Background work", rows: running.filter((row) => row.item.scope === "background") },
-		{ title: "Recently finished", rows: finished.map((item): Row => ({ kind: "command", key: item.id, item })) },
+		{ title: "Recently finished", rows: finished.map(commandRow) },
 	].filter((group) => group.rows.length > 0);
 }
 
