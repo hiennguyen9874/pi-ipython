@@ -17,7 +17,7 @@ afterEach(async () => {
 const LIST_INTRO = "Harness tools you can call from Python";
 /** Where the `harness` API section starts, right after the registered description. */
 const PI_SECTION = "\n\n- `harness`: Harness tools (the session's other tools";
-const GATHER_LINE = "\n  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(harness.tool(a, x), harness.tool(b, y))`.\n  - Before first using a tool";
+const GATHER_LINE = "\n  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(harness.tools.a(x=1), harness.tools.b(y=2))`.\n  - Before first using a tool";
 
 function tool(name: string, description: string, extra: Record<string, unknown> = {}) {
 	return {
@@ -95,7 +95,7 @@ test("direct and codemode tools are listed by namespace after the harness sectio
 	const [before, after] = await descriptionsSeen(h, "print(sorted(t['name'] for t in await harness.tools()))");
 	expect(before.startsWith(`${baseDescription(h)}${PI_SECTION}`)).toBe(true);
 	expect(before.endsWith([
-		"Harness tools you can call from Python with `await harness.tool(name, args)`; `await harness.describe(name)` shows a tool's parameters. This list may be incomplete: `await harness.tools()` lists every callable tool.",
+		"Harness tools you can call from Python with `await harness.tools.<name>(...)`; `await harness.describe(name)` shows a tool's parameters. This list may be incomplete: `await harness.tools()` lists every callable tool.",
 		"- `echo`: Echo text back.",
 		"## data\nData helpers.\n- `stats`: Count items.",
 	].join("\n\n"))).toBe(true);
@@ -232,7 +232,7 @@ test("with only deferred MCP tools the description gains the harness section onc
 
 // Compact listing (harnessTools.compact, #144).
 
-const COMPACT_INTRO = "Harness tools you can call from Python with `await harness.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await harness.tools()` lists every callable tool.";
+const COMPACT_INTRO = "Harness tools you can call from Python with `await harness.tools.<name>(...)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await harness.tools()` lists every callable tool.";
 const NAMESPACE_HINT = "List a namespace's tools with `[t for t in await harness.tools() if t[\"namespace\"] == name]`";
 const SEARCH_HINT = `${NAMESPACE_HINT}; find matching ones with \`await harness.search(query, namespace=name)\`.`;
 const TOOLS_HINT = `${NAMESPACE_HINT}.`;
@@ -245,8 +245,8 @@ const CONTRACT_CELL = [
 	"import json",
 	"for n in ['echo', 'stats', 'archive', 'mcp__docs__echo']:",
 	"    print(json.dumps(await harness.describe(n), sort_keys=True))",
-	"print(await harness.tool('echo'), await harness.tool('stats'), await harness.tool('archive'))",
-	"print(json.dumps(await harness.tool('mcp__docs__echo', {'text': 'hi'}), sort_keys=True))",
+	"print(await harness.tools.echo(), await harness.tools.stats(), await harness.tools.archive())",
+	"print(json.dumps(await harness.tools.mcp__docs__echo(text='hi'), sort_keys=True))",
 ].join("\n");
 
 test("compact listing: mixed tools get names and namespace lines, deferred MCP namespaces included, with the same calls and Call contracts", async () => {
@@ -302,7 +302,7 @@ test("compact listing: only deferred MCP tools get their namespace line once the
 		},
 		extensions: [{ name: "mcp", builtin: true, factory: gatedMcp(() => gate) }],
 	});
-	const seen = await descriptionsSeen(h, "print(await harness.tool('mcp__docs__echo', {'text': 'hi'}))");
+	const seen = await descriptionsSeen(h, "print(await harness.tools.mcp__docs__echo(text='hi'))");
 	expect(seen[0]).toBe(baseDescription(h));
 	expect(seen[1]!.startsWith(`${baseDescription(h)}${PI_SECTION}`)).toBe(true);
 	expect(seen[1]!.endsWith(`${COMPACT_INTRO} ${SEARCH_HINT}\n\n${DOCS_LINE}`)).toBe(true);
@@ -332,7 +332,7 @@ test.each([true, false])("compact listing: entries over the budget are counted, 
 		"ns = sorted(t['name'] for t in await harness.tools() if t['namespace'] == 'server_59')",
 		search ? "found = sorted(t['name'] for t in await harness.search('deferred tool', namespace='server_59'))" : "found = ns",
 		"d, p = await harness.describe(found[-1]), await harness.describe('plain_299')",
-		"print(len(await harness.tools()), ns, found, d['name'], await harness.tool(d['name']), p['name'], await harness.tool(p['name']))",
+		"print(len(await harness.tools()), ns, found, d['name'], await harness.tools[d['name']](), p['name'], await harness.tools[p['name']]())",
 	].join("\n");
 	const [description] = await descriptionsSeen(h, cell);
 	const section = description!.slice(description!.indexOf(COMPACT_INTRO));
@@ -363,7 +363,7 @@ test("compact listing: harnessTools.list false still leaves the list out", async
 		},
 		extensions: [exposures, { name: "mcp", builtin: true, factory: createMcpExtension() }],
 	});
-	const seen = await descriptionsSeen(h, "print(await harness.tool('echo'), await harness.tool('mcp__docs__echo', {'text': 'hi'}))");
+	const seen = await descriptionsSeen(h, "print(await harness.tools.echo(), await harness.tools.mcp__docs__echo(text='hi'))");
 	for (const description of seen) {
 		expect(description).toContain(PI_SECTION);
 		expect(description).not.toContain(LIST_INTRO);
@@ -395,12 +395,12 @@ test("an invalid harnessTools.compact is reported and the full list stays on", a
 const API_SECTION = (search: boolean) => [
 	"- `harness`: Harness tools (the session's other tools, such as subagents or MCP servers), callable from Python",
 	`  - \`print(await harness.api(*items))\`: Call contracts as Python stubs. An item is a tool name (its whole contract), a namespace such as an MCP server (its tools' signatures, or only their names when it is large)${search ? ", or \`{\"query\": \"what you want to do\", \"namespace\": name}\` to search (\`namespace\` optional)" : ""}; no items lists every callable tool. Ask for everything you need in one call; "…" marks text cut short.`,
-	"  - `await harness.tool(name, args: dict | None = None)`: call a tool with its parameters as `args`; returns a dict for tools with an output schema, otherwise text, and raises `harness.ToolError` on failure",
-	"  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(harness.tool(a, x), harness.tool(b, y))`.",
+	"  - `await harness.tools.<name>(param=value, ...)`: call a tool with its parameters as keywords, or as one dict with all of them; use `harness.tools[\"<name>\"](...)` when the name is not an identifier. Returns a dict for tools with an output schema, otherwise text, and raises `harness.ToolError` on failure",
+	"  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(harness.tools.a(x=1), harness.tools.b(y=2))`.",
 	"  - Before first using a tool, read its Call contract with `print(await harness.api(name))`; batch every name you need in that call.",
 ].join("\n");
-const API_LIST_INTRO = "Harness tools you can call from Python with `await harness.tool(name, args)`; `await harness.api(name)` shows a tool's Call contract. This list may be incomplete: `await harness.api()` lists every callable tool.";
-const API_COMPACT_INTRO = "Harness tools you can call from Python with `await harness.tool(name, args)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await harness.api()` lists every callable tool.";
+const API_LIST_INTRO = "Harness tools you can call from Python with `await harness.tools.<name>(...)`; `await harness.api(name)` shows a tool's Call contract. This list may be incomplete: `await harness.api()` lists every callable tool.";
+const API_COMPACT_INTRO = "Harness tools you can call from Python with `await harness.tools.<name>(...)`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: `await harness.api()` lists every callable tool.";
 const API_NAMESPACE_HINT = (search: boolean) => "`await harness.api(name)` with a namespace's name shows its tools"
 	+ (search ? "; `await harness.api({\"query\": query, \"namespace\": name})` finds matching ones." : ".");
 /** The discovery calls harnessTools.api replaces in the prompt; they stay callable. */
@@ -425,8 +425,8 @@ const API_CELL = [
 	"print(await harness.api('echo', 'stats', 'archive', 'mcp__docs'))",
 	"for n in ['echo', 'stats', 'archive', 'mcp__docs__echo']:",
 	"    print(json.dumps(await harness.describe(n), sort_keys=True))",
-	"print(await harness.tool('echo'), await harness.tool('stats'), await harness.tool('archive'))",
-	"print(json.dumps(await harness.tool('mcp__docs__echo', {'text': 'hi'}), sort_keys=True))",
+	"print(await harness.tools.echo(), await harness.tools.stats(), await harness.tools.archive())",
+	"print(json.dumps(await harness.tools.mcp__docs__echo(text='hi'), sort_keys=True))",
 ].join("\n");
 
 test("harnessTools.api with harnessTools.compact: the compact listing points at harness.api; contracts and calls match every other configuration", async () => {
@@ -451,9 +451,9 @@ test("harnessTools.api with harnessTools.compact: the compact listing points at 
 	const baseline = await run({ compact: false, api: false });
 	const runs = [await run({ compact: true, api: false }), await run({ compact: false, api: true }), await run({ compact: true, api: true })];
 	for (const { result } of runs) expect(result).toBe(baseline.result);
-	expect(baseline.result).toContain("async def mcp__docs__echo(text: str) -> {\"content\": list[McpContent]");
+	expect(baseline.result).toContain("async def harness.tools.docs.echo(text: str) -> {\"content\": list[McpContent]");
 	expect(baseline.result.match(/^McpContent = \{/gm)).toHaveLength(1);
-	expect(baseline.result).toContain("async def archive() -> str:");
+	expect(baseline.result).toContain("async def harness.tools.archive() -> str:");
 	expect(baseline.result).toContain("echo ran stats ran archive ran");
 
 	const { seen: [before, after], base } = runs[2]!;
@@ -489,8 +489,8 @@ test.each([true, false])("harnessTools.api with harnessTools.compact: an omitted
 		search
 			? "found = await harness.api({'query': 'deferred tool', 'namespace': 'server_59'})"
 			: "found = await harness.api('server_59')",
-		"print('async def server_59_a() -> str:' in found, 'async def server_59_b() -> str:' in found)",
-		"print(await harness.tool('server_59_b'), await harness.tool('plain_299'))",
+		"print('async def harness.tools.server_59.a() -> str:' in found, 'async def harness.tools.server_59.b() -> str:' in found)",
+		"print(await harness.tools.server_59_b(), await harness.tools.plain_299())",
 	].join("\n");
 	const [description] = await descriptionsSeen(h, cell);
 	const section = description!.slice(description!.indexOf(API_COMPACT_INTRO));

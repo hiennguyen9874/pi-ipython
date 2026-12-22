@@ -70,8 +70,8 @@ export function listPiTools(
 	const shown = selectEntries(ordered, PI_TOOL_LIST_BUDGET);
 	const sections = [
 		options.api
-			? "Harness tools you can call from Python with `await harness.tool(name, args)`; `await harness.api(name)` shows a tool's Call contract. This list may be incomplete: `await harness.api()` lists every callable tool."
-			: "Harness tools you can call from Python with `await harness.tool(name, args)`; `await harness.describe(name)` shows a tool's parameters. This list may be incomplete: `await harness.tools()` lists every callable tool.",
+			? "Harness tools you can call from Python with `await harness.tools.<name>(...)`; `await harness.api(name)` shows a tool's Call contract. This list may be incomplete: `await harness.api()` lists every callable tool."
+			: "Harness tools you can call from Python with `await harness.tools.<name>(...)`; `await harness.describe(name)` shows a tool's parameters. This list may be incomplete: `await harness.tools()` lists every callable tool.",
 	];
 	for (const { namespace, entries } of ordered) {
 		const visible = entries.filter((entry) => shown.has(entry.name));
@@ -127,7 +127,7 @@ function listPiToolsCompactly(
 		: "List a namespace's tools with `[t for t in await harness.tools() if t[\"namespace\"] == name]`"
 			+ (search ? "; find matching ones with `await harness.search(query, namespace=name)`." : ".");
 	const intro = [
-		`Harness tools you can call from Python with \`await harness.tool(name, args)\`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: \`await ${api ? "harness.api()" : "harness.tools()"}\` lists every callable tool.`,
+		`Harness tools you can call from Python with \`await harness.tools.<name>(...)\`, listed compactly: tools without a namespace by name, then one line per namespace with its tool count. This list may be incomplete: \`await ${api ? "harness.api()" : "harness.tools()"}\` lists every callable tool.`,
 		...(namespaces.size > 0 ? [lookup] : []),
 	].join(" ");
 	const namespaceLines = [...namespaces.values()]

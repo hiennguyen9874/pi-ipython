@@ -46,14 +46,16 @@ const PI_TOOLS_HEAD = [
 
 const PI_SEARCH_LINE = "  - `await harness.search(query: str, limit: int = 8, namespace: str | None = None)`: the callable tools that best match `query` (words or a tool name), best first, as entries like `harness.tools()`; `namespace` searches only that namespace's tools";
 
-const PI_TOOLS_CALLS = [
+const PI_DESCRIBE_LINES = [
 	"  - `await harness.describe(name)`: a tool's full `description`, `parameters` JSON schema, usage `guidelines`, and `returns` (output schema, or `\"str\"`)",
 	"  - `await harness.describe_namespace(name)`: a namespace's (for example an MCP server's) `description` and `instructions`",
-	"  - `await harness.tool(name, args: dict | None = None)`: call a tool; returns a dict for tools with an output schema, otherwise text, and raises `harness.ToolError` on failure",
 ];
 
+/** In both prompt modes (ADR 0012): how to call a tool, whichever lookup is taught. */
+const PI_CALL_LINE = "  - `await harness.tools.<name>(param=value, ...)`: call a tool with its parameters as keywords, or as one dict with all of them; use `harness.tools[\"<name>\"](...)` when the name is not an identifier. Returns a dict for tools with an output schema, otherwise text, and raises `harness.ToolError` on failure";
+
 /** With parallelWorkPrompt on. */
-const PI_CONCURRENCY_LINE = "  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(harness.tool(a, x), harness.tool(b, y))`.";
+const PI_CONCURRENCY_LINE = "  - Fan out calls that touch separate files and state: `import asyncio; await asyncio.gather(harness.tools.a(x=1), harness.tools.b(y=2))`.";
 
 /** Batched read-only discovery (#136), with or without parallelWorkPrompt: the baseline the #132 eval compares `harness.api` to. */
 const PI_DESCRIBE_FIRST_LINE = "  - Before first using a tool, call `await harness.describe(name)` to read its schema, guidelines, and returns; for several tools, `import asyncio; ds = await asyncio.gather(*(harness.describe(n) for n in names))`.";
@@ -62,7 +64,6 @@ const PI_DESCRIBE_FIRST_LINE = "  - Before first using a tool, call `await harne
 const PI_API_LINE_START = "  - `print(await harness.api(*items))`: Call contracts as Python stubs. An item is a tool name (its whole contract), a namespace such as an MCP server (its tools' signatures, or only their names when it is large)";
 const PI_API_QUERY = ", or `{\"query\": \"what you want to do\", \"namespace\": name}` to search (`namespace` optional)";
 const PI_API_LINE_END = "; no items lists every callable tool. Ask for everything you need in one call; \"…\" marks text cut short.";
-const PI_API_TOOL_LINE = "  - `await harness.tool(name, args: dict | None = None)`: call a tool with its parameters as `args`; returns a dict for tools with an output schema, otherwise text, and raises `harness.ToolError` on failure";
 const PI_API_FIRST_LINE = "  - Before first using a tool, read its Call contract with `print(await harness.api(name))`; batch every name you need in that call.";
 
 const ENVIRONMENT_LINE = "- Run each project in its own environment (`uv run`, `.venv/bin/python`, or its documented commands); Kernel packages serve Cells only.";
@@ -179,7 +180,7 @@ export function piToolsSection(search: boolean, parallelWorkPrompt = true, api =
 		return [
 			PI_TOOLS_HEAD[0],
 			`${PI_API_LINE_START}${search ? PI_API_QUERY : ""}${PI_API_LINE_END}`,
-			PI_API_TOOL_LINE,
+			PI_CALL_LINE,
 			...(parallelWorkPrompt ? [PI_CONCURRENCY_LINE] : []),
 			PI_API_FIRST_LINE,
 		].join("\n");
@@ -187,7 +188,8 @@ export function piToolsSection(search: boolean, parallelWorkPrompt = true, api =
 	return [
 		...PI_TOOLS_HEAD,
 		...(search ? [PI_SEARCH_LINE] : []),
-		...PI_TOOLS_CALLS,
+		...PI_DESCRIBE_LINES,
+		PI_CALL_LINE,
 		...(parallelWorkPrompt ? [PI_CONCURRENCY_LINE] : []),
 		PI_DESCRIBE_FIRST_LINE,
 	].join("\n");

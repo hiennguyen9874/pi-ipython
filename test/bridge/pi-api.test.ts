@@ -10,7 +10,7 @@ afterEach(async () => {
 });
 
 const STATS = [
-	'async def stats() -> {"count": float, "names": list[str]}:',
+	'async def harness.tools.stats() -> {"count": float, "names": list[str]}:',
 	'    """Count items.',
 	"",
 	"    Guidelines:",
@@ -19,7 +19,7 @@ const STATS = [
 ].join("\n");
 const DOCS_HEADER = "# mcp__docs: Docs server.\n# Pass slugs, not titles.";
 const LOOKUP = [
-	"async def mcp__docs__lookup(slug: str) -> str:",
+	"async def harness.tools.docs.lookup(slug: str) -> str:",
 	'    """Look up a doc page.',
 	"    Pass the page slug; returns markdown.",
 	"",
@@ -38,7 +38,7 @@ test("harness.api() answers tool names, namespaces, searches, and loose spelling
 		API_CALL_LINE,
 		STATS,
 		`${DOCS_HEADER}\n${LOOKUP}`,
-		'# best matches for "screenshot"\nasync def snapshot() -> str:\n    """Take screenshots."""',
+		'# best matches for "screenshot"\nasync def harness.tools.snapshot() -> str:\n    """Take screenshots."""',
 		// The namespace header is shown once per answer.
 		LOOKUP,
 		'# no namespace or tool named "nothing_matches_zzz", and nothing matches it',
@@ -51,7 +51,7 @@ test("harness.api() answers tool names, namespaces, searches, and loose spelling
 		"mcp__docs__lookup",
 	].join("\n"));
 	// A Cell's last expression shows the text itself, not its repr.
-	expect(resultText(shown!)).toBe(`${API_CALL_LINE}\n\nasync def echo(text: str) -> str:\n    """Echo text back."""`);
+	expect(resultText(shown!)).toBe(`${API_CALL_LINE}\n\nasync def harness.tools.echo(text: str) -> str:\n    """Echo text back."""`);
 });
 
 /** A tool whose schemas use most JSON-schema constructs, and one with keys that are not Python identifiers. */
@@ -116,7 +116,7 @@ test("harness.api() derives Python stubs from JSON schemas: required first, defa
 	h = await createHarness({ extensions: [schemas] });
 	const [full, hit] = await h.runCells("print(await harness.api('find-pages', 'weird'))", "print(await harness.api({'query': 'pages titles', 'limit': 1}))");
 	const signature = (returns: string) => [
-		'async def find_pages(query: str, limit: int = 10, mode: Literal["fast", "exact"] | None = ..., tags: list[str] = ...,',
+		'async def harness.tools.find_pages(query: str, limit: int = 10, mode: Literal["fast", "exact"] | None = ..., tags: list[str] = ...,',
 		' range: {"from": int, "to": int = ...} = ..., node: {"child": Any = ...} = ..., either: str | float = ...,',
 		' meta: dict[str, bool] = ..., odd: Any = ..., both: {"a": str, "b": bool = False} = ..., flag: Literal[True] = ...,',
 		` pair: list = ...) -> ${returns}:`,
@@ -124,7 +124,6 @@ test("harness.api() derives Python stubs from JSON schemas: required first, defa
 	expect(resultText(full!)).toBe([
 		API_CALL_LINE,
 		[
-			'# harness.tool name: "find-pages"',
 			signature('{"pages": list[{"slug": str = ..., "deep": {"deeper": {"x": str = ...} = ...} = ...}]}'),
 			'    """Find pages. Matches titles first.',
 			"    Second line.",
@@ -140,14 +139,13 @@ test("harness.api() derives Python stubs from JSON schemas: required first, defa
 			"    - Narrow with range.",
 			'    """',
 		].join("\n"),
-		'async def weird(args: {"my-key": str, "class": int = ...}) -> str:\n    """Weird keys."""',
+		'async def harness.tools.weird(args: {"my-key": str, "class": int = ...}, /) -> str:\n    """Weird keys."""',
 	].join("\n\n"));
 	// A search hit outlines the return type two levels deep and leaves guidelines to the whole Call contract.
 	expect(resultText(hit!)).toBe([
 		API_CALL_LINE,
 		[
 			'# best matches for "pages titles"',
-			'# harness.tool name: "find-pages"',
 			signature('{"pages": list[{"slug": str = ..., "deep": {…} = ...}]}'),
 			'    """Find pages. Matches titles first.',
 			"    Second line.",
@@ -188,16 +186,16 @@ test("harness.api() stubs keep required arguments from allOf, anyOf, and require
 	);
 	expect(resultText(full!)).toBe([
 		API_CALL_LINE,
-		'async def folders(folder: str, depth: int = 1) -> str:\n    """Composed arguments.\n\n    folder: Folder path\n    """',
-		'async def either_id(args: {"id": str, "slug": str = ...} | {"slug": str, "id": str = ...}) -> str:\n    """Composed arguments."""',
-		'async def bare(token: str, **kwargs: str) -> str:\n    """Composed arguments."""',
-		'async def guessless(args: Any) -> str:\n    """Composed arguments."""',
+		'async def harness.tools.folders(folder: str, depth: int = 1) -> str:\n    """Composed arguments.\n\n    folder: Folder path\n    """',
+		'async def harness.tools.either_id(args: {"id": str, "slug": str = ...} | {"slug": str, "id": str = ...}, /) -> str:\n    """Composed arguments."""',
+		'async def harness.tools.bare(token: str, **kwargs: str) -> str:\n    """Composed arguments."""',
+		'async def harness.tools.guessless(args: Any, /) -> str:\n    """Composed arguments."""',
 	].join("\n\n"));
 	// Past the first two hits, one line each with the same arguments.
 	const briefs = resultText(hits!).split("\n").filter(Boolean);
 	expect(briefs).toHaveLength(2);
 	for (const line of briefs) {
-		expect(["folders(folder, depth=...)", "either_id(args)", "bare(token)", "guessless(args)"].map((call) => `${call}  # Composed arguments.`)).toContain(line);
+		expect(["folders(folder, depth=...)", "either_id(args, /)", "bare(token)", "guessless(args, /)"].map((call) => `${call}  # Composed arguments.`)).toContain(line);
 	}
 });
 
@@ -231,12 +229,12 @@ test("harness.api() collapses a namespace to first sentences, then to names past
 		"# medium: medium server.",
 		"# Use ids.",
 		"# Never names.",
-		"async def medium__t000(id: str) -> str:",
+		"async def harness.tools.medium.t000(id: str) -> str:",
 		'    """Tool 0 of medium handles invoices. …"""',
 		"",
-		"async def medium__t001(id: str) -> str:",
+		"async def harness.tools.medium.t001(id: str) -> str:",
 	].join("\n"))).toBe(true);
-	expect(mediumText.match(/^async def medium__t\d+/gm)).toHaveLength(30);
+	expect(mediumText.match(/^async def harness\.tools\.medium\.t\d+/gm)).toHaveLength(30);
 	expect(mediumText.length).toBeLessThanOrEqual(API_CALL_LINE.length + 2 + API_NAMESPACE_BUDGET);
 
 	const names = Array.from({ length: 120 }, (_, i) => `big__t${String(i).padStart(3, "0")}`);
@@ -249,7 +247,7 @@ test("harness.api() collapses a namespace to first sentences, then to names past
 	const lines = resultText(search!).split("\n");
 	expect(lines[2]).toBe('# best matches for "invoices" in big');
 	expect(lines[3]).toBe("# big: big server.");
-	expect(lines.filter((line) => line.startsWith("async def big__t"))).toHaveLength(2);
+	expect(lines.filter((line) => line.startsWith("async def harness.tools.big.t"))).toHaveLength(2);
 	expect(lines.at(-2)).toMatch(/^big__t\d{3}\(id\)  # Tool \d+ of big handles invoices\.$/);
 	expect(lines.at(-1)).toBe('# whole Call contracts: harness.api("<name>", ...)');
 
@@ -293,7 +291,7 @@ test("harness.api() with no items lists every namespace, without its tools' name
 		"print('\\n'.join(index.splitlines()[:4]))",
 		"print(index.splitlines()[-1])",
 		"ns = await harness.api('ns29')",
-		"print(all(f'ns29__a_fairly_long_tool_name_number_{i:03}' in ns for i in range(40)), 'Cut at' in ns)",
+		"print(all(f'ns29.a_fairly_long_tool_name_number_{i:03}' in ns for i in range(40)), 'Cut at' in ns)",
 	].join("\n"));
 	expect(resultText(r!)).toBe([
 		"True False False",
@@ -339,7 +337,7 @@ test("with harnessTools.search false, harness.api() still answers names, namespa
 	].join("\n\n"));
 });
 
-test("harness.api() accepts the loose spellings harness.tool accepts, without needing search", async () => {
+test("harness.api() accepts the loose spellings a call accepts, without needing search", async () => {
 	h = await createHarness({ setup: (dirs) => writeConfigs(dirs, { harnessTools: { search: false } }), extensions });
 	const [r] = await h.runCells("for n in ['Docs_Lookup', 'DocsLookup', 'MCP__Docs__Lookup']:\n    print(await harness.api(n))");
 	expect(resultText(r!)).toBe(Array(3).fill(`${API_CALL_LINE}\n\n${DOCS_HEADER}\n${LOOKUP}`).join("\n"));

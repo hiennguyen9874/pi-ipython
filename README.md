@@ -18,7 +18,7 @@ Read this section before you install the extension.
 
 - A Cell runs as your user account. It can read, change, and delete your files. It can also start programs and use the network.
 - pi's permission checks see the `ipython` call. They don't see the file writes or shell commands inside the Cell.
-- A Bridged call, `await harness.tool(...)`, is the exception. pi runs validation, hooks, and permission checks on it like on any tool call.
+- A Bridged call, `await harness.tools.<name>(...)`, is the exception. pi runs validation, hooks, and permission checks on it like on any tool call.
 - The Kernel gets pi's environment variables, including API keys and tokens. If a Cell prints `os.environ`, the values go into the model's context.
 - `/tree` moves the conversation but never restores files. Use git to undo file changes. Give each concurrent session its own worktree.
 
@@ -93,16 +93,20 @@ await harness.tools()                              # list callable tools
 await harness.search("screenshot", limit=8)        # find tools by keyword
 await harness.describe("tool_name")                # parameters and docs for one tool
 await harness.describe_namespace("mcp__docs")      # docs for a namespace, such as an MCP server
-await harness.tool("tool_name", {"arg": "value"})  # call a tool
+await harness.tools.tool_name(arg="value")         # call a tool
+await harness.tools.docs.lookup(slug="intro")      # call an MCP server's tool, here mcp__docs__lookup
+await harness.tools["my-tool"]({"my-arg": 1})      # names that are not Python identifiers
 print(await harness.api("tool_name", "mcp__docs", {"query": "screenshot"}))  # Call contracts as Python stubs
 ```
 
-- `harness.tool` returns a dict when the tool declares an output schema, as every MCP tool does. Other tools return text.
+- Pass arguments as keywords, or as one dict with all of them. Leave out optional parameters you don't set.
+- A tool's full name always works. A tool in a namespace also works through the namespace's name or alias. Case and punctuation don't matter when only one tool fits. If several fit, the call fails and lists them.
+- A call returns a dict when the tool declares an output schema, as every MCP tool does. Other tools return text.
 - A failed call raises `harness.ToolError`. For a tool with an output schema, `e.result` holds the structured error result.
 - The `ipython` description lists `direct` and `codemode` tools, up to about 3000 tokens. `harness.tools()` and `harness.search()` also find `deferred` tools. Nothing can call `hidden` tools.
 - With `harnessTools.compact` on, the description instead names tools without a namespace and gives one line per namespace, `deferred` ones included. It says the list may be incomplete and points at `harness.tools()` (filtered by `namespace`) to list a namespace's tools, and at `harness.search(query, namespace=...)` for matches when search is on.
-- `harness.api(*items)` answers several lookups in one call with printable text. A tool name gives the tool's whole Call contract as a Python stub: `async def name(param: type, opt: type = ...) -> returns` and a docstring with its description, parameter notes, guidelines, and return notes. A namespace name gives its tools' stubs, first sentences only past about 6000 characters, then only their names. `{"query": ..., "namespace": ...}` searches. A search inside a namespace small enough to show whole shows it whole, saying so, unless the search gives a `limit`. With no items it lists every callable tool by name, or, when the names do not fit, every namespace with its tool count. Names may be loosely spelled (`docs.lookup`). An answer is cut at 20000 characters: a leading line says so and points at `harness.tools()`, and the text ends with `…`.
-- With `harnessTools.api` on, the description teaches `harness.api` and `harness.tool` instead of `harness.tools`, `harness.search`, `harness.describe` and `harness.describe_namespace`, and the tool listing (full or compact) points at `harness.api`. The other calls keep working.
+- `harness.api(*items)` answers several lookups in one call with printable text. A tool name gives the tool's whole Call contract as a Python stub: `async def harness.tools.<name>(param: type, opt: type = ...) -> returns`, with the path to call, and a docstring with its description, parameter notes, guidelines, and return notes. A namespace name gives its tools' stubs, first sentences only past about 6000 characters, then only their names. `{"query": ..., "namespace": ...}` searches. A search inside a namespace small enough to show whole shows it whole, saying so, unless the search gives a `limit`. With no items it lists every callable tool by name, or, when the names do not fit, every namespace with its tool count. Names may be loosely spelled (`docs.lookup`). An answer is cut at 20000 characters: a leading line says so and points at `harness.tools()`, and the text ends with `…`.
+- With `harnessTools.api` on, the description teaches `harness.api` instead of `harness.tools`, `harness.search`, `harness.describe` and `harness.describe_namespace`, and the tool listing (full or compact) points at `harness.api`. The other calls keep working.
 
 ### MCP
 
@@ -112,7 +116,7 @@ Load pi's built-in MCP extension next to pi-ipython. With `--no-extensions`, loa
 pi --no-extensions -e npm:pi-ipython -e builtin:mcp
 ```
 
-- To read MCP resources, call the `list_mcp_resources` and `read_mcp_resource` tools with `harness.tool`.
+- To read MCP resources, call `harness.tools.list_mcp_resources()` and `harness.tools.read_mcp_resource(server=..., uri=...)`.
 - For connection problems, run `pi mcp list`.
 - pi reads a project's `.pi/mcp.json` only in trusted projects.
 
@@ -156,7 +160,17 @@ The model reads the full rules with `help(harness.context)`. [ADR 0009](docs/adr
 
 ## Upgrade from 0.7
 
-0.8.0 renames the `pi` object in the Kernel to `harness`, with the same members, and the `piTools` config key to `harnessTools`. There is no alias. Update skills, prompts, and config files that use the old names: `pi.tool(...)` raises `NameError`, and pi-ipython ignores `piTools` with an unknown-key warning.
+0.8.0 renames the `pi` object in the Kernel to `harness`, and the `piTools` config key to `harnessTools`. There is no alias. Update skills, prompts, and config files that use the old names: `pi.*` raises `NameError`, and pi-ipython ignores `piTools` with an unknown-key warning.
+
+Tools are now called by path. `pi.tool(name, args)` has no `harness.tool` counterpart:
+
+| 0.7 | 0.8 |
+| --- | --- |
+| `await pi.tool("echo", {"text": "hi"})` | `await harness.tools.echo(text="hi")` |
+| `await pi.tool("mcp__docs__lookup", {"slug": "intro"})` | `await harness.tools.docs.lookup(slug="intro")` or `await harness.tools.mcp__docs__lookup(slug="intro")` |
+| `await pi.tool(name, args)` | `await harness.tools[name](args)` |
+
+`harness.tools()` still lists the tools.
 
 ## Configuration
 

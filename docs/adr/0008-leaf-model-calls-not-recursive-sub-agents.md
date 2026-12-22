@@ -5,7 +5,7 @@ The PRD rules out Prime's `rlm.spawn` (recursive sub-agents), yet the research b
 ## Considered Options
 
 - **Recursive sub-agents (`rlm.spawn`)**: each child gets tools and a REPL. Rejected: depth > 1 helped clearly only on OOLONG-Pairs in the reported results, and cost and latency have a long tail.
-- **Only `harness.tool("subagent", …)`**: works today when a subagent extension is loaded. Rejected as the only path: it depends on another extension, runs a full agent per call, and has no shared concurrency cap or budget.
+- **Only `harness.tools.subagent(…)`**: works today when a subagent extension is loaded. Rejected as the only path: it depends on another extension, runs a full agent per call, and has no shared concurrency cap or budget.
 - **No model access from Cells**: keeps the scope smallest, but leaves out the one RLM idea with the strongest reported effect.
 
 ## Consequences

@@ -1,14 +1,14 @@
 // Host side of Bridged calls: which Harness tools a Cell may call, and how a call's outcome reaches Python
-// (`src/bridge/harness.py` sends the `harness.tool`, `harness.tools`, `harness.search`, `harness.describe`, `harness.describe_namespace`, and
+// (`src/bridge/harness.py` sends the `harness.call`, `harness.tools`, `harness.search`, `harness.describe`, `harness.describe_namespace`, and
 // `harness.api` host requests answered here).
 
 import type { ExtensionToolContext, ToolInfo } from "@earendil-works/pi-coding-agent";
 import { HostRequestError } from "../kernel/client.ts";
 import { answerApi } from "./pi-api.ts";
 import { rankTools } from "./tool-search.ts";
-import { looselyNamed, looseToolKey } from "./tool-names.ts";
+import { looseToolKey, matchTools } from "./tool-names.ts";
 
-export const PI_TOOL_REQUEST = "harness.tool";
+export const PI_TOOL_REQUEST = "harness.call";
 export const PI_TOOLS_REQUEST = "harness.tools";
 export const PI_SEARCH_REQUEST = "harness.search";
 export const PI_DESCRIBE_REQUEST = "harness.describe";
@@ -104,18 +104,16 @@ export async function answerHostRequest(
 const MAX_CANDIDATES = 5;
 
 /**
- * The callable tool `name` means: the exact name first, else the one tool whose loose spelling (`looseToolKey`) fits. Only callable
- * tools are searched, so an excluded tool never matches and gets the plain "not found" text of pi's unknown tool.
- * Several loose matches run nothing: the error lists them. No match but close spellings gives a "did you mean" hint.
+ * The callable tool a name or dotted path means (`matchTools`). Only callable tools are searched, so an excluded tool
+ * never matches and gets the plain "not found" text of pi's unknown tool. Several matches run nothing: the error lists
+ * them. No match but close spellings gives a "did you mean" hint.
  */
 function resolveTool(callable: readonly ToolInfo[], name: string, api: boolean): ToolInfo {
-	const exact = callable.find((candidate) => candidate.name === name);
-	if (exact) return exact;
-	const loose = looselyNamed(callable, name);
-	if (loose.length === 1) return loose[0]!;
-	if (loose.length > 1) {
-		const names = loose.map((tool) => tool.name);
-		throw new Error(`Tool ${name} matches several tools: ${quoteNames(names)}; call one by its exact name. ${contractHint(names, api)}`);
+	const matches = matchTools(callable, name);
+	if (matches.length === 1) return matches[0]!;
+	if (matches.length > 1) {
+		const names = matches.map((tool) => tool.name);
+		throw new Error(`Tool ${name} matches several tools: ${quoteNames(names)}; use one's exact name, as in \`harness.tools[${JSON.stringify(names[0])}](...)\`. ${contractHint(names, api)}`);
 	}
 	const wanted = looseToolKey(name);
 	const close = wanted === ""

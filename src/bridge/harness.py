@@ -1,6 +1,9 @@
 """The harness, from Python: Harness tools (Bridged calls), Model calls, and your context.
 
-The functions defined here are async: ``await harness.tool(...)``. The other Kernel builtins (``bash``, ``emit``, and
+Call a Harness tool by its path: ``await harness.tools.<name>(param=value)``. ``print(await harness.api())`` lists the
+tools and ``print(await harness.api("<name>"))`` shows one's Call contract.
+
+The functions defined here are async. The other Kernel builtins (``bash``, ``emit``, and
 ``edit`` and ``outline`` when available) are also attributes, such as ``harness.edit``, so they stay reachable
 after a Cell reuses their names.
 """
@@ -14,6 +17,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import keyword
 import os
 import sys
 from typing import Any
@@ -22,7 +26,7 @@ from rlm import repl as _repl
 
 __all__ = [
     "ApiText", "ContextError", "ModelCallError", "ToolError", "api", "ask", "classify", "context", "describe",
-    "describe_namespace", "search", "tool", "tools",
+    "describe_namespace", "search", "tools",
 ]
 
 
@@ -151,31 +155,116 @@ async def _model_call(data: dict[str, Any]) -> Any:
     raise ModelCallError(str(reply.get("error") or "Model call failed"))
 
 
-async def tool(name: str, args: dict[str, Any] | None = None) -> Any:
-    """Call the Harness tool ``name`` with ``args``.
+def _shown(path: tuple[str, ...]) -> str:
+    """``path`` as the model writes it: attributes, and a subscript for a part that cannot be one."""
+    return "harness.tools" + "".join(
+        f".{part}" if part.isidentifier() and not keyword.iskeyword(part) and not part.startswith("__")
+        else f"[{json.dumps(part, ensure_ascii=False)}]"
+        for part in path
+    )
 
-    Returns structuredContent when the tool declares an output schema and supplies it,
-    otherwise its text content as one str. Raises ToolError when the call fails; its
-    ``result`` is the error result's structuredContent dict when the tool declares an
-    output schema and supplies one, otherwise None.
 
-    ``name`` may be written loosely (``"github.get_me"`` for ``"mcp__github__get_me"``) when exactly one
-    tool fits; the call then runs under the tool's real name.
-    """
+def _step(path: tuple[str, ...], name: str) -> _ToolPath:
+    # Python and libraries probe objects for dunder attributes; answering would make every probe look supported.
+    if name.startswith("__") and name.endswith("__"):
+        raise AttributeError(f"{_shown(path)} has no attribute {name!r}; for a tool of that name, use {_shown((*path, name))}")
+    return _ToolPath((*path, name))
+
+
+def _item(path: tuple[str, ...], name: Any) -> _ToolPath:
     if not isinstance(name, str) or not name:
-        raise TypeError("name must be a non-empty str")
-    if args is not None and not isinstance(args, dict):
-        raise TypeError(f"args must be a dict or None, got {type(args).__name__}")
-    return await _request({"type": "harness.tool", "name": name, "args": args or {}})
+        raise TypeError(
+            f"{_shown(path)}[...] takes a tool name (a non-empty str), got {name!r}; `await harness.tools()` lists the tools"
+        )
+    return _ToolPath((*path, name))
 
 
-async def tools() -> list[dict[str, Any]]:
-    """List the Harness tools a Cell can call, read live from the session.
+# These two classes have only dunder methods: any other attribute would hide a tool or namespace of that name.
+class _ToolPath:
+    """A Harness tool, or a namespace of tools, named by its path; nothing is looked up until the call is awaited.
 
-    Each entry is ``{"name", "description", "namespace"}``: the first line of the
-    description, and the namespace name or None.
+    Call it with the tool's parameters as keywords, or with one dict holding all the arguments:
+    ``await harness.tools.<name>(param=value)`` or ``await harness.tools.<name>({"param": value})``. Leave out optional
+    parameters you do not set. ``print(await harness.api("<name>"))`` shows a tool's Call contract, and
+    ``print(await harness.api())`` lists the tools.
+
+    Returns structuredContent when the tool declares an output schema and supplies it, otherwise its text content as
+    one str. Raises harness.ToolError when the call fails.
     """
-    return await _request({"type": "harness.tools"})
+
+    __slots__ = ("__path",)
+
+    def __init__(self, path: tuple[str, ...]) -> None:
+        self.__path = path
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        # A copy made the default way reads the path before setting it, which ends in __getattr__.
+        return _ToolPath, (self.__path,)
+
+    def __getattr__(self, name: str) -> _ToolPath:
+        return _step(self.__path, name)
+
+    def __getitem__(self, name: str) -> _ToolPath:
+        return _item(self.__path, name)
+
+    def __repr__(self) -> str:
+        return f'<{_shown(self.__path)}: not called; await harness.api("<name>") shows a tool\'s Call contract>'
+
+    # Positional-only and variadic, so a parameter of any name, `self` included, can be a keyword.
+    async def __call__(self, /, *args: Any, **kwargs: Any) -> Any:
+        shown = _shown(self.__path)
+        if args and (kwargs or len(args) > 1 or not isinstance(args[0], dict)):
+            raise TypeError(
+                f"{shown} takes its parameters as keywords, `await {shown}(param=value)`, "
+                f'or as one dict with all the arguments, `await {shown}({{"param": value}})`'
+            )
+        arguments = args[0] if args else kwargs
+        unset = [str(name) for name, value in arguments.items() if value is ...]
+        if unset:
+            raise TypeError(
+                f"{shown} got `...` for {', '.join(unset)}: in a stub it marks an optional parameter; leave the parameter out"
+            )
+        return await _request({"type": "harness.call", "name": ".".join(self.__path), "args": arguments})
+
+
+class _Tools:
+    """The Harness tools a Cell can call. ``await harness.tools.<name>(param=value)`` calls one.
+
+    ``await harness.tools()`` lists them, read live from the session, as dicts ``{"name", "description", "namespace"}``:
+    the first line of the description, and the namespace name or None. ``print(await harness.api("<name>"))`` shows a
+    tool's Call contract, and ``print(await harness.api())`` names every tool.
+
+    - Arguments are keywords, or one dict holding them all, as in ``await harness.tools.<name>({"param": value})``.
+    - A tool in a namespace can also be called through it: ``harness.tools.github.get_me`` for ``mcp__github__get_me``.
+    - ``harness.tools["<name>"](...)`` takes names that are not identifiers or are computed.
+    - A name may be written loosely when exactly one tool fits; the call runs under the tool's real name.
+
+    A call returns structuredContent when the tool declares an output schema and supplies it, otherwise its text content
+    as one str. It raises ToolError when it fails; its ``result`` is the error result's structuredContent dict when the
+    tool declares an output schema and supplies one, otherwise None.
+    """
+
+    __slots__ = ()
+
+    def __getattr__(self, name: str) -> _ToolPath:
+        return _step((), name)
+
+    def __getitem__(self, name: str) -> _ToolPath:
+        return _item((), name)
+
+    def __repr__(self) -> str:
+        # Starts with the lookup: `help(harness)` cuts it to one line.
+        return "<harness.tools: await harness.api() lists them; await harness.tools.<name>(param=value) calls one>"
+
+    async def __call__(self, /, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        if args or kwargs:
+            raise TypeError(
+                "harness.tools() takes no arguments and lists the tools; call one with `await harness.tools.<name>(param=value)`"
+            )
+        return await _request({"type": "harness.tools"})
+
+
+tools = _Tools()
 
 
 async def search(query: str, limit: int = 8, namespace: str | None = None) -> list[dict[str, Any]]:
@@ -203,7 +292,7 @@ async def describe(name: str) -> dict[str, Any]:
 
     ``description`` is the full text, ``parameters`` the arguments' JSON schema, ``guidelines``
     the tool's prompt guidelines (a list of str), and ``returns`` its output schema, or ``"str"``
-    when it has none. ``name`` may be written loosely, as for ``tool()``; ``"name"`` is the real one.
+    when it has none. ``name`` may be written loosely, as in a call; ``"name"`` is the real one.
     Raises ToolError when ``name`` is not a tool a Cell can call.
     """
     if not isinstance(name, str) or not name:
@@ -247,8 +336,9 @@ async def api(*items: Any) -> ApiText:
     searched for. With no items, every callable tool by name, grouped by namespace. Answers follow the order of
     ``items`` (a list or tuple item counts as its elements). Text cut short ends with "…".
 
-    A stub reads ``async def name(param: type, opt: type = ...) -> returns``; ``= ...`` marks an optional parameter
-    without a default. Call the tool with ``await harness.tool(name, {"param": value})``.
+    A stub reads ``async def harness.tools.<name>(param: type, opt: type = ...) -> returns``: the path to call, as in
+    ``await harness.tools.<name>(param=value)``. ``= ...`` marks an optional parameter without a default; leave it out if
+    unset. A tool shown with ``args, /`` takes its arguments as one dict.
     """
     flat: list[Any] = []
     for item in items:

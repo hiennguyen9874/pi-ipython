@@ -12,6 +12,9 @@ afterEach(async () => {
 	h = undefined;
 });
 
+/** The call form 0.8.0 removed (ADR 0012); `harness.tools` is not one. */
+const REMOVED_CALL = /harness\.tool\b/;
+
 /** "pi" as a name (ADR 0011), with its line; not inside a path or a file name such as `pi-ipython.json`. */
 const named = (text: string) => text.split("\n").filter((line) => /(?<![\w/@-])pi(?![\w-])(?!\/)/i.test(line));
 
@@ -44,13 +47,14 @@ test.each([
 	const section = /^<ipython>\n[\s\S]*?^<\/ipython>$/m.exec(system)?.[0];
 	expect(section).toContain("<bash-done");
 	expect(named(section!)).toEqual([]);
-	for (const part of ["harness.ask", "harness.classify", "harness.tool", "harness.context.collapse"]) expect(description).toContain(part);
+	for (const part of ["harness.ask", "harness.classify", "harness.tools.<name>(", "harness.context.collapse"]) expect(description).toContain(part);
 	expect(named(description)).toEqual([]);
+	expect(system + description).not.toMatch(REMOVED_CALL);
 });
 
 const HELP = `import pydoc
 text = "\\n".join(pydoc.render_doc(x, renderer=pydoc.plaintext) for x in (
-    harness, harness.context, *(getattr(harness, n) for n in harness.__all__), *(getattr(type(harness.context), n) for n in ("usage", "collapse", "original", "list")),
+    harness, harness.context, harness.tools.echo, *(getattr(harness, n) for n in harness.__all__), *(getattr(type(harness.context), n) for n in ("usage", "collapse", "original", "list")),
     bash, edit, emit))
 print(text)`;
 
@@ -60,8 +64,9 @@ print(await harness.tools(), await harness.describe("echo"), await harness.descr
 
 /** Every call fails; prints each error with its type. */
 const ERRORS = `calls = [
-    lambda: harness.tool("nope"), lambda: harness.tool("ech"), lambda: harness.tool("echo", {}), lambda: harness.tool("echo", 1), lambda: harness.tool(""),
-    lambda: harness.tool("explode"), lambda: harness.describe("nope"), lambda: harness.describe_namespace("nope"), lambda: harness.search("x", namespace="nope"), lambda: harness.search("x"),
+    lambda: harness.tools.nope(), lambda: harness.tools.ech(), lambda: harness.tools.echo({}), lambda: harness.tools.echo(1), lambda: harness.tools[""], lambda: harness.tools.echo(text=...), lambda: harness.tools("echo"), lambda: harness.tools[1],
+    lambda: harness.tools.__len__, lambda: harness.tools.github.__len__, lambda: harness.tools.DocsLookupp(),
+    lambda: harness.tools.explode(), lambda: harness.describe("nope"), lambda: harness.describe_namespace("nope"), lambda: harness.search("x", namespace="nope"), lambda: harness.search("x"),
     lambda: harness.api(1), lambda: harness.api({"nope": 1}), lambda: harness.ask("x"), lambda: harness.ask(""), lambda: harness.classify({}, {}), lambda: harness.classify({}, {"q": {}}),
     lambda: harness.context.usage(), lambda: harness.context.list(), lambda: harness.context.original("c99"), lambda: harness.context.original("x"),
     lambda: harness.context.collapse("c1", "c99", "s"), lambda: harness.context.collapse("c2", "c1", "s"), lambda: harness.context.collapse("c2", "c3", "s"),
@@ -94,12 +99,15 @@ test.each([true, false])("help(), api() output and errors never name pi (feature
 	const [help, api, errors, late, raised] = results.map(resultText);
 	expect(help).toContain("NAME\n    harness");
 	expect(help).not.toContain("Everything here is async");
-	expect(api).toContain("await harness.tool(");
+	expect(api).toContain("await harness.tools.");
 	expect(errors).toContain("harness ToolError");
 	expect(errors!.split("\n").length).toBeGreaterThan(15);
 	expect(late).toContain("only allowed while their originating Cell runs");
 	expect(raised).toContain("harness.ToolError: x");
-	for (const text of [help, api, errors, late, raised]) expect(named(text!)).toEqual([]);
+	for (const text of [help, api, errors, late, raised]) {
+		expect(named(text!)).toEqual([]);
+		expect(text).not.toMatch(REMOVED_CALL);
+	}
 });
 
 test("notices never name pi", async () => {

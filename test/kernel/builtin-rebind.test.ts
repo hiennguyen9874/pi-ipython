@@ -18,7 +18,7 @@ const DELETED = '<builtin-rebind name="harness">This Cell deleted `harness`; it 
 
 test("harness is the bridge and pi is undefined", async () => {
 	h = await createHarness({ extensions, setup: (dirs) => writeConfigs(dirs, { contextManagement: { enabled: true, collapse: false, meter: false } }) });
-	const [bridge, pi] = await h.runCells("(await harness.tool('echo', {'text': 'x'}), sorted(await harness.context.usage()))", "pi.tool");
+	const [bridge, pi] = await h.runCells("(await harness.tools.echo(text='x'), sorted(await harness.context.usage()))", "pi.tool");
 	expect(resultText(bridge!)).toBe("('echo: x', ['compaction_trigger', 'context_window', 'notice_threshold', 'tokens'])");
 	expect(pi!.isError).toBe(true);
 	expect(resultText(pi!)).toContain("NameError: name 'pi' is not defined");
@@ -26,12 +26,12 @@ test("harness is the bridge and pi is undefined", async () => {
 
 test("binding pi leaves harness working", async () => {
 	h = await createHarness({ extensions });
-	expect(text(await h.runCells("from math import pi\npi > 3", "await harness.tool('echo', {'text': 'x'})"))).toEqual(["True", "'echo: x'"]);
+	expect(text(await h.runCells("from math import pi\npi > 3", "await harness.tools.echo(text='x')"))).toEqual(["True", "'echo: x'"]);
 });
 
 test("a rebound or deleted harness is bound again, also when the Cell fails", async () => {
 	h = await createHarness({ extensions });
-	const call = "await harness.tool('echo', {'text': 'x'})";
+	const call = "await harness.tools.echo(text='x')";
 	const [rebound, first, deleted, second, failed, third] = text(await h.runCells("harness = 1", call, "print('out')\ndel harness", call, "harness = 2\n1 / 0", call));
 	expect(rebound).toBe(REBOUND);
 	expect(deleted).toBe(`out\n\n${DELETED}`);

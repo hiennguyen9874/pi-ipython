@@ -422,7 +422,7 @@ test.each(["direct", "codemode", "deferred"] as const)("the ipython description 
 	expect(prompt).not.toMatch(/await harness\.|`harness/);
 	expect(prompt).not.toContain("frobnicate");
 	const section = piSection(description)!;
-	expect(section).toContain("await harness.tool(");
+	expect(section).toContain("await harness.tools.");
 	expect(section).toContain("await harness.tools()");
 	expect(section.endsWith("Before first using a tool, call `await harness.describe(name)` to read its schema, guidelines, and returns; for several tools, `import asyncio; ds = await asyncio.gather(*(harness.describe(n) for n in names))`.")).toBe(true);
 	expect(section).toContain("await harness.describe_namespace(name)");
@@ -545,7 +545,7 @@ test("the harness section follows the live callable set within one run", async (
 	h.setResponses([
 		(context) => {
 			requests.push(seen(context));
-			return fauxAssistantMessage(fauxToolCall("ipython", { code: "await harness.tool('toggle')" }), { stopReason: "toolUse" });
+			return fauxAssistantMessage(fauxToolCall("ipython", { code: "await harness.tools.toggle()" }), { stopReason: "toolUse" });
 		},
 		(context) => {
 			requests.push(seen(context));

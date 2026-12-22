@@ -9,7 +9,7 @@
 // MIT License, see LICENSE.
 
 import type { ToolInfo } from "@earendil-works/pi-coding-agent";
-import { looselyNamed } from "./tool-names.ts";
+import { callPath, isPyName, looselyNamed, toolsInNamespace } from "./tool-names.ts";
 import { rankTools, resolveSchemaRef } from "./tool-search.ts";
 
 type Namespace = NonNullable<ToolInfo["namespace"]>;
@@ -51,7 +51,7 @@ const MAX_NAME_MATCHES = 5;
 export const API_CUT_LINE = `# Cut at ${API_RESULT_CHARS} characters, where "…" ends it: ask for fewer items at once; \`await harness.tools()\` returns every callable tool as data.`;
 
 /** Leads every answer that shows a signature: how a stub maps to a Bridged call. */
-export const API_CALL_LINE = '# Call: await harness.tool("<name>", {"<param>": value, ...}); "= ..." marks an optional parameter.';
+export const API_CALL_LINE = '# Call a stub by its path, with keywords or one dict of all arguments: await harness.tools.<name>(param=value). "args, /" takes only the dict; "= ..." marks an optional parameter, left out when unset.';
 
 /** How much of a tool a stub shows: everything, a search hit, or the first sentence. */
 type Detail = "full" | "hit" | "summary";
@@ -92,6 +92,8 @@ class Answer {
 	private stubs = false;
 	/** Titled object types this answer declares once and names where they are used. */
 	private types = new TypeDeclarations();
+	/** Call paths by tool name: a namespace may be drawn at two details. */
+	private readonly paths = new Map<string, string>();
 
 	constructor(private readonly tools: readonly ToolInfo[], private readonly options: ApiOptions) {
 		const seen = new Map<string, Namespace>();
@@ -272,7 +274,9 @@ class Answer {
 	}
 
 	private stub(tool: ToolInfo, detail: Detail): string {
-		return stub(tool, detail, this.options.outputSchema(tool.name), this.types);
+		const path = this.paths.get(tool.name) ?? callPath(this.tools, tool);
+		this.paths.set(tool.name, path);
+		return stub(tool, path, detail, this.options.outputSchema(tool.name), this.types);
 	}
 
 	text(): string {
@@ -285,11 +289,12 @@ class Answer {
 }
 
 /**
- * A tool as a Python stub: `async def <name>(<params>) -> <returns>:` and a docstring with its description, parameter
- * notes, guidelines, and return notes. A summary shows only the description's first sentence, marked `…` when there is
- * more, and outlines the return type; a search hit shows a short description whole and short notes.
+ * A tool as a Python stub: `async def <path>(<params>) -> <returns>:`, where `path` is how a Cell calls
+ * it, and a docstring with its description, parameter notes, guidelines, and return notes. A summary shows only the
+ * description's first sentence, marked `…` when there is more, and outlines the return type; a search hit shows a short
+ * description whole and short notes.
  */
-export function stub(tool: ToolInfo, detail: Detail, outputSchema: unknown, types?: TypeDeclarations): string {
+export function stub(tool: ToolInfo, path: string, detail: Detail, outputSchema: unknown, types?: TypeDeclarations): string {
 	const description = tool.description?.trim() ?? "";
 	const first = firstSentence(description);
 	const whole = detail === "full" || (detail === "hit" && description.length <= HIT_DESCRIPTION_CHARS);
@@ -315,9 +320,7 @@ export function stub(tool: ToolInfo, detail: Detail, outputSchema: unknown, type
 	if (inputNotes.length > 0) doc.push("", ...inputNotes);
 	if (outputNotes.length > 0) doc.push("", "Returns:", ...outputNotes.map((note) => `  ${note}`));
 	if (guidelines.length > 0) doc.push("", "Guidelines:", ...guidelines.map((g) => `- ${g}`));
-	const name = PY_IDENTIFIER.test(tool.name) && !PY_KEYWORDS.has(tool.name) ? tool.name : undefined;
-	const def = `async def ${name ?? pyIdentifier(tool.name)}(${input}) -> ${returns}:`;
-	return [...(name ? [] : [`# harness.tool name: ${JSON.stringify(tool.name)}`]), def, docstring(doc)].join("\n");
+	return `async def ${path}(${input}) -> ${returns}:\n${docstring(doc)}`;
 }
 
 /** A search hit past the first few: `name(a, b=...)  # summary`. */
@@ -325,7 +328,7 @@ function brief(tool: ToolInfo): string {
 	const schema = argumentsObject(tool.parameters);
 	const required = new Set(schema && Array.isArray(schema.required) ? schema.required : []);
 	const params = schema === undefined
-		? ["args"]
+		? ["args", "/"]
 		: memberNames(schema).map((name) => (required.has(name) ? name : `${name}=...`));
 	const summary = firstSentence(tool.description?.trim() ?? "");
 	return `${tool.name}(${params.join(", ")})${summary ? `  # ${summary}` : ""}`;
@@ -362,29 +365,17 @@ interface RenderContext {
 	expansions?: number;
 }
 
-const PY_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const PY_KEYWORDS = new Set([
-	"False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif",
-	"else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or",
-	"pass", "raise", "return", "try", "while", "with", "yield",
-]);
-
-function pyIdentifier(name: string): string {
-	const id = name.replace(/[^A-Za-z0-9_]/g, "_");
-	return /^[0-9]/.test(id) || PY_KEYWORDS.has(id) ? `_${id}` : id || "_";
-}
-
 /**
  * The parameter list of a stub: the arguments object's properties as Python parameters, required ones first, each
  * optional one with its default or `= ...`. Arguments that are not an object of identifier-named properties are one
- * `args` parameter with their type, since `harness.tool` takes them as one dict.
+ * positional-only `args` parameter with their type, since a call takes them as one dict.
  */
 function parameters(schema: unknown, context: RenderContext): string {
 	context.root = schema;
 	const object = argumentsObject(schema);
 	if (object === undefined) {
 		const resolved = isObject(schema) && typeof schema.$ref === "string" ? resolveSchemaRef(schema.$ref, schema) : schema;
-		return `args: ${type(resolved, 0, context, "args")}`;
+		return `args: ${type(resolved, 0, context, "args")}, /`;
 	}
 	const params = members(object, 0, context, "").map(({ name, type, optional }) => `${name}: ${type}${optional}`);
 	const extra = extraProperties(object, 0, context, "");
@@ -402,7 +393,7 @@ function argumentsObject(schema: unknown): Record<string, unknown> | undefined {
 	if (isObject(resolved) && Array.isArray(resolved.allOf)) resolved = mergeAllOf(resolved, schema);
 	if (!isObject(resolved) || Array.isArray(resolved.anyOf) || Array.isArray(resolved.oneOf)) return undefined;
 	if (!(resolved.type === "object" || (resolved.type === undefined && isObject(resolved.properties)))) return undefined;
-	if (memberNames(resolved).some((name) => !PY_IDENTIFIER.test(name) || PY_KEYWORDS.has(name))) return undefined;
+	if (memberNames(resolved).some((name) => !isPyName(name))) return undefined;
 	return resolved;
 }
 
@@ -533,7 +524,7 @@ function object(schema: Record<string, unknown>, depth: number, context: RenderC
 	// A nested titled type is declared once per answer, drawn whole; an outline cuts it at a depth that depends on
 	// where it is used, so it is written out. Its notes are repeated under each path that uses it.
 	const title = depth > 0 && context.types && context.depthLimit === Number.POSITIVE_INFINITY
-			&& typeof schema.title === "string" && PY_IDENTIFIER.test(schema.title) && !PY_KEYWORDS.has(schema.title)
+			&& typeof schema.title === "string" && isPyName(schema.title)
 		? schema.title
 		: undefined;
 	if (title === undefined) return objectText(schema, depth, context, path);
@@ -687,16 +678,19 @@ function findNamespaces(namespaces: readonly Namespace[], name: string): Namespa
 }
 
 /**
- * The tools `name` names in a looser spelling: by its full name (`docs.lookup` for `mcp__docs__lookup`); else with
- * its namespace in front (`billing.list_invoices` for `list_invoices` in `billing`); else tools whose name ends in
- * `__<name>` (`get_me` for `mcp__github__get_me`), so a spelling that fits several tools shows them all. Between the
- * first two, the loose spelling Bridged calls accept (`looseToolKey`: case and punctuation ignored).
+ * The tools `name` names in a looser spelling: the one a call by that dotted path runs
+ * (`toolsInNamespace`: `billing.list_invoices` for `list_invoices` in `billing`); else by its full name
+ * (`docs.lookup` for `mcp__docs__lookup`); else with its namespace in front (`billing__list_invoices`); else tools whose name ends in
+ * `__<name>` (`get_me` for `mcp__github__get_me`), so a spelling that fits several tools shows them all. After
+ * the full name, the loose spelling Bridged calls accept (`looseToolKey`: case and punctuation ignored).
  */
 function findTools(tools: readonly ToolInfo[], name: string): ToolInfo[] {
+	const inNamespace = toolsInNamespace(tools, name);
+	if (inNamespace.length > 0) return inNamespace.slice(0, MAX_NAME_MATCHES);
 	const wanted = looseName(name);
 	const named = tools.filter((tool) => looseName(tool.name) === wanted);
 	if (named.length > 0) return named;
-	// The spellings `harness.tool` accepts (#135), such as `Docs_Lookup` for `mcp__docs__lookup`.
+	// The spellings a Bridged call accepts (#135), such as `Docs_Lookup` for `mcp__docs__lookup`.
 	const loose = looselyNamed(tools, name);
 	if (loose.length > 0) return loose.slice(0, MAX_NAME_MATCHES);
 	const prefixed = tools.filter((tool) =>

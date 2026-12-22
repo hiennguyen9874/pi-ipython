@@ -14,4 +14,4 @@ Cells reached Harness tools, Model calls and context management through a Kernel
 ## Consequences
 
 - Prompts, skills and configs written against 0.7 break: `pi.*` raises `NameError` and `piTools` is ignored like any unknown key.
-- Calling a Harness tool still takes `harness.tool(name, args)`; making Call contracts directly callable is a separate decision.
+- How a Cell calls a Harness tool is a separate decision (ADR 0012).
