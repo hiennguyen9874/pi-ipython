@@ -13,10 +13,22 @@ export interface CellImage {
 	data: string;
 }
 
+/** Why an image cannot be sent. */
+type DropReason = "unsupported" | "tooLarge";
+
 interface Entry {
 	raw?: CellImage;
-	fitted: Promise<CellImage | undefined>;
-	resolve: (image: CellImage | undefined) => void;
+	fitted: Promise<CellImage | DropReason>;
+	resolve: (image: CellImage | DropReason) => void;
+}
+
+/** The MIME type of image content models accept, read from its signature; undefined for anything else. */
+export function detectImageMimeType(bytes: Buffer): string | undefined {
+	if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
+	if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+	if (bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP") return "image/webp";
+	if (["GIF87a", "GIF89a"].includes(bytes.toString("latin1", 0, 6))) return "image/gif";
+	return undefined;
 }
 
 export class ImageCollector {
@@ -31,7 +43,7 @@ export class ImageCollector {
 			this.overLimit++;
 		}
 		let resolve!: Entry["resolve"];
-		const fitted = new Promise<CellImage | undefined>((done) => { resolve = done; });
+		const fitted = new Promise<CellImage | DropReason>((done) => { resolve = done; });
 		this.entries.push({ raw, fitted, resolve });
 		if (!this.fitting) void this.fitPending();
 	}
@@ -43,10 +55,12 @@ export class ImageCollector {
 		this.reset();
 		const fitted = await Promise.all(this.settling.map((entry) => entry.fitted));
 		this.settling = [];
-		const images = fitted.filter((image): image is CellImage => image !== undefined);
-		const tooLarge = fitted.length - images.length;
+		const images = fitted.filter((image): image is CellImage => typeof image !== "string");
+		const unsupported = fitted.filter((image) => image === "unsupported").length;
+		const tooLarge = fitted.filter((image) => image === "tooLarge").length;
 		const notices = [
 			...(overLimit ? [`[${plural(overLimit)} dropped: over the ${MAX_IMAGES_PER_RESULT}-image limit]`] : []),
+			...(unsupported ? [`[${plural(unsupported)} dropped: not PNG, JPEG, WebP, or GIF data]`] : []),
 			...(tooLarge ? [`[${plural(tooLarge)} dropped: too large to send]`] : []),
 		];
 		return { images, notice: notices.length ? notices.join("\n") : undefined };
@@ -73,13 +87,20 @@ export class ImageCollector {
 	}
 }
 
-/** The image resized to fit, the original when resizing fails but it already fits, or undefined. */
-async function fitImage(image: CellImage): Promise<CellImage | undefined> {
+/**
+ * The image resized to fit, or the original when resizing fails but it already fits; else why it is dropped.
+ * The type comes from the content, not the emitted label: providers reject a mismatch, and the image stays in
+ * the history, so every later request would fail too.
+ */
+async function fitImage({ data }: CellImage): Promise<CellImage | DropReason> {
+	const bytes = Buffer.from(data, "base64");
+	const mimeType = detectImageMimeType(bytes);
+	if (!mimeType) return "unsupported";
 	try {
-		const resized = await resizeImage(Buffer.from(image.data, "base64"), image.mimeType);
+		const resized = await resizeImage(bytes, mimeType);
 		if (resized) return { mimeType: resized.mimeType, data: resized.data };
 	} catch {}
-	return Buffer.byteLength(image.data) <= MAX_IMAGE_BASE64_BYTES ? image : undefined;
+	return Buffer.byteLength(data) <= MAX_IMAGE_BASE64_BYTES ? { mimeType, data } : "tooLarge";
 }
 
 const plural = (n: number) => `${n} image${n === 1 ? "" : "s"}`;

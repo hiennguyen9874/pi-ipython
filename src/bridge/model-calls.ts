@@ -16,6 +16,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { PiIpythonConfig } from "../config.ts";
+import { detectImageMimeType } from "../kernel/images.ts";
 
 export const PI_ASK_REQUEST = "harness.ask";
 export const PI_CLASSIFY_REQUEST = "harness.classify";
@@ -284,12 +285,8 @@ async function prepareImages(value: unknown, model: { input: readonly string[] }
 		if (typeof item.path === "string") bytes = await readFile(item.path);
 		else if (typeof item.data === "string") bytes = Buffer.from(item.data, "base64");
 		else throw new Error("Invalid image");
-		let mimeType: string;
-		if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) mimeType = "image/png";
-		else if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) mimeType = "image/jpeg";
-		else if (bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP") mimeType = "image/webp";
-		else if (["GIF87a", "GIF89a"].includes(bytes.toString("latin1", 0, 6))) mimeType = "image/gif";
-		else throw new Error("Unsupported image format; expected PNG/JPEG/WebP/GIF");
+		const mimeType = detectImageMimeType(bytes);
+		if (!mimeType) throw new Error("Unsupported image format; expected PNG/JPEG/WebP/GIF");
 		return { type: "image", data: bytes.toString("base64"), mimeType };
 	}));
 }

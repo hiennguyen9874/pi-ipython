@@ -9,6 +9,11 @@
 ### Changed
 
 - A Collapse summary no longer has a character limit (was 2,000). Header plus summary must still be at most half of the span's visible text, and the minimum saving still applies.
+- The tool description names every image MIME type `emit` accepts, not just `image/png`.
+
+### Fixed
+
+- An image emitted under the wrong MIME type, such as JPEG bytes as `image/png`, is sent with the type its content has. Before, the provider rejected that request and every later one in the session. Data that is not PNG, JPEG, WebP or GIF is dropped with a notice.
 
 ## [0.8.0] - 2026-12-22
 
