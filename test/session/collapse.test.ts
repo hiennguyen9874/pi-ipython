@@ -172,13 +172,19 @@ test("invalid inputs raise in the Cell and append no edit", async () => {
 	await run(h, bulky("x"), bulky("y"), "1");
 	await expectRejected(h, tryCollapse('"c9"', '"c2"'), "Unknown Cell tag c9: no Cell on the current branch has it");
 	await expectRejected(h, tryCollapse('"c2"', '"c1"'), "The start tag c2 comes after the end tag c1");
-	await expectRejected(h, tryCollapse('"c1"', '"c2"', "s".repeat(4001)), "The summary is 4001 characters; keep it to at most 4000");
 	await expectRejected(h, tryCollapse('"c1"', '"c2"', ""), "The summary is empty");
 	// c3 printed only "1": header plus summary are not clearly shorter than that span.
 	await expectRejected(h, tryCollapse('"c3"', '"c3"', "One Cell that printed 1."), /must be at most half of the span c3 as currently visible/);
 	await expectRejected(h, tryCollapse('"x1"', '"c2"'), 'Invalid Cell tag "x1"');
 	await expectRejected(h, "try:\n    await harness.context.collapse('c1', 'c2', 42)\nexcept harness.ContextError as e:\n    print('ContextError:', e)", "The summary must be a str");
 	expect(commits(h)).toEqual([]);
+});
+
+test("a summary has no character limit of its own: only the half-size and saving rules bound it", async () => {
+	h = await harness();
+	const { results, next } = await run(h, bulky("x"), bulky("y"), tryCollapse('"c1"', '"c2"', "s".repeat(10_000)));
+	expect(untagged(results[2]!)).toMatch(/^Collapse of c1-c2 staged/);
+	expect(headers(next)[0]).toContain("s".repeat(10_000));
 });
 
 /** A first prompt of about `tokens` tokens of user text, so pi's context estimate starts that large. */

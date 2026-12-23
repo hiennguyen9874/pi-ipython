@@ -29,8 +29,6 @@ type AgentMessage = ProjectedSessionEntry["messages"][number];
 type AssistantContent = AssistantMessage["content"][number] | { type: "image" };
 
 export const PI_CONTEXT_COLLAPSE_REQUEST = "harness.context.collapse";
-/** At most 4,000 characters, counted as JavaScript string length. */
-export const SUMMARY_MAX_CHARS = 4_000;
 /** Header plus summary may take at most this share of the span's text as currently visible. */
 const MAX_VISIBLE_SHARE = 0.5;
 /**
@@ -39,6 +37,8 @@ const MAX_VISIBLE_SHARE = 0.5;
  */
 export const MIN_SAVING_TOKENS = 4_000;
 export const MIN_SAVING_SHARE = 0.05;
+/** The summary length, in characters, that a suggested span's saving assumes. A summary has no limit of its own. */
+const ASSUMED_SUMMARY_CHARS = 4_000;
 /** Custom type of the notice that a staged Collapse failed its turn-end check. */
 export const COLLAPSE_FAILED_TYPE = "ipython_collapse_failed";
 
@@ -252,9 +252,6 @@ export function checkCollapse(
 	{ start, end, summary, branch, projection, currentEntryId, toolName, noticeAnchors = new Map(), movedNotices = new Set(), contextTokens, pendingRecords }: CheckInput,
 ): CheckedSpan {
 	if (summary.trim() === "") throw new CollapseError("The summary is empty: write what later turns need from the span");
-	if (summary.length > SUMMARY_MAX_CHARS) {
-		throw new CollapseError(`The summary is ${summary.length} characters; keep it to at most ${SUMMARY_MAX_CHARS}`);
-	}
 
 	const records = collapseRecords(branch, pendingRecords);
 	const shown = projection.filter((p) => !movedNotices.has(p.sourceEntry.id));
@@ -344,7 +341,7 @@ export const CANDIDATE_LIMIT = 3;
 /**
  * Maximal contiguous runs of visible units that `checkCollapse` accepts as a whole, largest estimated saving first,
  * at most `CANDIDATE_LIMIT`. Every unit counts as finished, since the model acts on the suggestion in a later turn. The
- * saving assumes a maximum-length summary; a run below the minimum saving is left out.
+ * saving assumes a summary of `ASSUMED_SUMMARY_CHARS`; a run below the minimum saving is left out.
  */
 export function collapseCandidates(
 	{ branch, projection, toolName, noticeAnchors = new Map(), movedNotices = new Set(), contextTokens, pendingRecords }:
@@ -373,7 +370,7 @@ export function collapseCandidates(
 		if (noticeAnchors.has(ids.at(-1)!)) flush();
 	}
 	flush();
-	const summary = "x".repeat(SUMMARY_MAX_CHARS);
+	const summary = "x".repeat(ASSUMED_SUMMARY_CHARS);
 	const found: CollapseCandidate[] = [];
 	for (const members of runs) {
 		// Only Cell tags name a span's ends.

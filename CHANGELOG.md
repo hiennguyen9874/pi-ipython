@@ -8,7 +8,7 @@
 
 ### Changed
 
-- A Collapse summary may now be up to 4,000 characters (was 2,000). The other Collapse rules are unchanged.
+- A Collapse summary no longer has a character limit (was 2,000). Header plus summary must still be at most half of the span's visible text, and the minimum saving still applies.
 
 ## [0.8.0] - 2026-12-22
 
