@@ -10,7 +10,7 @@ afterEach(async () => {
 	h = undefined;
 });
 
-const OUTLINE_RULE = "- Before reading a large source file, call `print(outline(path))` for its signatures and 1-based line ranges, then read only the lines you need (`sed -n 'a,bp'`, or `splitlines()[a-1:b]`).";
+const OUTLINE_RULE = "- To read source code, start with `print(outline(path))`, not `cat` or `read_text()`: it gives a file's line count, signatures, and 1-based line ranges. Outline all the files you plan to read in one Cell (`for p in paths: print(p, outline(p))`), then print only the ranges the task needs (`sed -n 'a,bp'`, or `splitlines()[a-1:b]`). `rg -n` hits can give the ranges instead. Print a whole file only when it has under 200 lines or you need every part of it.";
 
 const SOURCE = `"""Module doc."""
 import os

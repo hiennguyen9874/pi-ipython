@@ -10,6 +10,7 @@
 
 - A Collapse summary no longer has a character limit (was 2,000). Header plus summary must still be at most half of the span's visible text, and the minimum saving still applies.
 - The Context-pressure notice (#168) says when to collapse and when to just continue, and that the spans it names are checked for size and eligibility only, not for whether their work is finished. It tells the model to compare a large result with the room left before printing it, because `usage()` does not count the running Cell's output, and no longer says it arrives only once.
+- The Outline rule in the prompt (#169) names what `outline()` replaces (`cat`, `read_text()`), covers several files in one Cell, accepts `rg -n` hits as line ranges, and says when a whole file is fine (under 200 lines, or every part is needed). Before, models often printed large files whole when the task named them.
 - The tool description names every image MIME type `emit` accepts, not just `image/png`.
 
 ### Fixed
