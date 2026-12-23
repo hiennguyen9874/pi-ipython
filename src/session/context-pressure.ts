@@ -111,16 +111,21 @@ export function contextPressureNotice(snapshot: ContextSnapshot, collapse = fals
 		: ` The harness compacts the conversation automatically above ${snapshot.compaction_trigger} tokens, and its summary of older history is lossy.`;
 	return element("context-pressure", {}, [
 		`The conversation context is now about ${snapshot.tokens} tokens (notice threshold ${snapshot.notice_threshold}, context window ${snapshot.context_window}).${compaction}`,
-		"From here on, keep new results in Python state and print less.",
-		...(collapse ? [...COLLAPSE_HOW_TO, ...(candidates ? [candidates] : [])] : []),
-		"This notice arrives once and can come late; during Cells that may produce large output, check `await harness.context.usage()` yourself.",
+		"",
+		"From here on, keep new results in Python state and print less. Before printing a large result, compare its size with the room left: `await harness.context.usage()` does not count the running Cell's output. " +
+			`You may get no further notice${snapshot.compaction_trigger === null ? "" : " before compaction"}.`,
+		...(collapse ? [...COLLAPSE_HOW_TO, ...(candidates ? ["", candidates] : [])] : []),
 	].join("\n"));
 }
 
 /** With Collapse on: when and how to collapse finished work (ADR 0007: the how-to lives here, not in the prompt). */
 const COLLAPSE_HOW_TO = [
-	"To retire finished work you no longer need verbatim, collapse it: `await harness.context.collapse(\"c3\", \"c9\", summary)` replaces the turns of Cells c3 through c9 with your summary from the next request on. Only your own finished `ipython` turns qualify. Each Collapse makes the provider re-read everything after the span's start without its cache, so collapse rarely: one long span of finished work, not small slices, and not just to tidy up when a task ends; a Collapse must save at least " + MIN_SAVING_TOKENS.toLocaleString("en-US") + " tokens, or " + Math.round(MIN_SAVING_SHARE * 100) +
-		"% of the context when that is more. Write the summary as dense past-tense bullets that later turns can work from alone: findings and build or test evidence with exact paths (`src/app.ts:42`), error text and values; each decision with its reason; each dead end in one line (\"tried X, failed because Y\"); for data kept in Python, the variable or helper name and what it holds, not its values. End with `Open:` and the work still unfinished, or `Open: none`. Keep header plus summary to at most half the span's visible text. `await harness.context.original(\"c5\")` reads a collapsed Cell back.",
+	"",
+	"If a long run of Cells is finished and you no longer need it verbatim, collapse it, then continue the task. Otherwise, continue without collapsing.",
+	"- Choose: one long span of your own finished `ipython` turns, ending before any Cell you still need verbatim. Each Collapse makes the provider re-read everything after the span's start without its cache, so collapse rarely. " +
+		`It must save at least ${MIN_SAVING_TOKENS.toLocaleString("en-US")} tokens, or ${Math.round(MIN_SAVING_SHARE * 100)}% of the context when that is more.`,
+	"- Call: `await harness.context.collapse(start_tag, end_tag, summary)`. It applies from the next request on; `await harness.context.original(tag)` reads a collapsed Cell back.",
+	"- Summarize: dense past-tense bullets that later turns can work from alone. Keep findings and build or test evidence with exact paths (`src/app.ts:42`), error text and values; each decision with its reason; each dead end in one line (\"tried X, failed because Y\"); for data kept in Python, the variable or helper name and what it holds, not its values. End with `Open:` and the work still unfinished, or `Open: none`. Use at most half the span's visible text.",
 ];
 
 /** Decides when the one-off notice fires; it is armed at the start and after compaction or a known estimate below the count. */

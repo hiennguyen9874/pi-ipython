@@ -408,8 +408,8 @@ class _Context:
         token count above which the harness compacts automatically, or None when auto-compaction is off.
         ``notice_threshold`` is the token count from which the one-off Context-pressure notice is due, or None while
         it is a fraction of a context window that is unknown. The notice is best-effort: it can arrive late or not at
-        all (a Cell that jumps past the compaction trigger is compacted first), so check this yourself during large
-        output.
+        all (a Cell that jumps past the compaction trigger is compacted first), so check this yourself before
+        printing large output.
         """
         return await _context_call({"type": "harness.context.usage"})
 

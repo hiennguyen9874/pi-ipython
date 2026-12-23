@@ -154,10 +154,14 @@ test("in a growing session the notice reaches the provider once, before auto-com
 	const text = (notice[0] as { content: string }).content;
 	expect(text).toContain("keep new results in Python state and print less");
 	// Collapse is on by default: the notice carries its how-to.
-	expect(text).toContain("`await harness.context.collapse(\"c3\", \"c9\", summary)`");
+	expect(text).toContain("`await harness.context.collapse(start_tag, end_tag, summary)`");
 	// With the cost of a Collapse and the least it must save, so small ones are not worth staging.
 	expect(text).toContain(CACHE_COST);
-	expect(text).toContain("a Collapse must save at least 4,000 tokens, or 5% of the context when that is more.");
+	expect(text).toContain("It must save at least 4,000 tokens, or 5% of the context when that is more.");
+	// When not to collapse, and that the estimate leaves out what the running Cell prints.
+	expect(text).toContain("Otherwise, continue without collapsing.");
+	expect(text).toContain("`await harness.context.usage()` does not count the running Cell's output");
+	expect(text).toContain("You may get no further notice before compaction.");
 	// Before the notice, nothing had crossed the threshold: it names the estimate that did.
 	expect(requests[first - 1]!.messages).not.toContain(NOTICE);
 });
@@ -290,6 +294,10 @@ test("the notice fires again after a compaction even when the first known estima
 	const after = play(h, ["c = 1", "d = 2"]);
 	await h.session.prompt("again");
 	expect(notices(h).length).toBe(2);
+	// Without auto-compaction the notice does not speak of it.
+	const { content } = notices(h)[0] as { content: string };
+	expect(content).toContain("You may get no further notice.");
+	expect(content).not.toMatch(/compact/i);
 	expect(after.filter((r) => r.messages.includes(NOTICE)).length).toBeGreaterThan(0);
 	expect(requests.length).toBeGreaterThan(0);
 });
@@ -376,7 +384,7 @@ test("the tool description gets one hint line only when the feature is on, and i
 	expect(on[0]!.system).not.toMatch(/collapse/i);
 	expect(on[0]!.description).not.toContain(CACHE_COST);
 	expect(on[0]!.description).toContain("help(harness.context)");
-	expect(on[0]!.description).not.toContain('collapse("c3"');
+	expect(on[0]!.description).not.toContain("collapse(start_tag");
 	expect(on[0]!.system).not.toContain("harness.context");
 	await h.dispose();
 

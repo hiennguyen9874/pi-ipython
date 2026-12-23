@@ -393,7 +393,7 @@ export function candidateLine(candidates: readonly CollapseCandidate[]): string 
 	if (candidates.length === 0) return undefined;
 	const named = candidates.map(({ start, end, savedTokens }) =>
 		`${start === end ? `c${start}` : `c${start}-c${end}`} (~${formatCount(Math.round(savedTokens / 100) * 100)} tokens)`);
-	return `Spans you could collapse now, largest saving first: ${named.join(", ")}.`;
+	return `Spans large enough to collapse, checked for size and eligibility only: ${named.join(", ")}. Decide yourself whether that work is finished; a shorter span inside one is fine.`;
 }
 
 /** The projection once a checked Collapse's drafts are applied, and the record its marker would carry. */
