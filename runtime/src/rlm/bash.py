@@ -609,15 +609,16 @@ class BashHandle:
             timer.start()
 
     def _arm_timeout(self, timeout: float) -> None:
-        # Under the reap lock: either the reap already happened (no timer), or
-        # _watch finds this timer when it reaps and cancels it.
-        with self._kill_lock:
-            if self._reaped:
-                return
-            self._timeout = timeout
-            self._timeout_timer = threading.Timer(timeout, self._time_out)
-            self._timeout_timer.daemon = True
-            self._timeout_timer.start()
+        # Runs on the event loop, so it must not wait for _kill_lock: a reap can hold it
+        # while taskkill runs. Publish the timer, then check _reaped; _watch sets _reaped,
+        # then looks for the timer. Whichever comes second cancels it.
+        self._timeout = timeout
+        timer = threading.Timer(timeout, self._time_out)
+        timer.daemon = True
+        self._timeout_timer = timer
+        timer.start()
+        if self._reaped:
+            timer.cancel()
 
     def _time_out(self) -> None:
         # Group liveness, like kill(): a `cmd &` leftover past the limit stops too.

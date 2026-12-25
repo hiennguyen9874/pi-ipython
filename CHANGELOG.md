@@ -19,6 +19,7 @@
 ### Fixed
 
 - An image emitted under the wrong MIME type, such as JPEG bytes as `image/png`, is sent with the type its content has. Before, the provider rejected that request and every later one in the session. Data that is not PNG, JPEG, WebP or GIF is dropped with a notice.
+- Windows: `bash()` no longer holds up the Kernel's event loop when the command exits at once and its process tree is still being cleaned up (#172).
 
 ## [0.8.0] - 2026-12-22
 

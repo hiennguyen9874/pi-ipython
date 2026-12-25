@@ -1108,6 +1108,41 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
             order, ["terminate", "job-close", ("taskkill", False), ("proc-close", True)]
         )
 
+    async def test_windows_bash_returns_while_the_reap_is_in_flight(self):
+        # A command may exit before bash() arms its timeout, and the reap can hold _kill_lock
+        # for as long as taskkill takes: arming must not wait for it on the event loop.
+        entered, release = threading.Event(), threading.Event()
+        arm_timeout = bash_module.BashHandle._arm_timeout
+
+        def terminate(job):
+            entered.set()
+            assert release.wait(timeout=10)
+            return True
+
+        def arm_during_reap(handle, timeout):
+            assert entered.wait(timeout=5)
+            arm_timeout(handle, timeout)
+
+        self.enterContext(mock.patch.dict(os.environ, {"UNHARNESSED_BASH_SHELL": "/bin/sh"}))
+        self.enterContext(mock.patch.object(bash_module, "_IS_POSIX", False))
+        self.enterContext(mock.patch.object(bash_module._winjob, "spawn_in_job", _win_spawn()))
+        self.enterContext(mock.patch.object(bash_module._winjob, "create_job", return_value=779))
+        self.enterContext(mock.patch.object(bash_module._winjob, "terminate", terminate))
+        self.enterContext(mock.patch.object(bash_module._winjob, "close"))
+        self.enterContext(mock.patch.object(bash_module, "_taskkill_tree"))
+        self.enterContext(mock.patch.object(bash_module.BashHandle, "_arm_timeout", arm_during_reap))
+        started = time.monotonic()
+        handle = bash("echo hi", timeout=60)
+        elapsed = time.monotonic() - started
+        self.assertFalse(handle._reaped)  # still inside the reap
+        release.set()
+        self.assertLess(elapsed, 8)
+        await asyncio.wait_for(handle._wait_reaped(), timeout=5)
+        # The reap cancels the timer, whichever of the two came first.
+        await asyncio.to_thread(handle._timeout_timer.join, 5)
+        self.assertFalse(handle._timeout_timer.is_alive())
+        self.assertFalse(handle._timed_out)
+
     async def test_windows_kill_blocked_during_watch_reap_never_taskkills_after_close(self):
         # kill() blocked on the reap lock must become a no-op, never a raw-pid taskkill.
         spawned = []
