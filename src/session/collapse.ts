@@ -29,7 +29,6 @@ export const NOTICE_LABELS: Readonly<Record<string, string>> = {
 	ipython_state_lost: "a State-loss notice",
 	ipython_branch_switch: "a Branch-switch notice",
 	[USER_STOP_TYPE]: "a User-stop notice",
-	[COLLAPSE_FAILED_TYPE]: "a Collapse-failure notice",
 };
 
 type AgentMessage = ProjectedSessionEntry["messages"][number];
@@ -46,8 +45,8 @@ export const MIN_SAVING_TOKENS = 4_000;
 export const MIN_SAVING_SHARE = 0.05;
 /** The summary length, in characters, that a suggested span's saving assumes. A summary has no limit of its own. */
 const ASSUMED_SUMMARY_CHARS = 4_000;
-/** Notices a span may hold: a finished command's report, and the one-off advice that a Collapse acts on. */
-const COLLAPSIBLE_NOTICES: ReadonlySet<string> = new Set([BACKGROUND_NOTICE_TYPE, CONTEXT_PRESSURE_TYPE]);
+/** Notices a span may hold: a finished command's report, the one-off advice that a Collapse acts on, and a failed attempt. */
+const COLLAPSIBLE_NOTICES: ReadonlySet<string> = new Set([BACKGROUND_NOTICE_TYPE, CONTEXT_PRESSURE_TYPE, COLLAPSE_FAILED_TYPE]);
 
 /** What the commit marker (`COLLAPSE_COMMIT_TYPE`) stores: enough to recognize the header among visible entries. */
 export interface CollapseRecord {

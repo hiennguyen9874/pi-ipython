@@ -437,9 +437,9 @@ class _Context:
         span (the spans are flattened).
         The originals stay in the session; ``original(tag)`` reads one back. Python state is unaffected.
 
-        A span may hold only your finished turns that call ``ipython``, their Cell results, Background-command
-        and Context-pressure notices, and earlier Collapse headers. Raises ContextError, staging nothing, for an
-        unknown tag, a tag that compaction already summarized, a start after the end, a span holding anything else (a user message, a
+        A span may hold only your finished turns that call ``ipython``, their Cell results, Background-command,
+        Context-pressure and Collapse-failure notices, and earlier Collapse headers. Raises ContextError, staging
+        nothing, for an unknown tag, a tag that compaction already summarized, a start after the end, a span holding anything else (a user message, a
         State-loss, Python-state or Compacted-Cells notice, another tool's call, the current turn), header plus
         summary longer than half of the span's text as now visible, a saving (the span as now visible minus header plus
         summary, in the harness's token estimate) under 4,000 tokens or under 5% of the current context estimate when

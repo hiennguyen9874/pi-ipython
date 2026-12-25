@@ -661,6 +661,43 @@ test("a Collapse may span the Context-pressure notice, which fires again from th
 	expect(pressureNotices(requests[7]!)).toHaveLength(1);
 });
 
+test("a Collapse may span the notice that an earlier Collapse was not applied", async () => {
+	let rewritten = false;
+	const rewriteOnce: HarnessOptions["extensionsBefore"] = [(pi) => {
+		pi.on("turn_end", (event, ctx) => {
+			const calls = event.message.role === "assistant" ? event.message.content : [];
+			if (rewritten || !JSON.stringify(calls).includes("harness.context.collapse")) return;
+			rewritten = true;
+			const first = ctx.sessionManager.getBranch().find((e) => e.type === "message" && e.message.role === "toolResult")!;
+			const replacement = { content: [{ type: "text" as const, text: '<cell id="c1"/>\nshort' }] };
+			return { entries: [...event.entries, { type: "context_edit", targetId: first.id, replacement }] };
+		});
+	}];
+	h = await harness({ extensionsBefore: rewriteOnce });
+	const { results, requests } = await run(h, bulky("x"), bulky("y"), tryCollapse('"c1"', '"c2"'), "a = 1", tryCollapse('"c1"', '"c4"'));
+	expect(failures(h)).toHaveLength(1);
+	expect(JSON.stringify(requests[4]!)).toContain("<collapse-failed>");
+	expect(untagged(results[4]!)).toMatch(/^Collapse of c1-c4 staged/);
+	expect(headers(requests[5]!)).toEqual([headerOf("c1-c4")]);
+	expect(JSON.stringify(requests[5]!)).not.toContain("<collapse-failed>");
+	expectValidPairing(requests[5]!);
+});
+
+test("User-stop and Branch-switch notices still block a span, and the error names them", async () => {
+	h = await harness();
+	await run(h, bulky("x"));
+	const leaf = h.session.sessionManager.getLeafId()!;
+	await h.session.sendCustomMessage({ customType: "ipython_user_stop", content: "<user-stop>stopped</user-stop>", display: true });
+	await run(h, bulky("y"));
+	await expectRejected(h, tryCollapse('"c1"', '"c2"'), "a User-stop notice after c1");
+
+	// The Kernel keeps running across the switch, so the next prompt carries a Branch-switch notice.
+	await h.session.navigateTree(leaf);
+	const { results } = await run(h, bulky("z"));
+	const tag = (results[0]!.details as { cellTag: number }).cellTag;
+	await expectRejected(h, tryCollapse('"c1"', `"c${tag}"`), "a Branch-switch notice after c1");
+});
+
 test("a rejected span names every blocker with its Cell, and only the parts that can be collapsed", async () => {
 	h = await harness();
 	await run(h, bulky("x"));
