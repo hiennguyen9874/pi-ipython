@@ -48,6 +48,7 @@ import {
 	type CollapseRecord,
 	projectCollapse,
 	COLLAPSE_FAILED_TYPE,
+	collapseDiscardedNotice,
 	collapseDrafts,
 	collapseFailedNotice,
 	collapseReceipt,
@@ -68,7 +69,7 @@ import {
 	latestCompactionId,
 	meterLine,
 	PI_CONTEXT_USAGE_REQUEST,
-	withMeter,
+	withLine,
 } from "./session/context-pressure.ts";
 import { commandStopMessage, taskStopMessage, type UserStopMessage } from "./session/user-stop.ts";
 import { createIpythonTool, IPYTHON_TOOL_NAME, kernelBootstrapCode, STATE_LOST_NOTICE } from "./tool/ipython-tool.ts";
@@ -478,6 +479,9 @@ export default function piIpython(pi: ExtensionAPI): void {
 		const { message } = event;
 		if (!enabled || message.role !== "toolResult" || message.toolName !== IPYTHON_TOOL_NAME) return;
 		let result = collapse ? cellTags.tag(message, ctx.sessionManager.getEntries()) : message;
+		// A failed or aborted Cell commits nothing, so the receipts it printed are corrected in the same result.
+		const discarded = message.isError ? [...stagedCollapses.values()].flat().filter((s) => s.toolCallId === message.toolCallId) : [];
+		if (discarded.length > 0) result = withLine(result, collapseDiscardedNotice(discarded));
 		// A meter that cannot be computed (pi rejects the settings) is left out; it never costs the result its tag.
 		let line: string | undefined;
 		try {
@@ -485,7 +489,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 		} catch {
 			line = undefined;
 		}
-		if (line !== undefined) result = withMeter(result, line);
+		if (line !== undefined) result = withLine(result, line);
 		return result === message ? undefined : { message: result };
 	});
 	// The Context-pressure notice rides on the turn boundary: new content only, appended after the turn's messages.

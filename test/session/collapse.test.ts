@@ -401,6 +401,11 @@ test("a failed Cell commits none of its Collapses, while another Cell's still ap
 		`${tryCollapse('"c1"', '"c1"')}\n${tryCollapse('"c3"', '"c3"')}`,
 	]);
 	expect(results[3]!.isError).toBe(true);
+	// Its result corrects the receipts, and the next request carries that.
+	const discarded = "<collapse-failed>\nThis Cell failed, so what it staged was discarded: the Collapse of c1; c2. These Cells were left as they were; to collapse them, stage again in a later turn.\n</collapse-failed>";
+	expect(untagged(results[3]!).endsWith(discarded)).toBe(true);
+	expect(resultText(results[4]!)).not.toContain("<collapse-failed>");
+	expect(JSON.stringify(next)).toContain(JSON.stringify(discarded).slice(1, -1));
 	// The failed Cell's spans stay taken until the turn ends.
 	expect(untagged(results[4]!)).toMatch(/^ContextError: The span c1 overlaps the Collapse of c1 already staged in this turn[^\n]*\nCollapse of c3 staged/);
 	expect(headers(next)).toEqual([headerOf("c3")]);
@@ -515,8 +520,9 @@ test.skipIf(process.platform === "win32")("a staged Collapse does not survive in
 test("a Cell that raises after staging leaves no edit", async () => {
 	h = await harness();
 	const { results, next } = await run(h, bulky("x"), bulky("y"),
-		"await harness.context.collapse('c1', 'c2', 'summary')\nraise ValueError('changed my mind')");
+		"await harness.context.collapse('c1', 'c2', 'summary')\nraise ValueError('changed my mind')", "raise ValueError('nothing staged')");
 	expect(results[2]!.isError).toBe(true);
+	expect(resultText(results[3]!)).not.toContain("<collapse-failed>");
 	expect(edits(h)).toEqual([]);
 	expect(headers(next)).toEqual([]);
 });
@@ -528,7 +534,7 @@ test.skipIf(process.platform === "win32")("a Cell aborted after staging leaves n
 	await h.session.abort();
 	await prompt;
 	const aborted = entries(h).findLast((e) => e.type === "message" && e.message.role === "toolResult")!;
-	expect(aborted.type === "message" && resultText(aborted.message as ToolResultMessage)).toMatch(/\[Cell aborted\]/);
+	expect(aborted.type === "message" && resultText(aborted.message as ToolResultMessage)).toMatch(/\[Cell aborted\][^]*This Cell failed, so what it staged was discarded: the Collapse of c1-c2\./);
 	expect(edits(h)).toEqual([]);
 	const { next } = await run(h, "1");
 	expect(headers(next)).toEqual([]);

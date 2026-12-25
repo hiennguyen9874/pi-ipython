@@ -431,7 +431,7 @@ class _Context:
         It applies only once this turn ends, and only if this Cell succeeds; your current context is unchanged.
         One turn may stage several Collapses, from one Cell or several, as long as their spans, after widening, share no
         turn; adjacent spans are fine. An uncaught error, a ContextError from a later ``collapse()`` included, fails the
-        Cell and discards every Collapse it staged.
+        Cell and discards every Collapse it staged; the Cell's result then says so.
         Returns a receipt naming the span actually used and about how many tokens it saves: an end inside a turn
         with several Cells widens to the whole turn, and an end inside an earlier Collapsed span widens to that whole
         span (the spans are flattened).

@@ -96,7 +96,7 @@ export function meterLine(snapshot: ContextSnapshot, mode: true | "auto" = true)
 }
 
 /** `message` with `line` on its own line after its content: new content only. */
-export function withMeter(message: ToolResultMessage, line: string): ToolResultMessage {
+export function withLine(message: ToolResultMessage, line: string): ToolResultMessage {
 	const content = [...message.content];
 	const last = content.at(-1);
 	if (last?.type === "text") content[content.length - 1] = { ...last, text: last.text === "" || last.text.endsWith("\n") ? `${last.text}${line}` : `${last.text}\n${line}` };
