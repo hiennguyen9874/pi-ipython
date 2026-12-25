@@ -124,7 +124,7 @@ const COLLAPSE_HOW_TO = [
 	"If a long run of Cells is finished and you no longer need it verbatim, collapse it, then continue the task. Otherwise, continue without collapsing.",
 	"- Choose: one long span of your own finished `ipython` turns, ending before any Cell you still need verbatim. Each Collapse makes the provider re-read everything after the span's start without its cache, so collapse rarely. " +
 		`It must save at least ${MIN_SAVING_TOKENS.toLocaleString("en-US")} tokens, or ${Math.round(MIN_SAVING_SHARE * 100)}% of the context when that is more.`,
-	"- Call: `await harness.context.collapse(start_tag, end_tag, summary)`. It applies from the next request on; `await harness.context.original(tag)` reads a collapsed Cell back.",
+	"- Call: `await harness.context.collapse(start_tag, end_tag, summary)`. It applies from the next request on; `await harness.context.original(tag)` reads a collapsed Cell back. One turn may collapse several spans that do not overlap; a Cell that fails applies none of its own.",
 	"- Summarize: dense past-tense bullets that later turns can work from alone. Keep findings and build or test evidence with exact paths (`src/app.ts:42`), error text and values; each decision with its reason; each dead end in one line (\"tried X, failed because Y\"); for data kept in Python, the variable or helper name and what it holds, not its values. End with `Open:` and the work still unfinished, or `Open: none`. Use at most half the span's visible text.",
 ];
 

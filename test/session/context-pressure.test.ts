@@ -136,8 +136,8 @@ test("usage() reports unknown tokens right after compaction", async () => {
 });
 
 test("in a growing session the notice reaches the provider once, before auto-compaction", async () => {
-	// Above the roughly 2,100 tokens left after compaction, notices included, so the re-armed notice stays quiet.
-	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2250 }) });
+	// Above the roughly 2,460 tokens left after compaction, notices included, so the re-armed notice stays quiet.
+	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2650 }) });
 	autoCompact(h, 500); // trigger 4500
 	const requests = play(h, [...Array.from({ length: 6 }, () => bulky(500)), "a = 1", "b = 2"]);
 	await h.session.prompt("go");
@@ -226,9 +226,9 @@ test("the notice does not fire when the count is at or above pi's compaction tri
 
 test("a notice that would itself push the context past the compaction trigger is held back", async () => {
 	h = await createHarness({ fauxModels: SMALL_WINDOW, setup: enabled({ noticeThreshold: 2000 }) });
-	// The second turn-end estimate is over the count and under the trigger, 2,660, but not by the notice's own
-	// size. The trigger sits mid-band (about 2,610 to 2,710 passes) so small prompt changes do not move the test.
-	autoCompact(h, WINDOW - 2660);
+	// The second turn-end estimate is over the count and under the trigger, 2,710, but not by the notice's own
+	// size. The trigger sits mid-band (about 2,680 to 2,740 passes) so small prompt changes do not move the test.
+	autoCompact(h, WINDOW - 2710);
 	const requests = play(h, Array.from({ length: 5 }, () => bulky(500)));
 	await h.session.prompt("go");
 	expect(compactions(h).length).toBeGreaterThan(0);

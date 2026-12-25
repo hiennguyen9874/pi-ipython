@@ -256,7 +256,7 @@ test("the minimum saving is checked again at turn_end, against the estimate as t
 	const failed = entries(h).filter((e) => e.type === "custom_message" && e.customType === "ipython_collapse_failed");
 	expect(failed).toHaveLength(1);
 	expect(failed[0]!.type === "custom_message" && failed[0]!.content).toMatch(
-		/^<collapse-failed>\nYour Collapse of c1-c1 was not applied: The Collapse of c1 would save about 4,9\d\d tokens; a Collapse must save at least 5,\d{3} \(5% of the current context of about 1\d\d,\d{3} tokens\): collapse a longer span\. Nothing was collapsed/,
+		/^<collapse-failed>\nYour Collapse of c1-c1 was not applied: The Collapse of c1 would save about 4,9\d\d tokens; a Collapse must save at least 5,\d{3} \(5% of the current context of about 1\d\d,\d{3} tokens\): collapse a longer span\. These Cells were left as they were/,
 	);
 	expect(headers(next)).toEqual([]);
 });
@@ -348,26 +348,82 @@ test("a span holding a Python-state notice is rejected, and a compacted tag cann
 	await expectRejected(h, tryCollapse('"c1"', '"c3"'), 'Cell c1 was already summarized by compaction, so it cannot start or end a Collapse; original("c1") still reads it');
 });
 
-test("a second Collapse in the same turn is rejected, including from a parallel Cell", async () => {
+const failures = (harness: Harness) => entries(harness).flatMap((e) =>
+	e.type === "custom_message" && e.customType === "ipython_collapse_failed" ? [String(e.content)] : []);
+
+const headerOf = (cells: string) => expect.stringMatching(new RegExp(`^<collapsed cells="${cells}">\\n`));
+
+test.each([
+	["one Cell", [`${tryCollapse('"c1"', '"c2"')}\n${tryCollapse('"c4"', '"c4"')}`]],
+	["two Cells of one turn", [tryCollapse('"c1"', '"c2"'), tryCollapse('"c4"', '"c4"')]],
+	["one Cell, the later span first", [`${tryCollapse('"c4"', '"c4"')}\n${tryCollapse('"c1"', '"c2"')}`]],
+])("two disjoint spans staged from %s are both applied in the next request", async (_, staging) => {
 	h = await harness();
-	const { results, next } = await run(h, bulky("a"), bulky("b"), bulky("c"),
-		[tryCollapse('"c1"', '"c1"'), tryCollapse('"c2"', '"c3"')],
-		`${tryCollapse('"c2"', '"c2"')}\n${tryCollapse('"c3"', '"c3"')}`);
-	expect(untagged(results[3]!)).toMatch(/^Collapse of c1 staged, saving about [\d,]+ tokens\./);
-	expect(untagged(results[4]!)).toBe("ContextError: A Collapse of c1-c1 is already staged in this turn; stage at most one per turn");
-	expect(untagged(results[5]!)).toMatch(/^Collapse of c2 staged, saving about [\d,]+ tokens\.[^\n]*\nContextError: A Collapse of c2-c2 is already staged in this turn/);
-	expect(headers(next)).toHaveLength(2);
+	const { next } = await run(h, bulky("a"), bulky("b"), "print('kept')", bulky("d"), staging);
+	expect(headers(next)).toEqual([headerOf("c1-c2"), headerOf("c4")]);
+	expect(visibleTags(next)).toEqual([3, ...staging.map((_, i) => 5 + i)]);
+	expectValidPairing(next);
 	expect(commits(h)).toHaveLength(2);
+	expect(failures(h)).toEqual([]);
+	const { results } = await run(h, "for t in ('c1', 'c2', 'c4'):\n    o = str(await harness.context.original(t))\n    print([o.count(x * 1000) > 0 for x in 'abd'])");
+	expect(untagged(results[0]!).trim()).toBe("[True, False, False]\n[False, True, False]\n[False, False, True]");
 });
 
-test("a Collapse staged by a Cell that then fails still holds the turn's one slot", async () => {
+test("adjacent spans staged in one turn are both applied", async () => {
 	h = await harness();
-	const { results, next } = await run(h, bulky("a"), bulky("b"),
-		["await harness.context.collapse('c1', 'c1', 'summary')\nraise ValueError('changed my mind')", tryCollapse('"c2"', '"c2"')]);
-	expect(results[2]!.isError).toBe(true);
-	expect(untagged(results[3]!)).toBe("ContextError: A Collapse of c1-c1 is already staged in this turn; stage at most one per turn");
-	expect(edits(h)).toEqual([]);
-	expect(headers(next)).toEqual([]);
+	const { next } = await run(h, bulky("a"), bulky("b"), bulky("c"), `${tryCollapse('"c1"', '"c1"')}\n${tryCollapse('"c2"', '"c3"')}`);
+	expect(headers(next)).toEqual([headerOf("c1"), headerOf("c2-c3")]);
+	expect(visibleTags(next)).toEqual([4]);
+	expectValidPairing(next);
+});
+
+test.each([
+	["the same span", "c2", "c4", "c2-c4"],
+	["a nested span", "c4", "c4", "c4"],
+	["a containing span", "c1", "c5", "c1-c5"],
+	["a span overlapping only after widening", "c1", "c2", "c1-c3"],
+])("%s as one staged in the turn is rejected, and the staged one still applies", async (_, from, to, widened) => {
+	h = await harness();
+	// c2 and c3 share a turn, so a Collapse of c3-c4 widens to c2-c4.
+	const { results, next } = await run(h, bulky("a"), [bulky("b"), bulky("c")], bulky("d"), bulky("e"),
+		`${tryCollapse('"c3"', '"c4"')}\n${tryCollapse(`"${from}"`, `"${to}"`)}`);
+	expect(untagged(results[5]!)).toMatch(/^Collapse of c2-c4 staged/);
+	expect(untagged(results[5]!)).toContain(
+		`ContextError: The span ${widened} overlaps the Collapse of c2-c4 already staged in this turn: collapse only Cells outside it now, or collapse both as one span in a later turn`);
+	expect(headers(next)).toEqual([headerOf("c2-c4")]);
+	expect(commits(h)).toHaveLength(1);
+});
+
+test("a failed Cell commits none of its Collapses, while another Cell's still applies", async () => {
+	h = await harness();
+	const { results, next } = await run(h, bulky("a"), bulky("b"), bulky("c"), [
+		`${tryCollapse('"c1"', '"c1"')}\n${tryCollapse('"c2"', '"c2"')}\nraise ValueError('changed my mind')`,
+		`${tryCollapse('"c1"', '"c1"')}\n${tryCollapse('"c3"', '"c3"')}`,
+	]);
+	expect(results[3]!.isError).toBe(true);
+	// The failed Cell's spans stay taken until the turn ends.
+	expect(untagged(results[4]!)).toMatch(/^ContextError: The span c1 overlaps the Collapse of c1 already staged in this turn[^\n]*\nCollapse of c3 staged/);
+	expect(headers(next)).toEqual([headerOf("c3")]);
+	expect(commits(h)).toHaveLength(1);
+	expect(failures(h)).toEqual([]);
+});
+
+test("a Collapse that fails its turn_end check does not stop the others", async () => {
+	// Loaded before pi-ipython: it rewrites c1 after the Collapses were staged.
+	const rewriter: HarnessOptions["extensionsBefore"] = [(pi) => {
+		pi.on("turn_end", (event, ctx) => {
+			const calls = event.message.role === "assistant" ? event.message.content : [];
+			if (!JSON.stringify(calls).includes("harness.context.collapse")) return;
+			const first = ctx.sessionManager.getBranch().find((e) => e.type === "message" && e.message.role === "toolResult")!;
+			return { entries: [...event.entries, { type: "context_edit", targetId: first.id, replacement: { content: [{ type: "text", text: '<cell id="c1"/>\nrewritten' + "r".repeat(20_000) }] } }] };
+		});
+	}];
+	h = await harness({ extensionsBefore: rewriter });
+	const { next } = await run(h, bulky("a"), bulky("b"), bulky("c"),
+		`${tryCollapse('"c1"', '"c1"')}\n${tryCollapse('"c2"', '"c2"')}\n${tryCollapse('"c3"', '"c3"')}`);
+	expect(headers(next)).toEqual([headerOf("c2"), headerOf("c3")]);
+	expect(failures(h)).toEqual([expect.stringContaining("Your Collapse of c1-c1 was not applied: the span changed after it was staged.")]);
+	expectValidPairing(next);
 });
 
 test("a turn whose Cell results are not all visible cannot be collapsed", async () => {
@@ -407,7 +463,7 @@ test.each([
 	expect(untagged(results[2]!)).toMatch(/^Collapse of c1-c2 staged, saving about [\d,]+ tokens\./);
 	expect(commits(h)).toEqual([]);
 	expect(edits(h)).toHaveLength(1); // the rewriter's only
-	const notice = `<collapse-failed>\nYour Collapse of c1-c2 was not applied: ${reason}. Nothing was collapsed; to try again, stage a Collapse of Cells that are still visible.\n</collapse-failed>`;
+	const notice = `<collapse-failed>\nYour Collapse of c1-c2 was not applied: ${reason}. These Cells were left as they were; to try again, stage a Collapse of Cells that are still visible.\n</collapse-failed>`;
 	const failed = entries(h).filter((e) => e.type === "custom_message" && e.customType === "ipython_collapse_failed");
 	expect(failed.map((e) => e.type === "custom_message" && e.content)).toEqual([notice]);
 	// The turn ends with the notice, which the next request carries; no header.

@@ -44,6 +44,8 @@ import {
 	type CheckedSpan,
 	checkCollapse,
 	collapseCandidates,
+	checkDisjoint,
+	type CollapseRecord,
 	projectCollapse,
 	COLLAPSE_FAILED_TYPE,
 	collapseDrafts,
@@ -189,8 +191,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 	const contextPressure = new ContextPressure();
 	/** Hands out Cell tags while Collapse is on. */
 	const cellTags = new CellTags();
-	/** Collapses staged by Cells, keyed by the assistant entry of their turn: at most one per turn, committed at its end. */
-	const stagedCollapses = new Map<string, StagedCollapse>();
+	/** Collapses staged by Cells, keyed by the assistant entry of their turn: disjoint, in staging order, committed at its end. */
+	const stagedCollapses = new Map<string, StagedCollapse[]>();
 
 	const createKernel = (): KernelClient => {
 		const { source, version } = config.python;
@@ -287,14 +289,6 @@ export default function piIpython(pi: ExtensionAPI): void {
 					const turn = branch.findLast((entry) => entry.type === "message" && entry.message.role === "assistant" &&
 						entry.message.content.some((block) => block.type === "toolCall" && block.id === toolCallId));
 					if (!turn) throw new CollapseError("Collapse is only available from a Cell the model called");
-					// Parallel Cells of one turn run one after another, so the first to stage wins deterministically. A Collapse
-					// whose Cell then fails keeps the turn's one slot; turn_end discards it (a failed Cell commits nothing).
-					const earlier = stagedCollapses.get(turn.id);
-					if (earlier) {
-						throw new CollapseError(
-							`A Collapse of c${earlier.start}-c${earlier.end} is already staged in this turn; stage at most one per turn`,
-						);
-					}
 					const projection = ctx.sessionManager.buildSessionProjection().entries;
 					const span = checkCollapse({
 						start, end, summary, branch, projection,
@@ -303,7 +297,14 @@ export default function piIpython(pi: ExtensionAPI): void {
 						...noticePlacement(projection),
 						contextTokens: ctx.getContextUsage()?.tokens,
 					});
-					stagedCollapses.set(turn.id, { toolCallId, assistantEntryId: turn.id, start, end, summary, fingerprint: span.fingerprint });
+					// Parallel Cells of one turn run one after another, so the first to stage wins deterministically. A Collapse
+					// whose Cell then fails keeps its span until turn_end discards it (a failed Cell commits nothing).
+					const staged = stagedCollapses.get(turn.id) ?? [];
+					checkDisjoint(span, staged);
+					stagedCollapses.set(turn.id, [...staged, {
+						toolCallId, assistantEntryId: turn.id, start, end, summary,
+						tags: span.tags, entryIds: span.entryIds, fingerprint: span.fingerprint,
+					}]);
 					return Promise.resolve(collapseReceipt(span));
 				}
 				const bridged = forceExclusive();
@@ -490,7 +491,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 	// The Context-pressure notice rides on the turn boundary: new content only, appended after the turn's messages.
 	// Pi checks compaction after this handler, so a turn that jumps past the compaction trigger skips the notice.
 	pi.on("turn_end", (event, ctx) => {
-		const staged = stagedCollapses.get(event.messageEntryId);
+		const staged = stagedCollapses.get(event.messageEntryId) ?? [];
 		// Staged state never outlives its turn.
 		stagedCollapses.clear();
 		// Anchors are saved whatever the config: a committed Collapse outlives the feature being turned off.
@@ -502,33 +503,33 @@ export default function piIpython(pi: ExtensionAPI): void {
 		const withEntries = () => entries.length === event.entries.length ? undefined : { entries };
 		const { enabled, collapse } = config.contextManagement;
 		if (!enabled || event.outcome !== "completed") return withEntries();
-		const result = staged && event.toolResults.find((r) => r.toolCallId === staged.toolCallId);
-		// A Collapse is checked again against the projection as it now stands, earlier handlers' drafts included.
-		let committed: ReturnType<typeof commitCollapse> | undefined;
-		if (staged && result && !result.isError && collapse) {
-			committed = commitCollapse(staged, event.context.contextEntries, ctx);
+		// Each Collapse is checked again against the projection as it now stands: earlier handlers' drafts and the
+		// Collapses committed before it included. One that no longer holds leaves the others alone.
+		let projection = event.context.contextEntries;
+		const pendingRecords: CollapseRecord[] = [];
+		for (const one of collapse ? staged : []) {
+			const result = event.toolResults.find((r) => r.toolCallId === one.toolCallId);
+			if (!result || result.isError) continue;
+			const committed = commitCollapse(one, projection, pendingRecords, ctx);
 			entries.push(...committed.entries);
+			if (!committed.span) continue;
+			const applied = projectCollapse(projection, committed.span);
+			projection = applied.projection;
+			pendingRecords.push(applied.record);
 		}
 		const snapshot = readContextSnapshot(ctx);
-		// The suggested spans come from the projection the notice goes out with: a Collapse committed here is already applied.
+		// The suggested spans come from the projection the notice goes out with: every Collapse committed here is already applied.
 		const candidates = () => {
 			// A suggestion that cannot be computed is left out; it never costs the notice.
 			try {
-			let projection = event.context.contextEntries;
-			const pendingRecords = [];
-			if (committed?.span) {
-				const applied = projectCollapse(projection, committed.span);
-				projection = applied.projection;
-				pendingRecords.push(applied.record);
-			}
-			return candidateLine(collapseCandidates({
-				branch: ctx.sessionManager.getBranch(),
-				projection,
-				toolName: IPYTHON_TOOL_NAME,
-				...noticePlacement(projection),
-				contextTokens: ctx.getContextUsage()?.tokens,
-				pendingRecords,
-			}));
+				return candidateLine(collapseCandidates({
+					branch: ctx.sessionManager.getBranch(),
+					projection,
+					toolName: IPYTHON_TOOL_NAME,
+					...noticePlacement(projection),
+					contextTokens: ctx.getContextUsage()?.tokens,
+					pendingRecords,
+				}));
 			} catch {
 				return undefined;
 			}
@@ -541,6 +542,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 	const commitCollapse = (
 		staged: StagedCollapse,
 		projection: Parameters<typeof checkCollapse>[0]["projection"],
+		pendingRecords: readonly CollapseRecord[],
 		ctx: ExtensionContext,
 	): { entries: SessionBoundaryDraft[]; span?: CheckedSpan } => {
 		let reason: string;
@@ -553,6 +555,7 @@ export default function piIpython(pi: ExtensionAPI): void {
 				toolName: IPYTHON_TOOL_NAME,
 				...noticePlacement(projection),
 				contextTokens: ctx.getContextUsage()?.tokens,
+				pendingRecords,
 			});
 			if (span.fingerprint === staged.fingerprint) return { entries: collapseDrafts(span), span };
 			reason = "the span changed after it was staged";

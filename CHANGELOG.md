@@ -8,6 +8,7 @@
 
 ### Changed
 
+- One turn may stage several Collapses (#170), from one Cell or several, as long as their spans do not overlap after widening. Each is checked and committed on its own when the turn ends, so one that no longer passes does not stop the others. A Cell that fails still discards every Collapse it staged. Before, a second Collapse in a turn raised `ContextError`, which usually failed the Cell and discarded the first one too.
 - A Collapse summary no longer has a character limit (was 2,000). Header plus summary must still be at most half of the span's visible text, and the minimum saving still applies.
 - The Context-pressure notice (#168) says when to collapse and when to just continue, and that the spans it names are checked for size and eligibility only, not for whether their work is finished. It tells the model to compare a large result with the room left before printing it, because `usage()` does not count the running Cell's output, and no longer says it arrives only once.
 - The Outline rule in the prompt (#169) names what `outline()` replaces (`cat`, `read_text()`), covers several files in one Cell, accepts `rg -n` hits as line ranges, and says when a whole file is fine (under 200 lines, or every part is needed). Before, models often printed large files whole when the task named them.

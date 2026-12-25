@@ -118,13 +118,14 @@ function collapseSummary(text: string, tags: readonly number[]): string {
 /** Committed Collapses on the branch, by header entry; a later commit on the same entry wins. */
 function collapseRecords(branch: readonly SessionEntry[], pending: readonly CollapseRecord[] = []): Map<string, CollapseRecord> {
 	const records = new Map<string, CollapseRecord>();
-	for (const record of pending) records.set(record.headerEntryId, record);
 	for (const entry of branch) {
 		if (entry.type !== "custom" || entry.customType !== COLLAPSE_COMMIT_TYPE) continue;
 		const data = entry.data as Partial<CollapseRecord> | undefined;
 		if (typeof data?.headerEntryId !== "string" || !Array.isArray(data.tags) || typeof data.text !== "string") continue;
 		records.set(data.headerEntryId, data as CollapseRecord);
 	}
+	// Pending commits come after everything on the branch.
+	for (const record of pending) records.set(record.headerEntryId, record);
 	return records;
 }
 
@@ -560,8 +561,21 @@ export interface StagedCollapse {
 	start: number;
 	end: number;
 	summary: string;
+	/** The span as staged, after widening. */
+	tags: number[];
+	entryIds: string[];
 	/** The span as staged (`CheckedSpan.fingerprint`): the commit must find it unchanged. */
 	fingerprint: string;
+}
+
+/** Throws CollapseError when a checked (so already widened) span shares an entry with one staged in the same turn. */
+export function checkDisjoint(span: CheckedSpan, staged: readonly StagedCollapse[]): void {
+	const ids = new Set(span.entryIds);
+	const earlier = staged.find((s) => s.entryIds.some((id) => ids.has(id)));
+	if (!earlier) return;
+	throw new CollapseError(
+		`The span ${formatTags(span.tags)} overlaps the Collapse of ${formatTags(earlier.tags)} already staged in this turn: collapse only Cells outside it now, or collapse both as one span in a later turn`,
+	);
 }
 
 /** Parses a `harness.context.collapse` request's tags; throws CollapseError. */
@@ -576,5 +590,5 @@ export function parseCollapseTags(data: Record<string, unknown>): { start: numbe
 
 /** The short notice that a staged Collapse failed its turn-end check and was not applied. */
 export function collapseFailedNotice(staged: Pick<StagedCollapse, "start" | "end">, reason: string): string {
-	return element("collapse-failed", {}, `Your Collapse of c${staged.start}-c${staged.end} was not applied: ${reason}. Nothing was collapsed; to try again, stage a Collapse of Cells that are still visible.`);
+	return element("collapse-failed", {}, `Your Collapse of c${staged.start}-c${staged.end} was not applied: ${reason}. These Cells were left as they were; to try again, stage a Collapse of Cells that are still visible.`);
 }

@@ -429,6 +429,9 @@ class _Context:
         (``"c3"`` or ``3``) are replaced by a header naming their tags plus your ``summary``.
 
         It applies only once this turn ends, and only if this Cell succeeds; your current context is unchanged.
+        One turn may stage several Collapses, from one Cell or several, as long as their spans, after widening, share no
+        turn; adjacent spans are fine. An uncaught error, a ContextError from a later ``collapse()`` included, fails the
+        Cell and discards every Collapse it staged.
         Returns a receipt naming the span actually used and about how many tokens it saves: an end inside a turn
         with several Cells widens to the whole turn, and an end inside an earlier Collapsed span widens to that whole
         span (the spans are flattened).
@@ -440,8 +443,9 @@ class _Context:
         State-loss, Python-state or Compacted-Cells notice, another tool's call, the current turn), header plus
         summary longer than half of the span's text as now visible, a saving (the span as now visible minus header plus
         summary, in the harness's token estimate) under 4,000 tokens or under 5% of the current context estimate when
-        that is more, or a second Collapse staged in the same turn. The same
-        checks run again when the turn ends; a Collapse that no longer passes is not applied, and a notice says why.
+        that is more, or a span overlapping one already staged in the same turn (even by a Cell that then failed). The
+        checks run again for each Collapse when the turn ends; one that no longer passes is not applied, a notice says
+        why, and the others still apply.
         """
         return await _context_call({
             "type": "harness.context.collapse",

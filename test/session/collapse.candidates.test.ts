@@ -94,6 +94,15 @@ test("a Collapse committed in the same turn_end is reflected as a collapsed unit
 	expect(untagged(results[0]!)).not.toContain("Widened");
 });
 
+test("every Collapse committed in the same turn_end is reflected, also one over an earlier Collapse", async () => {
+	h = await start({ noticeThreshold: 21_000 });
+	await runTurns(h, [printing("a", 5), tryCollapse("c1", "c1"), printing("b", 5)]);
+	await runTurns(h, [printing("c", 6)]);
+	// c1-c3 (over the header of c1) and c4 are collapsed; only the last Cell is still large.
+	await runTurns(h, [printing("d", 5), `${tryCollapse("c1", "c3")}\n${tryCollapse("c4", "c4")}\n${printing("e", 6)}`]);
+	expect(candidateLine(notices(h).at(-1)!)).toMatch(/only: c5-c6 \(~[\d,]+ tokens\)\. Decide/);
+});
+
 const call = (code: string) => fauxAssistantMessage(fauxToolCall("ipython", { code }), { stopReason: "toolUse" });
 const SEPARATE = /^Spans large enough to collapse, checked for size and eligibility only: c3 \(~[\d,]+ tokens\), c1 \(~[\d,]+ tokens\)\. Decide yourself whether that work is finished; a shorter span inside one is fine\.$/;
 
