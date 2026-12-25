@@ -145,6 +145,8 @@ Context management is off by default. To help the model keep its context small, 
 - `await harness.context.original(tag)`, which returns a Cell's original code and result.
 - A notice after each compaction that names the Cell tags it summarized.
 
+**Retrying after a provider error:** a Collapse belongs to the session branch it was committed on, and pi commits it after the Cell's result. If a request fails right after a Collapse (a 429, for example), send "Continue" where you are; don't go back with `/tree` first. Selecting the result of the Cell that called `collapse()` starts a branch from before the commit: the call is still visible, but the full turns return to the context. pi's default tree view hides the commit entries. If you need `/tree`, select the failed reply after the Collapse. If you have already branched, ask the model to collapse the span again.
+
 The model reads the full rules with `help(harness.context)`. [ADR 0009](docs/adr/0009-model-may-collapse-its-own-context.md) explains the design.
 
 ## Output and background commands
