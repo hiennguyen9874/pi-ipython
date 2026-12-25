@@ -298,8 +298,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 						...noticePlacement(projection),
 						contextTokens: ctx.getContextUsage()?.tokens,
 					});
-					// Parallel Cells of one turn run one after another, so the first to stage wins deterministically. A Collapse
-					// whose Cell then fails keeps its span until turn_end discards it (a failed Cell commits nothing).
+					// Parallel Cells of one turn run one after another, so the first to stage wins deterministically. A
+					// failed Cell's Collapses are already gone: message_end discards them before the next Cell starts.
 					const staged = stagedCollapses.get(turn.id) ?? [];
 					checkDisjoint(span, staged);
 					stagedCollapses.set(turn.id, [...staged, {
@@ -481,7 +481,11 @@ export default function piIpython(pi: ExtensionAPI): void {
 		let result = collapse ? cellTags.tag(message, ctx.sessionManager.getEntries()) : message;
 		// A failed or aborted Cell commits nothing, so the receipts it printed are corrected in the same result.
 		const discarded = message.isError ? [...stagedCollapses.values()].flat().filter((s) => s.toolCallId === message.toolCallId) : [];
-		if (discarded.length > 0) result = withLine(result, collapseDiscardedNotice(discarded));
+		if (discarded.length > 0) {
+			// Cells run one after another (`executionMode: "sequential"`), so the turn's next Cell may stage these spans again.
+			for (const [turnId, staged] of stagedCollapses) stagedCollapses.set(turnId, staged.filter((s) => !discarded.includes(s)));
+			result = withLine(result, collapseDiscardedNotice(discarded));
+		}
 		// A meter that cannot be computed (pi rejects the settings) is left out; it never costs the result its tag.
 		let line: string | undefined;
 		try {

@@ -591,7 +591,7 @@ export function parseCollapseTags(data: Record<string, unknown>): { start: numbe
 /** The line ending a failed Cell's result: the receipts it may have printed no longer hold. */
 export function collapseDiscardedNotice(staged: readonly Pick<StagedCollapse, "tags">[]): string {
 	const spans = staged.map((s) => formatTags(s.tags)).join("; ");
-	return element("collapse-failed", {}, `This Cell failed, so what it staged was discarded: the Collapse of ${spans}. These Cells were left as they were; to collapse them, stage again in a later turn.`);
+	return element("collapse-failed", {}, `This Cell failed, so what it staged was discarded: the Collapse of ${spans}. These Cells were left as they were; to collapse them, stage them again.`);
 }
 
 /** The short notice that a staged Collapse failed its turn-end check and was not applied. */

@@ -443,7 +443,7 @@ class _Context:
         State-loss, Python-state or Compacted-Cells notice, another tool's call, the current turn), header plus
         summary longer than half of the span's text as now visible, a saving (the span as now visible minus header plus
         summary, in the harness's token estimate) under 4,000 tokens or under 5% of the current context estimate when
-        that is more, or a span overlapping one already staged in the same turn (even by a Cell that then failed). The
+        that is more, or a span overlapping one already staged in the same turn. The
         checks run again for each Collapse when the turn ends; one that no longer passes is not applied, a notice says
         why, and the others still apply.
         """

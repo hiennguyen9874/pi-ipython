@@ -402,14 +402,15 @@ test("a failed Cell commits none of its Collapses, while another Cell's still ap
 	]);
 	expect(results[3]!.isError).toBe(true);
 	// Its result corrects the receipts, and the next request carries that.
-	const discarded = "<collapse-failed>\nThis Cell failed, so what it staged was discarded: the Collapse of c1; c2. These Cells were left as they were; to collapse them, stage again in a later turn.\n</collapse-failed>";
+	const discarded = "<collapse-failed>\nThis Cell failed, so what it staged was discarded: the Collapse of c1; c2. These Cells were left as they were; to collapse them, stage them again.\n</collapse-failed>";
 	expect(untagged(results[3]!).endsWith(discarded)).toBe(true);
 	expect(resultText(results[4]!)).not.toContain("<collapse-failed>");
 	expect(JSON.stringify(next)).toContain(JSON.stringify(discarded).slice(1, -1));
-	// The failed Cell's spans stay taken until the turn ends.
-	expect(untagged(results[4]!)).toMatch(/^ContextError: The span c1 overlaps the Collapse of c1 already staged in this turn[^\n]*\nCollapse of c3 staged/);
-	expect(headers(next)).toEqual([headerOf("c3")]);
-	expect(commits(h)).toHaveLength(1);
+	// The next Cell of the turn may stage a span the failed Cell had staged.
+	expect(untagged(results[4]!)).toMatch(/^Collapse of c1 staged[^\n]*\nCollapse of c3 staged/);
+	expect(headers(next)).toEqual([headerOf("c1"), headerOf("c3")]);
+	expect(visibleTags(next)).toEqual([2, 4, 5]);
+	expect(commits(h)).toHaveLength(2);
 	expect(failures(h)).toEqual([]);
 });
 
