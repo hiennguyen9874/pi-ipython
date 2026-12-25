@@ -293,7 +293,7 @@ test("spans holding a user message, another tool's call, or the current turn are
 	h = await harness();
 	await run(h, bulky("x"));
 	await run(h, bulky("y"));
-	await expectRejected(h, tryCollapse('"c1"', '"c2"'), "The span c1-c2 holds a user message, which a Collapse may not summarize");
+	await expectRejected(h, tryCollapse('"c1"', '"c2"'), "The span c1-c2 holds a user message after c1, which a Collapse may not summarize: collapse c1 and c2 separately instead, each with its own summary");
 
 	// The model calls a tool that is not ipython; pi answers with an error result.
 	h.setResponses([
@@ -306,7 +306,7 @@ test("spans holding a user message, another tool's call, or the current turn are
 	await h.session.prompt("go");
 	const last = entries(h).findLast((e) => e.type === "message" && e.message.role === "toolResult")!;
 	expect(last.type === "message" && untagged(last.message as ToolResultMessage)).toBe(
-		"ContextError: The span c4-c5 holds a call to another tool (read), which a Collapse may not summarize");
+		"ContextError: The span c4-c5 holds a call to another tool (read) after c4, which a Collapse may not summarize: collapse c4 and c5 separately instead, each with its own summary");
 
 	// c8 is the first Cell of the turn that tries to collapse it.
 	const { results } = await run(h, bulky("v"), ["print(8)", tryCollapse('"c7"', '"c8"')]);
@@ -629,7 +629,7 @@ test("after a Collapse brings a known estimate below the count, the Context-pres
 	const notices = () => entries(h!).filter((e) => e.type === "custom_message" && e.customType === "ipython_context_pressure");
 	await run(h, big, big, big);
 	expect(notices()).toHaveLength(1);
-	// Collapse every Cell before the notice; the notice itself is not something a span may hold.
+	// Collapse every Cell before the notice, which stays.
 	const branch = h.session.sessionManager.getBranch();
 	const before = branch.slice(0, branch.indexOf(notices()[0]!));
 	const lastTag = Math.max(...before.flatMap((e) =>
@@ -641,6 +641,39 @@ test("after a Collapse brings a known estimate below the count, the Context-pres
 	expect(untagged(usage!)).toBe("True");
 	await run(h, big, big, big, big, big);
 	expect(notices()).toHaveLength(2);
+});
+
+const pressureNotices = (messages: Message[]) => messages.filter((m) => JSON.stringify(m).includes("<context-pressure>"));
+
+test("a Collapse may span the Context-pressure notice, which fires again from the next turn while the context is still large", async () => {
+	h = await createHarness({ fauxModels: [{ id: "faux-1", contextWindow: 100_000 }], setup: config({ noticeThreshold: 9500 }) });
+	// c1-c2 cross the threshold; c4 keeps the context past it after c1-c3 are gone.
+	const { results, requests } = await run(h, bulky("x"), bulky("y"), bulky("z"), `print("w" * 60000)\nprint("v" * 60000)`,
+		tryCollapse('"c1"', '"c3"'), "a = 1", "b = 2");
+	expect(pressureNotices(requests[4]!)).toHaveLength(1);
+	expect(untagged(results[4]!)).toMatch(/^Collapse of c1-c3 staged/);
+	// Gone with the span at once, and not sent again on the committing turn's stale estimate.
+	expect(headers(requests[5]!)).toHaveLength(1);
+	expect(pressureNotices(requests[5]!)).toEqual([]);
+	expectValidPairing(requests[5]!);
+	// The how-to comes back once, a turn later.
+	expect(pressureNotices(requests[6]!)).toHaveLength(1);
+	expect(pressureNotices(requests[7]!)).toHaveLength(1);
+});
+
+test("a rejected span names every blocker with its Cell, and only the parts that can be collapsed", async () => {
+	h = await harness();
+	await run(h, bulky("x"));
+	await run(h, "print('small')");
+	await run(h, bulky("y"));
+	await expectRejected(h, tryCollapse('"c1"', '"c3"'),
+		/holds a user message after c1 and a user message after c2, which a Collapse may not summarize: collapse c1 and c3 separately instead, each with its own summary$/);
+	await expectRejected(h, tryCollapse('"c1"', '"c2"'), /: collapse only c1 instead$/);
+	await run(h, "print('small')");
+	await expectRejected(h, tryCollapse('"c5"', '"c6"'), /: no part of the span saves enough to collapse on its own$/);
+	// Many blockers are counted, not all named.
+	for (let i = 0; i < 4; i++) await run(h, "1");
+	await expectRejected(h, tryCollapse('"c1"', '"c7"'), /after c5 and 1 more, which/);
 });
 
 
@@ -750,7 +783,7 @@ test("a deferred Python-state notice stays in place when the Cell it followed is
 	expect(compactedNoticeAt(carried)).toBe(carried.length - 1);
 
 	// pi stored the notice after c3's turn, but the model saw it between c2 and c3: c2-c3 crosses it.
-	expect(untagged(results[3]!)).toBe("ContextError: The span c2-c3 holds a Python-state notice, which a Collapse may not summarize");
+	expect(untagged(results[3]!)).toEqual(expect.stringContaining("ContextError: The span c2-c3 holds a Python-state notice after c2, which a Collapse may not summarize: "));
 	expect(untagged(results[4]!)).toMatch(/^Collapse of c2 staged, saving about [\d,]+ tokens\./);
 	expect(commits(h)).toHaveLength(1);
 
@@ -765,7 +798,7 @@ test("a deferred Python-state notice stays in place when the Cell it followed is
 
 	// A later request keeps it there, and a span from the header across it is still rejected.
 	const after = await run(h, tryCollapse('"c2"', '"c3"'));
-	expect(untagged(after.results[0]!)).toBe("ContextError: The span c2-c3 holds a Python-state notice, which a Collapse may not summarize");
+	expect(untagged(after.results[0]!)).toEqual(expect.stringContaining("ContextError: The span c2-c3 holds a Python-state notice after c2, which a Collapse may not summarize: "));
 	expect(commits(h)).toHaveLength(1);
 	expect(stateNoticeAt(after.next)).toBe(after.next.findIndex((m) => headers([m]).length > 0) + 1);
 

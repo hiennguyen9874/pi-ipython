@@ -230,7 +230,7 @@ test("no Collapse span may cross the notice", async () => {
 	const tryCollapse = (start: string, end: string) =>
 		`try:\n    print(await harness.context.collapse("${start}", "${end}", "Printed lines."))\nexcept harness.ContextError as e:\n    print("ContextError:", e)`;
 	const [crossing] = await h.runCells(tryCollapse("c2", "c3"));
-	expect(untagged(crossing!)).toBe("ContextError: The span c2-c3 holds a Compacted-Cells notice, which a Collapse may not summarize");
+	expect(untagged(crossing!)).toContain("ContextError: The span c2-c3 holds a Compacted-Cells notice after c2 and a user message after c2, which a Collapse may not summarize: collapse only c3 instead");
 	// A committed Collapse shrinks `session.messages`: read the result from stored entries.
 	const { results: [after] } = await runTurns(h, [tryCollapse("c3", "c4")]);
 	expect(untagged(after!)).toMatch(/^Collapse of c3-c4 staged, saving about [\d,]+ tokens\./);

@@ -17,12 +17,19 @@ import { cellTagOf } from "./cell-tags.ts";
 import { COLLAPSE_COMMIT_TYPE, COMPACTED_CELLS_TYPE, parseCellTag } from "./originals.ts";
 import { element, LEADING_CELL_TAG, openTag } from "./harness-markup.ts";
 
-/** What the harness's own notices are, by custom type, in Collapse errors. */
+/** Custom type of the notice that a staged Collapse failed its turn-end check. */
+export const COLLAPSE_FAILED_TYPE = "ipython_collapse_failed";
+/** Custom type of the Context-pressure notice. Here, not in `context-pressure.ts`, which imports this module. */
+export const CONTEXT_PRESSURE_TYPE = "ipython_context_pressure";
+
+/** What the harness's own notices that no span may hold are, by custom type, in Collapse errors. */
 export const NOTICE_LABELS: Readonly<Record<string, string>> = {
 	ipython_state: "a Python-state notice",
 	[COMPACTED_CELLS_TYPE]: "a Compacted-Cells notice",
 	ipython_state_lost: "a State-loss notice",
+	ipython_branch_switch: "a Branch-switch notice",
 	[USER_STOP_TYPE]: "a User-stop notice",
+	[COLLAPSE_FAILED_TYPE]: "a Collapse-failure notice",
 };
 
 type AgentMessage = ProjectedSessionEntry["messages"][number];
@@ -39,8 +46,8 @@ export const MIN_SAVING_TOKENS = 4_000;
 export const MIN_SAVING_SHARE = 0.05;
 /** The summary length, in characters, that a suggested span's saving assumes. A summary has no limit of its own. */
 const ASSUMED_SUMMARY_CHARS = 4_000;
-/** Custom type of the notice that a staged Collapse failed its turn-end check. */
-export const COLLAPSE_FAILED_TYPE = "ipython_collapse_failed";
+/** Notices a span may hold: a finished command's report, and the one-off advice that a Collapse acts on. */
+const COLLAPSIBLE_NOTICES: ReadonlySet<string> = new Set([BACKGROUND_NOTICE_TYPE, CONTEXT_PRESSURE_TYPE]);
 
 /** What the commit marker (`COLLAPSE_COMMIT_TYPE`) stores: enough to recognize the header among visible entries. */
 export interface CollapseRecord {
@@ -188,7 +195,7 @@ function units(
 			out.push({ kind: "turn", items: turn, tags });
 			continue;
 		}
-		if (message.role === "custom" && message.customType === BACKGROUND_NOTICE_TYPE) {
+		if (message.role === "custom" && COLLAPSIBLE_NOTICES.has(message.customType)) {
 			out.push({ kind: "turn", items: [item], tags: [] });
 			continue;
 		}
@@ -248,6 +255,41 @@ function minimumSaving(contextTokens: number | null | undefined): number {
 /** `12345` as `12,345`. */
 const formatCount = (n: number) => n.toLocaleString("en-US");
 
+/** An error names at most this many things a span may not hold; the rest are counted. */
+const BLOCKER_LIMIT = 5;
+
+/** The last Cell tag a visible item shows, if any: a Cell result's own, or a Collapsed span's last. */
+const lastTagOf = (unit: Unit, item: Item): number | undefined =>
+	unit.kind === "collapsed" ? unit.tags.at(-1) : isResult(item.message) ? cellTagOf(item.message) : undefined;
+
+/**
+ * Everything in `span` that a Collapse may not summarize, in order, each with the Cell it follows: blocked units, and
+ * notices the model sees after an entry before the span's last one.
+ */
+function blockersIn(span: readonly Unit[], noticeAnchors: ReadonlyMap<string, string>): string[] {
+	const found = new Set<string>();
+	const lastEntryId = span.at(-1)!.items.at(-1)!.entry.id;
+	let tag: number | undefined;
+	const add = (reason: string) => found.add(tag === undefined ? reason : `${reason} after c${tag}`);
+	for (const unit of span) {
+		// A blocked turn's own Cells are named in its reason.
+		if (unit.kind === "blocked") {
+			if (unit.items.some((item) => lastTagOf(unit, item) !== undefined)) found.add(unit.reason);
+			else add(unit.reason);
+		}
+		for (const item of unit.items) {
+			tag = lastTagOf(unit, item) ?? tag;
+			const notice = noticeAnchors.get(item.entry.id);
+			if (notice !== undefined && item.entry.id !== lastEntryId) add(notice);
+		}
+	}
+	return [...found];
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+const listed = (parts: readonly string[]) =>
+	parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+
 /** Checks a Collapse against the projection, widening its ends to whole turns and earlier spans. Throws CollapseError. */
 export function checkCollapse(
 	{ start, end, summary, branch, projection, currentEntryId, toolName, noticeAnchors = new Map(), movedNotices = new Set(), contextTokens, pendingRecords }: CheckInput,
@@ -277,19 +319,23 @@ export function checkCollapse(
 	if (first > last) throw new CollapseError(`The start tag c${start} comes after the end tag c${end} in the context`);
 
 	const span = all.slice(first, last + 1);
-	const blocked = span.find((u) => u.kind === "blocked");
-	if (blocked?.kind === "blocked") {
-		throw new CollapseError(`The span c${start}-c${end} holds ${blocked.reason}, which a Collapse may not summarize`);
+	const blockers = blockersIn(span, noticeAnchors);
+	if (blockers.length > 0) {
+		const more = blockers.length - BLOCKER_LIMIT;
+		const named = more > 0 ? [...blockers.slice(0, BLOCKER_LIMIT), `${more} more`] : blockers;
+		// Each part gets its own, shorter summary, so this one is a safe assumption for its size.
+		const parts = acceptedRuns(span, { summary, branch, projection, currentEntryId, toolName, noticeAnchors, movedNotices, contextTokens, pendingRecords })
+			.sort((x, y) => x.start - y.start)
+			.map((part) => part.start === part.end ? `c${part.start}` : `c${part.start}-c${part.end}`);
+		const advice = parts.length === 0
+			? "no part of the span saves enough to collapse on its own"
+			: parts.length === 1
+				? `collapse only ${parts[0]} instead`
+				: `collapse ${listed(parts)} separately instead, each with its own summary`;
+		throw new CollapseError(`The span c${start}-c${end} holds ${listed(named)}, which a Collapse may not summarize: ${advice}`);
 	}
 	if (span.some((u) => u.items.some((t) => t.entry.id === currentEntryId))) {
 		throw new CollapseError(`The span c${start}-c${end} reaches the current turn: collapse only turns that have finished`);
-	}
-
-	// A notice that follows an entry before the span's last one sits inside the span as the model sees it.
-	const spanEntryIds = [...new Set(span.flatMap((u) => u.items.map((t) => t.entry.id)))];
-	const crossed = spanEntryIds.slice(0, -1).find((id) => noticeAnchors.has(id));
-	if (crossed !== undefined) {
-		throw new CollapseError(`The span c${start}-c${end} holds ${noticeAnchors.get(crossed)}, which a Collapse may not summarize`);
 	}
 
 	const spanUnits = span as SpanUnit[];
@@ -329,7 +375,7 @@ export function checkCollapse(
 	return { tags, entryIds: items.map((t) => t.entry.id), widened, text, savedTokens, fingerprint };
 }
 
-/** A span the Context-pressure notice suggests: its end tags (no widening) and what collapsing it saves. */
+/** A span worth suggesting: its end tags (no widening) and what collapsing it saves. */
 export interface CollapseCandidate {
 	start: number;
 	end: number;
@@ -340,30 +386,21 @@ export interface CollapseCandidate {
 export const CANDIDATE_LIMIT = 3;
 
 /**
- * Maximal contiguous runs of visible units that `checkCollapse` accepts as a whole, largest estimated saving first,
- * at most `CANDIDATE_LIMIT`. Every unit counts as finished, since the model acts on the suggestion in a later turn. The
- * saving assumes a summary of `ASSUMED_SUMMARY_CHARS`; a run below the minimum saving is left out.
+ * Maximal contiguous runs within `all` that `checkCollapse` accepts as a whole with this summary, largest saving first,
+ * at most `CANDIDATE_LIMIT`. The current turn, if named, ends a run.
  */
-export function collapseCandidates(
-	{ branch, projection, toolName, noticeAnchors = new Map(), movedNotices = new Set(), contextTokens, pendingRecords }:
-		Omit<CheckInput, "start" | "end" | "summary" | "currentEntryId">,
-): CollapseCandidate[] {
-	const records = collapseRecords(branch, pendingRecords);
-	const shown = projection.filter((p) => !movedNotices.has(p.sourceEntry.id));
+function acceptedRuns(all: readonly Unit[], input: Omit<CheckInput, "start" | "end">): CollapseCandidate[] {
+	const { currentEntryId, noticeAnchors = new Map<string, string>() } = input;
 	const runs: SpanUnit[][] = [];
 	let run: SpanUnit[] = [];
 	const flush = () => {
 		if (run.length > 0) runs.push(run);
 		run = [];
 	};
-	for (const unit of units(shown, records, toolName, undefined)) {
-		if (unit.kind === "blocked") {
-			flush();
-			continue;
-		}
+	for (const unit of all) {
 		const ids = [...new Set(unit.items.map((t) => t.entry.id))];
 		// A notice anchored before a span's last entry would sit inside it.
-		if (ids.slice(0, -1).some((id) => noticeAnchors.has(id))) {
+		if (unit.kind === "blocked" || ids.some((id) => id === currentEntryId) || ids.slice(0, -1).some((id) => noticeAnchors.has(id))) {
 			flush();
 			continue;
 		}
@@ -371,7 +408,6 @@ export function collapseCandidates(
 		if (noticeAnchors.has(ids.at(-1)!)) flush();
 	}
 	flush();
-	const summary = "x".repeat(ASSUMED_SUMMARY_CHARS);
 	const found: CollapseCandidate[] = [];
 	for (const members of runs) {
 		// Only Cell tags name a span's ends.
@@ -380,7 +416,7 @@ export function collapseCandidates(
 		const start = tagged[0]!.tags[0]!;
 		const end = tagged.at(-1)!.tags.at(-1)!;
 		try {
-			const span = checkCollapse({ start, end, summary, branch, projection, currentEntryId: undefined, toolName, noticeAnchors, movedNotices, contextTokens, pendingRecords });
+			const span = checkCollapse({ ...input, start, end });
 			if (span.widened.length === 0) found.push({ start, end, savedTokens: span.savedTokens });
 		} catch (error) {
 			if (!(error instanceof CollapseError)) throw error;
@@ -388,6 +424,22 @@ export function collapseCandidates(
 	}
 	return found.sort((a, b) => b.savedTokens - a.savedTokens || a.start - b.start).slice(0, CANDIDATE_LIMIT);
 }
+
+/**
+ * The spans the Context-pressure notice suggests: the whole visible context's accepted runs. Every unit counts as
+ * finished, since the model acts on the suggestion in a later turn. The saving assumes a summary of
+ * `ASSUMED_SUMMARY_CHARS`; a run below the minimum saving is left out.
+ */
+export function collapseCandidates(input: Omit<CheckInput, "start" | "end" | "summary" | "currentEntryId">): CollapseCandidate[] {
+	const { branch, projection, toolName, movedNotices = new Set<string>(), pendingRecords } = input;
+	const shown = projection.filter((p) => !movedNotices.has(p.sourceEntry.id));
+	const all = units(shown, collapseRecords(branch, pendingRecords), toolName, undefined);
+	return acceptedRuns(all, { ...input, currentEntryId: undefined, summary: "x".repeat(ASSUMED_SUMMARY_CHARS) });
+}
+
+/** Whether the projection shows a Context-pressure notice. */
+export const showsContextPressure = (projection: readonly ProjectedSessionEntry[]): boolean =>
+	projection.some((p) => p.messages.some((m) => m.role === "custom" && m.customType === CONTEXT_PRESSURE_TYPE));
 
 /** The notice line naming candidates, or undefined when there are none. */
 export function candidateLine(candidates: readonly CollapseCandidate[]): string | undefined {

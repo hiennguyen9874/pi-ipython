@@ -3,7 +3,7 @@
 // `getContextUsage()` does not report.
 
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
-import { MIN_SAVING_SHARE, MIN_SAVING_TOKENS } from "./collapse.ts";
+import { CONTEXT_PRESSURE_TYPE, MIN_SAVING_SHARE, MIN_SAVING_TOKENS } from "./collapse.ts";
 import { element } from "./harness-markup.ts";
 import {
 	type ContextUsage,
@@ -15,7 +15,7 @@ import {
 
 type Settings = ReturnType<ExtensionAPI["getSettings"]>;
 
-export const CONTEXT_PRESSURE_TYPE = "ipython_context_pressure";
+export { CONTEXT_PRESSURE_TYPE };
 export const PI_CONTEXT_USAGE_REQUEST = "harness.context.usage";
 export const CONTEXT_OFF_ERROR = "Context management is turned off (contextManagement.enabled: false)";
 
@@ -128,13 +128,13 @@ const COLLAPSE_HOW_TO = [
 	"- Summarize: dense past-tense bullets that later turns can work from alone. Keep findings and build or test evidence with exact paths (`src/app.ts:42`), error text and values; each decision with its reason; each dead end in one line (\"tried X, failed because Y\"); for data kept in Python, the variable or helper name and what it holds, not its values. End with `Open:` and the work still unfinished, or `Open: none`. Use at most half the span's visible text.",
 ];
 
-/** Decides when the one-off notice fires; it is armed at the start and after compaction or a known estimate below the count. */
+/** Decides when the one-off notice fires; it is armed at the start and after compaction, a known estimate below the count, or a Collapse of the notice itself. */
 export class ContextPressure {
 	private armed = true;
 	/** The latest compaction entry on the branch when last observed. */
 	private compactionId: string | undefined;
 
-	/** Re-arm: a new session. */
+	/** Re-arm: a new session, or a Collapse that left no notice, and so no how-to, in the context. */
 	rearm(): void {
 		this.armed = true;
 	}

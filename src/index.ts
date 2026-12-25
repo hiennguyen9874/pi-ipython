@@ -57,6 +57,7 @@ import {
 	listRows,
 	NOTICE_LABELS,
 	parseCollapseTags,
+	showsContextPressure,
 	PI_CONTEXT_COLLAPSE_REQUEST,
 	PI_CONTEXT_LIST_REQUEST,
 	type StagedCollapse,
@@ -544,6 +545,8 @@ export default function piIpython(pi: ExtensionAPI): void {
 		};
 		const content = contextPressure.noticeAtTurnEnd(snapshot, latestCompactionId(ctx.sessionManager), collapse, candidates);
 		if (content !== undefined) entries.push({ type: "custom_message", customType: CONTEXT_PRESSURE_TYPE, content, display: false });
+		// A Collapse took the last notice, and the how-to with it. Re-arm only now: this turn's estimate still counts the span.
+		else if (showsContextPressure(event.context.contextEntries) && !showsContextPressure(projection)) contextPressure.rearm();
 		return withEntries();
 	});
 	/** The entries that commit a staged Collapse, or a short failure notice when it no longer holds. */
